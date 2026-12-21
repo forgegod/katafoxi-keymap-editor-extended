@@ -88,7 +88,9 @@ describe('zmkBehaviorDocsUrl', () => {
     '&none': 'keymaps/behaviors/misc#none',
     '&inc_dec_kp': 'features/encoders#rotation',
     '&studio_unlock': 'keymaps/behaviors/studio-unlock',
-    '&uc': 'https://github.com/urob/zmk-unicode/blob/main/README.md'
+    '&uc': 'https://github.com/urob/zmk-unicode/blob/main/README.md',
+    '&sharp_mip_art_next':
+      'https://github.com/forgegod/keebart-zmk-config/blob/main/docs/display-combinations.md#runtime-artwork-switcher'
   }
 
   it('covers exactly the built-in catalog without changing membership or schemas', () => {

@@ -9,7 +9,8 @@ import {
   sortBehaviorsByRole
 } from './behaviors.js'
 import { getBehaviorCatalog } from './catalog.js'
-import { generateKeymap, parseKeymap } from './keymap.js'
+import { parseDtsKeymap } from './dts-keymap.js'
+import { buildKeymapCode, generateKeymap, parseKeyBinding, parseKeymap } from './keymap.js'
 import { zmkBehaviorDocsUrl } from './zmk-docs.js'
 
 // CHG-009 phase 1: executable target contract, intentionally RED before phase 2.
@@ -92,6 +93,71 @@ describe('CHG-009 stock catalog contract', () => {
       String(choice.code).startsWith('RGB_COLOR_HSB')
     )).toBe(false)
     expect(getBehaviorCatalog().byCode['&inc_dec_cp']).toBeUndefined()
+  })
+})
+
+describe('&sharp_mip_art_next custom shield behavior', () => {
+  it.each(['&uc', '&studio_unlock'])('sorts &sharp_mip_art_next after %s', code => {
+    const codes = sortBehaviorsByRole(getBehaviorCatalog().list).map(behavior => behavior.code)
+    expect(codes).toContain(code)
+    expect(codes.indexOf('&sharp_mip_art_next')).toBeGreaterThan(codes.indexOf(code))
+  })
+
+  it('exposes &sharp_mip_art_next as zero-arg custom behavior with firmware prerequisite note and docs link', () => {
+    const behavior = getBehaviorCatalog().byCode['&sharp_mip_art_next']
+    expect(behavior).toMatchObject({
+      code: '&sharp_mip_art_next',
+      name: 'Display Art Next',
+      description: 'Cycle peripheral Sharp MIP static artwork (balloon/mountain). Opt-in custom shield behavior.',
+      params: []
+    })
+    expect(isInstantBehavior(behavior!)).toBe(true)
+    expect(BEHAVIOR_ROLE_ORDER).not.toContain('&sharp_mip_art_next')
+    expect(behaviorFirmwareNote('&sharp_mip_art_next')).toBe(
+      'Firmware: requires local sharp_mip shield with CONFIG_ZMK_DISPLAY=y, CONFIG_SHARP_MIP_WIDGET_STATUS=y, CONFIG_SHARP_MIP_RUNTIME_ART_SWITCH=y, and the sharp_mip_art_next.dtsi include/node (DT node name art_next <= 8 chars for split BLE; incompatible with CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP=y). Non-persistent static switching; physical split-keyboard verification pending. This editor does not add the .dtsi include or change firmware configuration; it only stages the binding.'
+    )
+    expect(zmkBehaviorDocsUrl('&sharp_mip_art_next')).toBe(
+      'https://github.com/forgegod/keebart-zmk-config/blob/main/docs/display-combinations.md#runtime-artwork-switcher'
+    )
+    const { code, json } = generateKeymap(
+      [{ x: 0, y: 0 }],
+      parseKeymap({ layers: [['&sharp_mip_art_next']] })
+    )
+    expect(code).toContain('&sharp_mip_art_next')
+    expect(JSON.parse(json).layers).toEqual([['&sharp_mip_art_next']])
+  })
+
+  it.each([
+    ['shield include', '#include "sharp_mip_art_next.dtsi"'],
+    ['inline node', `/ {
+    behaviors {
+        sharp_mip_art_next: art_next {
+            compatible = "zmk,behavior-sharp-mip-art-next";
+            #binding-cells = <0>;
+        };
+    };
+};`]
+  ])('preserves the %s when splicing a .keymap', (_, definition) => {
+    const preamble = `#include <behaviors.dtsi>
+#include <dt-bindings/zmk/keys.h>
+${definition}
+
+`
+    const originalSource = `${preamble}/ {
+    keymap {
+        compatible = "zmk,keymap";
+        base { bindings = <&sharp_mip_art_next &kp A>; };
+    };
+};`
+    const parsed = parseKeymap(parseDtsKeymap(originalSource))
+    parsed.layers[0][1] = parseKeyBinding('&kp B')
+    const built = buildKeymapCode([{ x: 0, y: 0 }, { x: 1, y: 0 }], parsed, { originalSource })
+    expect(built.mode).toBe('splice')
+    expect(built.warnings).toEqual([])
+    expect(built.code.slice(0, built.code.indexOf('/ {\n    keymap'))).toBe(preamble)
+    const layers = [['&sharp_mip_art_next', '&kp B']]
+    expect(parseDtsKeymap(built.code).layers).toEqual(layers)
+    expect(JSON.parse(built.json).layers).toEqual(layers)
   })
 })
 

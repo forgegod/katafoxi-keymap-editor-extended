@@ -1,8 +1,9 @@
-import { getBehaviorCatalog, isInstantBehavior, mergeHoldTapCatalog, parseDtsKeymap, type CatalogChoice } from '@keymap-editor/keymap-core'
+import { behaviorFirmwareNote, getBehaviorCatalog, isInstantBehavior, mergeHoldTapCatalog, parseDtsKeymap, parseKeyBinding, type CatalogChoice } from '@keymap-editor/keymap-core'
 import { flushSync, mount, unmount } from 'svelte'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SearchBox } from '../../context'
 import type { EditorSlot } from '../../key-editor'
+import { withKeyEditSession } from '../../with-key-edit-session.svelte'
 import Harness, { type EditorScene } from './KeyEditorHarness.svelte'
 
 // happy-dom comment nodes are not `instanceof Comment`. Svelte skips empty
@@ -349,6 +350,60 @@ describe('KeyEditor value catalog', () => {
     } finally {
       window.open = original
     }
+  })
+
+  it.each(['Apply', 'Cancel'])('opens &sharp_mip_art_next docs without staging and handles %s', action => {
+    const code = '&sharp_mip_art_next'
+    const onUpdate = vi.fn()
+    withKeyEditSession({
+      sources: () => ({}), search: () => search.current,
+      bindings: () => [parseKeyBinding('&kp A')],
+      layerIndex: () => 0, keyIndex: () => 0, onUpdate
+    }, session => {
+      session.openRow(0)
+      const scene = (): EditorScene => ({
+        bindingLabel: session.bindingLabel, behaviours,
+        editorSlots: session.slots, activeCodeIndex: session.activeSlot.codeIndex,
+        choices: session.choices,
+        onSelectBehaviour: choice => {
+          session.selectBehaviour(choice)
+          editor.show(scene())
+        },
+        onSelectValue: session.selectValue, onActivateSlot: session.openEditor,
+        onConfirm: session.confirm, onCancel: session.closeEditor
+      })
+      const editor = open(scene())
+      const chip = [...target.querySelectorAll<HTMLButtonElement>('.key-editor-chip')]
+        .find(el => el.textContent?.trim() === code)!
+      const docs = vi.spyOn(window, 'open').mockReturnValue(null)
+      try {
+        chip.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }))
+        flushSync()
+        expect(docs.mock.calls).toEqual([[
+          'https://github.com/forgegod/keebart-zmk-config/blob/main/docs/display-combinations.md#runtime-artwork-switcher',
+          '_blank', 'noopener,noreferrer'
+        ]])
+        expect(session.bindingLabel).toBe('&kp A')
+        expect(target.querySelector('.key-editor-note')).toBeNull()
+      } finally {
+        docs.mockRestore()
+      }
+
+      chip.click()
+      flushSync()
+      expect(target.querySelector('.binding')?.textContent).toBe(code)
+      expect(target.querySelector('.key-editor-note')?.textContent).toBe(behaviorFirmwareNote(code))
+      expect(onUpdate).not.toHaveBeenCalled()
+      target.querySelector<HTMLButtonElement>(`[aria-label="${action}"]`)!.click()
+      expect(session.editing).toBeNull()
+      if (action === 'Apply') {
+        expect(onUpdate.mock.calls).toEqual([[0, 0, { value: code, params: [] }]])
+      } else {
+        expect(onUpdate).not.toHaveBeenCalled()
+        session.openRow(0)
+        expect(session.bindingLabel).toBe('&kp A')
+      }
+    })
   })
 
   it('uses document proof for named-family help without staging or trusting choice hints', () => {

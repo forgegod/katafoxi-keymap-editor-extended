@@ -28,6 +28,9 @@ const BEHAVIOR_DOCS: Record<string, string> = {
   '&rgb_ug': 'https://zmk.dev/docs/keymaps/behaviors/underglow',
   '&bl': 'https://zmk.dev/docs/keymaps/behaviors/backlight',
   '&ext_power': 'https://zmk.dev/docs/keymaps/behaviors/power',
+  // Deliberate local-shield exception gated by the sharp_mip firmware prerequisites.
+  '&sharp_mip_art_next':
+    'https://github.com/forgegod/keebart-zmk-config/blob/main/docs/display-combinations.md#runtime-artwork-switcher',
   '&soft_off': 'https://zmk.dev/docs/keymaps/behaviors/soft-off',
   '&sys_reset': 'https://zmk.dev/docs/keymaps/behaviors/reset',
   '&bootloader': 'https://zmk.dev/docs/keymaps/behaviors/reset',

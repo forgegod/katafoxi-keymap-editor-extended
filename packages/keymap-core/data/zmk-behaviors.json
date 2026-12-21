@@ -206,6 +206,12 @@
     "params": []
   },
   {
+    "code": "&sharp_mip_art_next",
+    "name": "Display Art Next",
+    "description": "Cycle peripheral Sharp MIP static artwork (balloon/mountain). Opt-in custom shield behavior.",
+    "params": []
+  },
+  {
     "code": "&sys_reset",
     "name": "Reset",
     "params": []
