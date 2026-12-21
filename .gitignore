@@ -28,6 +28,7 @@ deploy/.env
 .dev.vars
 .dev.vars.*
 .wrangler/
+.cloudflare/
 
 # Editor
 .idea/

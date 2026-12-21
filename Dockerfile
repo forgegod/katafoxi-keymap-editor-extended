@@ -1,7 +1,7 @@
 # Multi-stage build: Vite SPA + Hono API, same-origin production.
 # Runtime listens on 0.0.0.0:8080.
 
-FROM node:20-bookworm-slim AS base
+FROM node:24-bookworm-slim AS base
 WORKDIR /app
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH

@@ -12,6 +12,8 @@
 **/.env.*
 .wrangler
 **/.wrangler
+.cloudflare
+**/.cloudflare
 node_modules
 **/node_modules
 **/dist

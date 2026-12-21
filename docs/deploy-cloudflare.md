@@ -13,9 +13,9 @@ The hosted health endpoint, browser Demo/Clipboard smoke tests, GitHub source vi
 
 ## Prerequisites
 
-- Workers Paid on the exact Cloudflare account selected by Wrangler. A paid domain, Pro DNS/site plan, or a paid subscription on another account does not substitute for Workers Paid on this account.
-- Docker running for a Dockerfile-based deployment (or a prebuilt registry image/Workers Builds).
-- Node 24 and the workspace's pinned pnpm.
+- Workers Paid on the exact Cloudflare account selected by `cf`. A paid domain, Pro DNS/site plan, or a paid subscription on another account does not substitute for Workers Paid on this account.
+- Docker running for both `build` (`cf deploy --dry-run --containers-rollout none`, which builds the `linux/amd64` image locally) and Dockerfile-based deployments.
+- Node `>=22.19.0` (Node 24 in `.nvmrc`) and the workspace's pinned pnpm.
 - A separate GitHub App for repository login/writes, when enabling that feature.
 
 ## Build and deploy
@@ -27,24 +27,24 @@ pnpm install --frozen-lockfile
 pnpm --filter @keymap-editor/cloudflare test
 pnpm --filter @keymap-editor/cloudflare lint
 pnpm --filter @keymap-editor/cloudflare build
-pnpm --filter @keymap-editor/cloudflare exec wrangler login
-pnpm --filter @keymap-editor/cloudflare exec wrangler whoami
+pnpm --filter @keymap-editor/cloudflare exec cf auth login
+pnpm --filter @keymap-editor/cloudflare exec cf auth whoami
 pnpm --filter @keymap-editor/cloudflare run deploy
 ```
 
-Use `run deploy`: `pnpm deploy` is a different, built-in pnpm command.
+Use `run deploy`: `pnpm deploy` is a different, built-in pnpm command. To opt out of anonymous `cf` CLI telemetry on a deploy machine, run `cf cli telemetry disable` or pass `CF_SEND_TELEMETRY=false` (`wrangler.config.ts`'s `sendMetrics: false` only governs Wrangler).
 
-Review `apps/cloudflare/wrangler.json` before deploying. Its account ID selects the target account; `CLOUDFLARE_ACCOUNT_ID` can also select an account. The Worker name is `zmkee`, so the public hostname is `zmkee.<account-subdomain>.workers.dev` and the container application is `zmkee-keymapcontainer`. The Docker build context is the repository root. `image_vars` supplies non-secret Docker build arguments for the default container scheduling policy.
+Review `apps/cloudflare/cloudflare.config.ts` before deploying. Its `accountId` selects the target account; `CLOUDFLARE_ACCOUNT_ID` can also select an account. The Worker name is `zmkee`, so the public hostname is `zmkee.<account-subdomain>.workers.dev` and the container application is `zmkee-keymapcontainer`. The Docker build context is the repository root. `buildVars` supplies non-secret Docker build arguments. The legacy `default` container scheduling policy is intentionally retained for parity with the existing `zmkee-keymapcontainer` application; migrating to `durable-object` scheduling requires code changes and a replacement container app.
 
 Renaming a Worker creates a new Worker and a new container application; it does not rename the existing pair. Deploy the new name, verify it, then delete the old Worker and its container application so it stops serving and billing.
 
-Wrangler can activate the Worker before image upload/container provisioning finishes. A Worker version appearing in the dashboard is not proof that the Hono API is running. If provisioning is denied, do not treat the partial Worker upload as a successful deployment.
+`cf deploy` can activate the Worker before image upload/container provisioning finishes. A Worker version appearing in the dashboard is not proof that the Hono API is running. If provisioning is denied, do not treat the partial Worker upload as a successful deployment.
 
-After deployment, verify the URL printed by Wrangler:
+After deployment, verify the URL printed by `cf`:
 
 ```bash
 curl --fail --retry 4 --retry-all-errors --retry-delay 3 --max-time 90 https://YOUR-WORKER.workers.dev/health
-pnpm --filter @keymap-editor/cloudflare exec wrangler containers list
+pnpm --filter @keymap-editor/cloudflare exec cf containers applications list
 PAGES_EXPECT_GITHUB=true PAGES_TEST_URL=https://YOUR-WORKER.workers.dev/ pnpm test:e2e:pages
 ```
 
@@ -66,7 +66,7 @@ The current deployment enables GitHub in both the image and runtime. For a fresh
 
 1. Use the final public HTTPS origin for the GitHub App homepage. Set its OAuth callback to `https://zmkee.forgegod.workers.dev/github/authorize`.
 2. Configure Contents read/write, Metadata read, Actions read; disable webhooks unless separately implemented. Enable OAuth during installation. Install the App on the testing repositories.
-3. Set `GITHUB_APP_ID` as a public Worker variable in `wrangler.json` (it is not a credential). Store `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_APP_PRIVATE_KEY` as Cloudflare runtime secrets. Never commit the client secret or private key, pass them as Docker build arguments, or paste them into chat. Wrangler retains secrets, but normal dashboard variables omitted from `wrangler.json` can be removed on deploy.
+3. Set `GITHUB_APP_ID` as a public Worker variable in `cloudflare.config.ts` (it is not a credential). Store `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_APP_PRIVATE_KEY` as Cloudflare runtime secrets. Never commit the client secret or private key, pass them as Docker build arguments, or paste them into chat. `cf deploy` retains secrets (`keepSecrets: true`), but normal dashboard variables omitted from `cloudflare.config.ts` can be removed on deploy.
 4. Set public Worker variable `APP_BASE_URL` to the canonical HTTPS origin, and set `ENABLE_GITHUB` to `true` only after all four runtime bindings exist. The adapter derives the OAuth callback from that origin and rejects incomplete credentials.
 5. Set image arguments `VITE_ENABLE_GITHUB` to `true` and `VITE_GITHUB_APP_NAME` to the GitHub App slug, then rebuild/redeploy. The UI flags are baked into the image and cannot be changed by runtime variables alone.
 6. Verify real OAuth login and repository load. Verify an intentional commit only against a repository/branch explicitly approved for writes.
@@ -77,4 +77,4 @@ Do not split the browser UI on github.io from this API without adapting the auth
 
 ## Account/plan errors
 
-If `wrangler containers list` reports that Workers Paid is required, check the account name and ID from `wrangler whoami` against the account whose Workers subscription is paid. The API access check is authoritative even if a Worker upload succeeded. Resolve billing/account selection in Cloudflare before retrying; do not repeatedly redeploy an ineligible account.
+If `cf containers applications list` reports that Workers Paid is required, check the account name and ID from `cf auth whoami` against the account whose Workers subscription is paid. The API access check is authoritative even if a Worker upload succeeded. Resolve billing/account selection in Cloudflare before retrying; do not repeatedly redeploy an ineligible account.
