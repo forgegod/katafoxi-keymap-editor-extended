@@ -6,7 +6,6 @@
 import {
   assertLayerKeyCounts,
   encodeKeymap,
-  isPrimaryKeymapJson,
   loadKeyboardBundle,
   parseDtsKeymap,
   parseKeymap,
@@ -76,9 +75,12 @@ export function parseClipboardKeymap(
   if (!trimmed) throw new Error('Keymap is empty')
 
   if (trimmed.startsWith('{')) {
-    const parsed = parseJsonObject(trimmed, 'Keymap')
+    const parsed = parseJsonObject(trimmed, 'Keymap') as { layers?: unknown }
     validateKeymapJson(parsed, { allowUnknownBehaviors: true })
-    if (!Array.isArray(parsed.layers) || !parsed.layers.some(layer => Array.isArray(layer) && layer.length > 0)) {
+    if (
+      !Array.isArray(parsed.layers) ||
+      !parsed.layers.some((layer: unknown) => Array.isArray(layer) && layer.length > 0)
+    ) {
       throw new Error('keymap.json has no usable layers')
     }
     const keymap = parseKeymap(parsed as { layers: string[][] })

@@ -63,6 +63,7 @@ async function skipCoachAndGoto(page: Page) {
 }
 
 async function applyEToF13(page: Page) {
+  await page.mouse.move(0, 0)
   await editKey(
     page,
     page.locator(LARK_E).getByRole('button', { name: '&kp E, layer 0' }),
