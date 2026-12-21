@@ -281,6 +281,8 @@
                   ? 'Revert firmware to the verified browser baseline; does not resolve a pending save attempt or change disk or host files'
                   : editor.isDirty
                   ? 'Revert all unpublished edits to the last loaded keymap'
+                  : editor.source === 'github' && editor.isHostRepoDirty
+                  ? 'No unpublished firmware edits to discard — only the host layout differs from the repo (use Discard host changes in the HOST lane)'
                   : 'No unpublished edits to discard'}
                 disabled={!editor.isDirty || editor.saving}
                 onclick={() => {
@@ -422,6 +424,21 @@
             {#if editor.source === 'github' && editor._omitHostKeymapSnapshotOnCommit && editor.hasLocalHostRecovery}
               <Button variant="danger" disabled={editor.hostRecoveryBusy || editor.saving} onclick={() => void editor.discardLocalHostEdits()}>
                 Discard local host edits
+              </Button>
+            {:else if editor.source === 'github' && !editor._omitHostKeymapSnapshotOnCommit && editor.isHostRepoDirty}
+              <Button
+                variant="danger"
+                title="Revert the host layout to the GitHub repository baseline (or default system English if none is committed)"
+                disabled={editor.hostRecoveryBusy || editor.saving}
+                onclick={() => {
+                  const ok = window.confirm(
+                    'Discard unpublished host layout changes and revert to the GitHub repository baseline (or default system English if no host snapshot is committed)?\n\nFirmware edits and remote GitHub files are unchanged.'
+                  )
+                  if (!ok) return
+                  void editor.discardHostRepoChanges()
+                }}
+              >
+                Discard host changes
               </Button>
             {/if}
           </div>

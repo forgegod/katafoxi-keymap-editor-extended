@@ -333,6 +333,45 @@ export async function _applyHostKeymapSnapshot(this: EditorState,
   await this._restoreHostAssemblies(selectToken)
 }
 
+/**
+ * Revert non-recovery host legend changes back to the GitHub baseline
+ * (or default system English when the repository has no host snapshot yet).
+ */
+export async function discardHostRepoChanges(this: EditorState): Promise<boolean> {
+  if (
+    this.source !== 'github' ||
+    this._omitHostKeymapSnapshotOnCommit ||
+    !this.isHostRepoDirty ||
+    this.hostRecoveryBusy ||
+    this.saving
+  ) {
+    return false
+  }
+  const selectToken = this._selectGeneration
+  if (this._hostRepoBaselineEncoded !== null) {
+    const parsed = parseHostKeymapSnapshot(this._hostRepoBaselineEncoded)
+    if (!parsed.ok) {
+      this.saveNotice = {
+        kind: 'error',
+        messages: ['Could not restore the saved GitHub host layout baseline.']
+      }
+      return false
+    }
+    await this._applyHostKeymapSnapshot(parsed.snapshot, selectToken)
+  } else {
+    this.hostLegend = standardHostLegendView()
+    this.hostLayoutRevision += 1
+    await this._persistHostLegend()
+    if (selectToken !== this._selectGeneration) return false
+    this.endHostEditSession()
+    this.legendHover = null
+    this.hostProfilePrompt = null
+    this.hostProfileNote = null
+    this.markHostDelivered()
+  }
+  return selectToken === this._selectGeneration
+}
+
 /** Standalone host-only consent. Firmware persistence is deliberately not involved. */
 export async function discardLocalHostEdits(this: EditorState): Promise<boolean> {
   const identity = this.currentDraftIdentity()
