@@ -48,12 +48,12 @@ The source selector is `.combo-panel`, with the accessible name `Combos`. Never 
 
 ## Required workflow for future UI changes
 
-1. Read the applicable DOX chain and this contract. Identify the closest established reference and existing primitive before adding styles.
+1. Read this contract and `AGENTS.md`. Identify the closest established reference and existing primitive before adding styles.
 2. Review every state changed by the feature, not just its toolbar launcher: empty/list, form, invocation, source preview, validation/read-only and disabled/busy states as applicable.
 3. Verify rendered computed typography, surfaces, borders, semantic variants, focus and disabled treatment in both light and dark themes. A raw-button count, a class assertion or happy-dom alone cannot prove styling. Compare equivalent roles; compact controls need not equal toolbar dimensions.
 4. Exercise keyboard activation, Tab focus, Escape and focus return, and check desktop/narrow wrapping and scroll reachability with real browser tests. Preserve existing transaction/source-preservation tests.
 5. Capture and inspect representative rendered application states in both themes. Do not call an uninspected screenshot visually approved. Name the bounded state/viewport coverage rather than claiming an all-screen audit.
-6. For material surface changes, update the affected CAP, behavior/style evidence and canonical generator/HTML/PNG in the same implementation slice. Canonical schematics and application screenshots serve different purposes; neither substitutes for browser assertions. Pending visual proposals stay in CHG review packages, never the current product inventory.
-7. Run the affected web tests and lint, browser gates and record validator. Follow the owning CHG's integration gate before closure. Keep CSS sidecars split; follow the root Vite HMR rule rather than inlining a stylesheet to mask a cache failure.
+6. For material surface changes, update behavior/style evidence and inspect affected states in the same implementation slice.
+7. Run the affected web tests, lint, and browser gates. Keep CSS sidecars split; follow the root Vite HMR rule rather than inlining a stylesheet to mask a cache failure.
 
-No universal style-conformance test currently enforces this entire document. Future changes must supply focused browser evidence for their touched surfaces; do not imply that `pnpm records:check` establishes visual correctness.
+No universal style-conformance test currently enforces this entire document. Future changes must supply focused browser evidence for their touched surfaces.

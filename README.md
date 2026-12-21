@@ -107,8 +107,6 @@ Additional workflow improvements:
 - Physical geometry is accepted only from supplied metadata or an explicit reviewed catalog choice. A fallback rectangle is not a hardware claim.
 - Browser storage and recovery are not publication. Review generated firmware diffs and build/flash through your normal ZMK workflow.
 
-The precise behavior and test evidence live in the [capability index](docs/product/index.md), not in this overview. Pending work belongs in [change records](docs/changes/README.md), not in the feature list above.
-
 ## Run locally
 
 Use Node 24.21.0 (pinned in `.nvmrc`) and pnpm 9.15.0.
@@ -125,20 +123,12 @@ For environment setup, the development Local adapter, GitHub App configuration, 
 ## Development checks
 
 ```bash
-pnpm test            # Workspace tests plus product-record validation
+pnpm test            # Workspace unit and component tests
 pnpm lint            # TypeScript and Svelte checks
 pnpm build           # keymap-core, SPA, and Hono API
 pnpm test:e2e        # Playwright browser smoke tests
 pnpm test:e2e:prod   # Production SPA/API smoke tests
 pnpm test:e2e:pages  # Static Pages workflow smoke tests
-```
-
-The product documentation uses CAP records for implemented behavior and CHG records for material work in progress. Regenerate and inspect canonical product schematics when changing a human-facing capability:
-
-```bash
-pnpm wireframes:generate
-pnpm wireframes:render
-pnpm records:check
 ```
 
 ## Documentation map
@@ -148,8 +138,6 @@ pnpm records:check
 | [running-locally.md](running-locally.md) | Local setup, source workflows, and tests |
 | [docs/architecture.md](docs/architecture.md) | Current runtime, persistence, and security boundaries |
 | [docs/TARGET_SYSTEM.md](docs/TARGET_SYSTEM.md) | Product vision and editor contracts |
-| [docs/product/index.md](docs/product/index.md) | Implemented capabilities and executable evidence |
-| [docs/changes/README.md](docs/changes/README.md) | Change-record lifecycle and remaining requests |
 | [docs/adr/README.md](docs/adr/README.md) | Architecture decision records |
 | [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md) | Cloudflare deployment and operational constraints |
 | [AGENTS.md](AGENTS.md) | Repository ownership and contribution contracts |
