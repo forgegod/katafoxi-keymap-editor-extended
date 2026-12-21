@@ -5,7 +5,7 @@ import { editor } from '../editor.svelte.js'
 import { deleteStoredDraft } from '../draft-storage'
 import App from '../../App.svelte'
 
-vi.mock('../config', () => ({ apiBaseUrl: '', enableGitHub: false, enableLocal: false }))
+vi.mock('../config', () => ({ apiBaseUrl: '', enableGitHub: false, enableLocal: false, appVersion: '', appCommitSha: '', releaseLabel: '' }))
 const comment = document.createComment('')
 if (!(comment instanceof Comment)) Object.defineProperty(globalThis, 'Comment', { configurable: true, writable: true, value: Object.getPrototypeOf(comment).constructor })
 const SOURCE = `// Preserved preamble
