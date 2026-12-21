@@ -1,0 +1,400 @@
+import { describe, expect, it } from 'vitest'
+import {
+  applyKconfigDisplayPatch,
+  detectDisplayCapabilityState,
+  detectDisplayShieldInBuildYaml,
+  parseKconfigDisplayState
+} from './display-config.js'
+
+describe('detectDisplayShieldInBuildYaml', () => {
+  it('detects explicit sharp_mip shield entries and ignores settings_reset', () => {
+    const yaml = [
+      'include:',
+      '  - board: nice_nano_v2',
+      '    shield: my_left sharp_mip',
+      '    artifact-name: my_left_mip',
+      '  - board: nice_nano_v2',
+      '    shield: settings_reset',
+      '    artifact-name: settings_reset',
+      '  - board: nice_nano_v2',
+      '    shield: settings_reset sharp_mip',
+      '  - board: seeed_xiao_ble',
+      '    shield: my_right sharp_mip',
+      ''
+    ].join('\n')
+
+    const result = detectDisplayShieldInBuildYaml(yaml)
+    expect(result.declared).toBe(true)
+    expect(result.targets).toEqual([
+      'my_left_mip',
+      'seeed_xiao_ble (my_right sharp_mip)'
+    ])
+    expect(result.reason).toContain('sharp_mip')
+  })
+
+  it('filters by boardId when provided', () => {
+    const yaml = `
+include:
+  - board: board_a
+    shield: left sharp_mip
+    artifact-name: board_a_left
+  - board: board_b
+    shield: right sharp_mip
+    artifact-name: board_b_right
+`
+    const found = detectDisplayShieldInBuildYaml(yaml, 'board_b')
+    expect(found.declared).toBe(true)
+    expect(found.targets).toEqual(['board_b_right'])
+
+    const missing = detectDisplayShieldInBuildYaml(yaml, 'board_c')
+    expect(missing.declared).toBe(false)
+    expect(missing.targets).toEqual([])
+    expect(missing.reason).toContain('board_c')
+  })
+
+  it('returns declared=false when shield is absent, commented out, or only partially matches', () => {
+    const yaml = `
+include:
+  - board: nice_nano_v2
+    # shield: sharp_mip
+    shield: sharp_mip_custom not_sharp_mip
+    artifact-name: sharp_mip_filename
+`
+    const result = detectDisplayShieldInBuildYaml(yaml)
+    expect(result.declared).toBe(false)
+    expect(result.targets).toEqual([])
+  })
+
+  it('supports YAML list syntax, flow mappings, and custom shieldName', () => {
+    const yaml = `
+include:
+  - board: board_list
+    shield:
+      - my_shield
+      - 'custom_disp' # display shield
+    artifact-name: list_target
+  - { board: board_flow, shield: custom_disp, artifact-name: flow_target }
+`
+    const result = detectDisplayShieldInBuildYaml(yaml, undefined, 'custom_disp')
+    expect(result.declared).toBe(true)
+    expect(result.targets).toEqual(['list_target', 'flow_target'])
+  })
+
+  it('handles empty build.yaml cleanly', () => {
+    expect(detectDisplayShieldInBuildYaml('')).toEqual({
+      declared: false,
+      targets: [],
+      reason: 'build.yaml is empty or missing.'
+    })
+  })
+})
+
+describe('parseKconfigDisplayState', () => {
+  it('parses active display keys and ignores all commented lines', () => {
+    const conf = [
+      '# CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
+      '# CONFIG_SHARP_MIP_ROTATE_180 is not set',
+      '# CONFIG_SHARP_MIP_ART_DURATION_MS=9999',
+      '# CONFIG_SHARP_MIP_DISPLAY_PRESET_COMMENTED=y',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
+      'CONFIG_SHARP_MIP_ROTATE_180=n',
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=4500 # milliseconds',
+      'CONFIG_SHARP_MIP_DISPLAY_PRESET_ALPHA=y',
+      'CONFIG_SHARP_MIP_DISPLAY_PRESET_BETA=y',
+      'CONFIG_SHARP_MIP_DISPLAY_PRESET_ALPHA=n'
+    ].join('\n')
+
+    expect(parseKconfigDisplayState(conf)).toEqual({
+      inverted: true,
+      rotate180: false,
+      durationMs: 4500,
+      activePresets: ['CONFIG_SHARP_MIP_DISPLAY_PRESET_BETA']
+    })
+  })
+
+  it('returns null/empty defaults when keys are absent or malformed', () => {
+    const conf = [
+      'CONFIG_ZMK_SLEEP=y',
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=not_a_number',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=maybe'
+    ].join('\n')
+
+    expect(parseKconfigDisplayState(conf)).toEqual({
+      inverted: null,
+      rotate180: null,
+      durationMs: null,
+      activePresets: []
+    })
+  })
+})
+
+describe('detectDisplayCapabilityState', () => {
+  it('returns supported=false without throwing when metadata is missing', () => {
+    const report = detectDisplayCapabilityState({})
+    expect(report.supported).toBe(false)
+    expect(report.slots).toBeNull()
+    expect(report.kconfig).toEqual({
+      inverted: null,
+      rotate180: null,
+      durationMs: null,
+      activePresets: []
+    })
+    expect(report.reason.length).toBeGreaterThan(0)
+  })
+
+  it('detects support from build.yaml and merges boardDefconfig overridden by confText', () => {
+    const report = detectDisplayCapabilityState({
+      buildYaml: `
+include:
+  - board: nice_nano_v2
+    shield: sample_left sharp_mip
+`,
+      boardDefconfig: [
+        'CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
+        'CONFIG_SHARP_MIP_ROTATE_180=y',
+        'CONFIG_SHARP_MIP_ART_DURATION_MS=2000',
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_DEFAULT=y'
+      ].join('\n'),
+      confText: [
+        'CONFIG_SHARP_MIP_WIDGET_INVERTED=n',
+        'CONFIG_SHARP_MIP_ART_DURATION_MS=6000',
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_DEFAULT=n',
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_MINIMAL=y'
+      ].join('\n')
+    })
+
+    expect(report.supported).toBe(true)
+    if (!report.supported) return
+    expect(report.driver).toBe('sharp_mip')
+    expect(report.slots).toBeNull()
+    expect(report.rotate180Declared).toBe(true)
+    expect(report.kconfig).toEqual({
+      inverted: false,
+      rotate180: true,
+      durationMs: 6000,
+      activePresets: ['CONFIG_SHARP_MIP_DISPLAY_PRESET_MINIMAL']
+    })
+  })
+
+  it('reads valid x_displays from infoJson[layoutName] and infoJson.layouts[layoutName]', () => {
+    const directInfo = {
+      LAYOUT_DEFAULT: {
+        x_displays: [{ id: 'primary', role: 'art' }]
+      }
+    }
+    const directReport = detectDisplayCapabilityState({
+      infoJson: directInfo,
+      layoutName: 'LAYOUT_DEFAULT'
+    })
+    expect(directReport.supported).toBe(true)
+    if (!directReport.supported) return
+    expect(directReport.slots).toEqual([{ id: 'primary', role: 'art' }])
+    expect(directReport.rotate180Declared).toBe(false)
+
+    const nestedInfo = {
+      layouts: {
+        LAYOUT_SPLIT: {
+          layout: [],
+          x_displays: {
+            left: { role: 'status' },
+            right: { role: 'art' }
+          }
+        }
+      }
+    }
+    const nestedReport = detectDisplayCapabilityState({
+      infoJson: nestedInfo,
+      layoutName: 'LAYOUT_SPLIT'
+    })
+    expect(nestedReport.supported).toBe(true)
+    if (!nestedReport.supported) return
+    expect(nestedReport.slots).toEqual({
+      left: { role: 'status' },
+      right: { role: 'art' }
+    })
+  })
+
+  it('uses explicit sidecarJson with x_displays and no layouts as fallback', () => {
+    const validSidecar = detectDisplayCapabilityState({
+      sidecarJson: {
+        x_displays: [{ id: 'side', width: 160, height: 68 }]
+      }
+    })
+    expect(validSidecar.supported).toBe(true)
+    if (validSidecar.supported) {
+      expect(validSidecar.slots).toEqual([{ id: 'side', width: 160, height: 68 }])
+    }
+
+    const rejectedWithLayouts = detectDisplayCapabilityState({
+      sidecarJson: {
+        layouts: {},
+        x_displays: [{ id: 'side' }]
+      }
+    })
+    expect(rejectedWithLayouts.supported).toBe(false)
+    expect(rejectedWithLayouts.slots).toBeNull()
+
+    const invalidEmptySlots = detectDisplayCapabilityState({
+      sidecarJson: {
+        x_displays: []
+      }
+    })
+    expect(invalidEmptySlots.supported).toBe(false)
+    expect(invalidEmptySlots.reason).toContain('invalid')
+  })
+})
+
+describe('applyKconfigDisplayPatch', () => {
+  it('preserves comments, blank lines, unrelated keys, and LF line endings byte-for-byte', () => {
+    const original = [
+      '# Top header comment',
+      '',
+      'CONFIG_ZMK_SLEEP=y',
+      '# CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=n  # keep inline comment',
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=3000',
+      'CONFIG_SHARP_MIP_DISPLAY_PRESET_OLD=y',
+      'CONFIG_OTHER_SETTING=42',
+      ''
+    ].join('\n')
+
+    const patched = applyKconfigDisplayPatch(original, {
+      enablePresetSymbol: 'CONFIG_SHARP_MIP_DISPLAY_PRESET_NEW',
+      allPresetSymbols: [
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_OLD',
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_NEW'
+      ],
+      inverted: true,
+      durationMs: 7500,
+      rotate180: true
+    })
+
+    expect(patched.changed).toBe(true)
+    expect(patched.content).toBe(
+      [
+        '# Top header comment',
+        '',
+        'CONFIG_ZMK_SLEEP=y',
+        '# CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
+        'CONFIG_SHARP_MIP_WIDGET_INVERTED=y  # keep inline comment',
+        'CONFIG_SHARP_MIP_ART_DURATION_MS=7500',
+        '# CONFIG_SHARP_MIP_DISPLAY_PRESET_OLD=y',
+        'CONFIG_OTHER_SETTING=42',
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_NEW=y',
+        'CONFIG_SHARP_MIP_ROTATE_180=y',
+        ''
+      ].join('\n')
+    )
+    expect(patched.diffLines).toContain('--- a/conf')
+    expect(patched.diffLines).toContain('+++ b/conf')
+    expect(patched.diffLines).toContain('-CONFIG_SHARP_MIP_WIDGET_INVERTED=n  # keep inline comment')
+    expect(patched.diffLines).toContain('+CONFIG_SHARP_MIP_WIDGET_INVERTED=y  # keep inline comment')
+    expect(patched.diffLines).toContain('-CONFIG_SHARP_MIP_DISPLAY_PRESET_OLD=y')
+    expect(patched.diffLines).toContain('+# CONFIG_SHARP_MIP_DISPLAY_PRESET_OLD=y')
+    expect(patched.diffLines).toContain('+CONFIG_SHARP_MIP_DISPLAY_PRESET_NEW=y')
+    expect(patched.diffLines).toContain('+CONFIG_SHARP_MIP_ROTATE_180=y')
+  })
+
+  it('preserves CRLF line endings and no-trailing-newline when patching in place', () => {
+    const original = [
+      '# CRLF header',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=n',
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=1000',
+      'CONFIG_ZMK_DISPLAY=y'
+    ].join('\r\n')
+
+    const patched = applyKconfigDisplayPatch(original, {
+      inverted: true,
+      durationMs: 2500
+    })
+
+    expect(patched.changed).toBe(true)
+    expect(patched.content).toBe(
+      [
+        '# CRLF header',
+        'CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
+        'CONFIG_SHARP_MIP_ART_DURATION_MS=2500',
+        'CONFIG_ZMK_DISPLAY=y'
+      ].join('\r\n')
+    )
+    expect(patched.content.endsWith('\r\n')).toBe(false)
+    expect(patched.content.replace(/\r\n/g, '')).not.toContain('\n')
+  })
+
+  it('uses CRLF when appending missing keys to a CRLF file', () => {
+    const original = 'CONFIG_ZMK_DISPLAY=y\r\nCONFIG_ZMK_SLEEP=y'
+    const patched = applyKconfigDisplayPatch(original, {
+      enablePresetSymbol: 'CONFIG_SHARP_MIP_DISPLAY_PRESET_A'
+    })
+
+    expect(patched.changed).toBe(true)
+    expect(patched.content).toBe(
+      'CONFIG_ZMK_DISPLAY=y\r\nCONFIG_ZMK_SLEEP=y\r\nCONFIG_SHARP_MIP_DISPLAY_PRESET_A=y\r\n'
+    )
+  })
+
+  it('comments out custom preset symbols listed in allPresetSymbols when switching', () => {
+    const original = [
+      'CONFIG_CUSTOM_PRESET_ONE=y',
+      'CONFIG_SHARP_MIP_DISPLAY_PRESET_TWO=y',
+      'CONFIG_CUSTOM_PRESET_KEEP=y',
+      ''
+    ].join('\n')
+
+    const patched = applyKconfigDisplayPatch(original, {
+      enablePresetSymbol: 'CONFIG_CUSTOM_PRESET_THREE',
+      allPresetSymbols: ['CONFIG_CUSTOM_PRESET_ONE', 'CONFIG_CUSTOM_PRESET_THREE']
+    })
+
+    expect(patched.changed).toBe(true)
+    expect(patched.content).toBe(
+      [
+        '# CONFIG_CUSTOM_PRESET_ONE=y',
+        '# CONFIG_SHARP_MIP_DISPLAY_PRESET_TWO=y',
+        'CONFIG_CUSTOM_PRESET_KEEP=y',
+        'CONFIG_CUSTOM_PRESET_THREE=y',
+        ''
+      ].join('\n')
+    )
+  })
+
+  it('is idempotent and returns changed=false with empty diffLines when already applied', () => {
+    const original = [
+      '# Already configured',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=5000',
+      'CONFIG_SHARP_MIP_ROTATE_180=n',
+      'CONFIG_SHARP_MIP_DISPLAY_PRESET_CLOCK=y',
+      ''
+    ].join('\n')
+
+    const patched = applyKconfigDisplayPatch(original, {
+      enablePresetSymbol: 'CONFIG_SHARP_MIP_DISPLAY_PRESET_CLOCK',
+      allPresetSymbols: [
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_CLOCK',
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_ART'
+      ],
+      inverted: true,
+      durationMs: 5000,
+      rotate180: false
+    })
+
+    expect(patched.changed).toBe(false)
+    expect(patched.content).toBe(original)
+    expect(patched.diffLines).toEqual([])
+  })
+
+  it('rejects invalid preset symbol names and invalid durationMs values', () => {
+    expect(() =>
+      applyKconfigDisplayPatch('', { enablePresetSymbol: 'INVALID\nCONFIG_FOO=y' })
+    ).toThrow('Invalid Kconfig preset symbol')
+
+    expect(() =>
+      applyKconfigDisplayPatch('', { durationMs: -1 })
+    ).toThrow(RangeError)
+
+    expect(() =>
+      applyKconfigDisplayPatch('', { durationMs: 1.5 })
+    ).toThrow(RangeError)
+  })
+})
