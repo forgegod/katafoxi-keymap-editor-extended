@@ -13,6 +13,7 @@
     usedKeycodesRevision,
     type ComboIndexHit,
     type ComboIndexOther,
+    type DisplaySlot,
     type HostLegendView,
     type LayerView,
     type LegendHover,
@@ -43,6 +44,8 @@
     hostView?: HostLegendView
     layerView?: LayerView
     legendHover?: LegendHover | null
+    /** Optional explicit inline display slots from `x_displays` metadata. */
+    displaySlots?: DisplaySlot[] | null
     /**
      * Firmware-scheme view: show every matrix slot (including absent) and
      * draw layout row/col rails. The legend column owns the toggle.
@@ -57,6 +60,7 @@
     hostView,
     layerView,
     legendHover = null,
+    displaySlots = null,
     schemeMode = false
   }: Props = $props()
 
@@ -338,6 +342,7 @@
         {#if isReady}
           <KeyboardLayout
             {layout}
+            {displaySlots}
             hidden={hiddenKeys}
             bindings={keymap.layers[0]}
             layerStack={keymap.layers}

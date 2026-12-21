@@ -32,6 +32,7 @@
   import MacroPanel from './lib/components/MacroPanel.svelte'
   import BehaviorPanel from './lib/components/BehaviorPanel.svelte'
   import LayoutDiscovery from './lib/components/LayoutDiscovery.svelte'
+  import DisplayCombinationsPanel from './lib/components/DisplayCombinations/DisplayCombinationsPanel.svelte'
 
   // Proxy so context consumers stay reactive to editor.definitions ($state).
   setDefinitionsContext({
@@ -324,6 +325,7 @@
               <MacroPanel />
               <BehaviorPanel />
               <LayoutDiscovery />
+              <DisplayCombinationsPanel catalog={null} declared={null} />
               <Button
                 variant="icon"
                 class="history"
@@ -529,6 +531,7 @@
         hostView={editor.hostLegend}
         layerView={editor.layerView}
         legendHover={editor.legendHover}
+        displaySlots={null}
         schemeMode={editor.schemeMode}
       />
     {/if}
