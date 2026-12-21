@@ -72,6 +72,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     secureHeaders({
       contentSecurityPolicy: {
         defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
         styleSrc: ["'self'", 'https://fonts.googleapis.com'],
         // Key positions and scale-to-fit set element.style; style-src does not
         // cover attributes, so Chrome reports style-src-attr without this.
