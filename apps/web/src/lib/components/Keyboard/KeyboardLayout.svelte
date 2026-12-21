@@ -31,6 +31,7 @@
     usedRevision?: string
     usedLayerLabels?: readonly string[]
     hidden?: ReadonlySet<number>
+    hideReplaced?: boolean
     comboMode?: boolean
     comboPositions?: ReadonlySet<number> | null
     /** Bead hover: highlight these keys' layer strips. */
@@ -53,6 +54,7 @@
     usedRevision = '',
     usedLayerLabels = [],
     hidden,
+    hideReplaced = true,
     comboMode = false,
     comboPositions = null,
     comboPeek = null,
@@ -63,7 +65,7 @@
   const BLANK: KeyBindingNode = { value: '&none', params: [] }
 
   const effectiveHidden = $derived.by((): ReadonlySet<number> | undefined => {
-    if (!displaySlots?.length) return hidden
+    if (!hideReplaced || !displaySlots?.length) return hidden
     const merged = new Set<number>(hidden ?? [])
     for (const slot of displaySlots) {
       if (slot.replaces_positions) {

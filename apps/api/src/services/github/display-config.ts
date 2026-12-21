@@ -1,3 +1,10 @@
+import {
+  MAX_DISPLAY_DURATION_MS,
+  MIN_DISPLAY_DURATION_MS,
+  parseDisplaySlotsFromInfoJson,
+  type DisplaySlot as CoreDisplaySlot
+} from '@keymap-editor/keymap-core'
+
 export const DEFAULT_DISPLAY_SHIELD = 'sharp_mip'
 
 const KCONFIG_SYMBOL_RE = /^CONFIG_[A-Z0-9_]+$/
@@ -55,6 +62,7 @@ export type DisplayCapabilityReport =
 
 export interface KconfigDisplayPatchUpdates {
   enablePresetSymbol?: string
+  enablePresetSymbols?: string[]
   allPresetSymbols?: string[]
   inverted?: boolean
   durationMs?: number
@@ -117,13 +125,41 @@ function unquoteYamlScalar(raw: string): string {
   return trimmed
 }
 
+function splitAtDepthZero(input: string, delimiter: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let quote: "'" | '"' | null = null
+  let start = 0
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]
+    if (quote) {
+      if (ch === '\\' && quote === '"') {
+        i++
+        continue
+      }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch === '[' || ch === '{') depth++
+    else if (ch === ']' || ch === '}') depth = Math.max(0, depth - 1)
+    else if (ch === delimiter && depth === 0) {
+      parts.push(input.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(input.slice(start))
+  return parts
+}
+
 function splitShieldTokens(value: string): string[] {
   const trimmed = value.trim()
   if (!trimmed) return []
   if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-    return trimmed
-      .slice(1, -1)
-      .split(',')
+    return splitAtDepthZero(trimmed.slice(1, -1), ',')
       .map(part => unquoteYamlScalar(part))
       .filter(Boolean)
   }
@@ -136,7 +172,7 @@ function parseFlowMapping(content: string): BuildEntry | null {
   const inner = content.trim()
   if (!inner.startsWith('{') || !inner.endsWith('}')) return null
   const entry: BuildEntry = { shields: [] }
-  const pairs = inner.slice(1, -1).split(',')
+  const pairs = splitAtDepthZero(inner.slice(1, -1), ',')
   for (const pair of pairs) {
     const colon = pair.indexOf(':')
     if (colon === -1) continue
@@ -182,15 +218,17 @@ function parseBuildYamlEntries(buildYaml: string): BuildEntry[] {
       }
     }
 
-    if (inInclude === false && indent > 0) continue
+    if (!inInclude) continue
 
     if (inShieldList) {
-      if (trimmed.startsWith('- ') && indent >= shieldListIndent) {
+      const startsNewEntry =
+        indent <= shieldListIndent && /^-\s*(?:\{|([A-Za-z0-9_-]+)\s*:)/.test(trimmed)
+      if (!startsNewEntry && trimmed.startsWith('- ') && indent >= shieldListIndent) {
         const item = unquoteYamlScalar(trimmed.slice(2))
         if (current && item) current.shields.push(...splitShieldTokens(item))
         continue
       }
-      if (indent <= shieldListIndent && !trimmed.startsWith('- ')) {
+      if (startsNewEntry || (indent <= shieldListIndent && !trimmed.startsWith('- '))) {
         inShieldList = false
         shieldListIndent = -1
       }
@@ -338,6 +376,14 @@ export function parseKconfigDisplayState(confText: string): KconfigDisplayState 
   const lines = confText.split(/\r\n|\n|\r/)
 
   for (const rawLine of lines) {
+    const notSetMatch = /^\s*#\s*(CONFIG_[A-Z0-9_]+)\s+is not set\s*$/.exec(rawLine)
+    if (notSetMatch) {
+      const symbol = notSetMatch[1]!
+      if (symbol === KCONFIG_INVERTED_SYMBOL) state.inverted = false
+      else if (symbol === KCONFIG_ROTATE_180_SYMBOL) state.rotate180 = false
+      else if (symbol.startsWith(KCONFIG_PRESET_PREFIX)) presetSet.delete(symbol)
+      continue
+    }
     if (/^\s*#/.test(rawLine)) continue
     const { code } = splitAssignmentAndComment(rawLine)
     const match = /^\s*(CONFIG_[A-Z0-9_]+)\s*=\s*(.+?)\s*$/.exec(code)
@@ -366,20 +412,65 @@ export function parseKconfigDisplayState(confText: string): KconfigDisplayState 
   return state
 }
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function hasOwn(obj: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+}
+
+function isValidatedCoreSlot(value: unknown): value is CoreDisplaySlot {
+  if (!isPlainRecord(value)) return false
+  return (
+    (value.role === 'central' || value.role === 'peripheral') &&
+    typeof value.driver === 'string' &&
+    value.driver.trim().length > 0 &&
+    typeof value.width_px === 'number' &&
+    Number.isInteger(value.width_px) &&
+    value.width_px > 0 &&
+    typeof value.height_px === 'number' &&
+    Number.isInteger(value.height_px) &&
+    value.height_px > 0 &&
+    (value.orientation === 'portrait' || value.orientation === 'landscape') &&
+    typeof value.rotation_deg === 'number' &&
+    (value.rotation_deg === 0 ||
+      value.rotation_deg === 90 ||
+      value.rotation_deg === 180 ||
+      value.rotation_deg === 270) &&
+    typeof value.x === 'number' &&
+    Number.isFinite(value.x) &&
+    typeof value.y === 'number' &&
+    Number.isFinite(value.y) &&
+    typeof value.w === 'number' &&
+    Number.isFinite(value.w) &&
+    value.w > 0 &&
+    typeof value.h === 'number' &&
+    Number.isFinite(value.h) &&
+    value.h > 0 &&
+    (value.replaces_positions === undefined ||
+      (Array.isArray(value.replaces_positions) &&
+        value.replaces_positions.every(
+          pos => typeof pos === 'number' && Number.isInteger(pos) && pos >= 0
+        ) &&
+        new Set(value.replaces_positions).size === value.replaces_positions.length))
+  )
+}
+
 function validateXDisplays(value: unknown): DisplaySlots | null {
   if (Array.isArray(value)) {
     if (value.length === 0) return null
-    if (!value.every(item => isPlainRecord(item))) return null
-    return value.map(item => ({ ...(item as DisplaySlot) }))
+    if (!value.every(item => isValidatedCoreSlot(item))) return null
+    return value.map(item => ({ ...(item as unknown as DisplaySlot) }))
   }
 
   if (isPlainRecord(value)) {
     const entries = Object.entries(value)
     if (entries.length === 0) return null
-    if (!entries.every(([, slot]) => isPlainRecord(slot))) return null
-    const copy: Record<string, DisplaySlot> = {}
+    if (!entries.every(([key, slot]) => !UNSAFE_KEYS.has(key) && isValidatedCoreSlot(slot))) {
+      return null
+    }
+    const copy = Object.create(null) as Record<string, DisplaySlot>
     for (const [key, slot] of entries) {
-      copy[key] = { ...(slot as DisplaySlot) }
+      copy[key] = { ...(slot as unknown as DisplaySlot) }
     }
     return copy
   }
@@ -393,19 +484,40 @@ function extractSlotsFromInfoJson(
 ): { slots: DisplaySlots | null; invalidDeclared: boolean } {
   if (!isPlainRecord(infoJson)) return { slots: null, invalidDeclared: false }
 
+  if (hasOwn(infoJson, 'x_displays')) {
+    const rawDisplays = infoJson.x_displays
+    const resolvedLayout =
+      layoutName ||
+      (isPlainRecord(rawDisplays)
+        ? Object.keys(rawDisplays).find(k => !UNSAFE_KEYS.has(k))
+        : undefined)
+    if (resolvedLayout) {
+      try {
+        const parsed = parseDisplaySlotsFromInfoJson(infoJson, resolvedLayout)
+        if (parsed !== null) {
+          return parsed.length > 0
+            ? { slots: parsed.map(slot => ({ ...slot })), invalidDeclared: false }
+            : { slots: null, invalidDeclared: true }
+        }
+      } catch {
+        return { slots: null, invalidDeclared: true }
+      }
+    }
+  }
+
   const candidateContainers: Record<string, unknown>[] = []
 
-  if (layoutName && isPlainRecord(infoJson[layoutName])) {
+  if (layoutName && !UNSAFE_KEYS.has(layoutName) && hasOwn(infoJson, layoutName) && isPlainRecord(infoJson[layoutName])) {
     candidateContainers.push(infoJson[layoutName] as Record<string, unknown>)
   }
 
-  if (isPlainRecord(infoJson.layouts)) {
+  if (hasOwn(infoJson, 'layouts') && isPlainRecord(infoJson.layouts)) {
     const layouts = infoJson.layouts as Record<string, unknown>
-    if (layoutName && isPlainRecord(layouts[layoutName])) {
+    if (layoutName && !UNSAFE_KEYS.has(layoutName) && hasOwn(layouts, layoutName) && isPlainRecord(layouts[layoutName])) {
       candidateContainers.push(layouts[layoutName] as Record<string, unknown>)
     } else if (!layoutName) {
       for (const value of Object.values(layouts)) {
-        if (isPlainRecord(value) && Object.prototype.hasOwnProperty.call(value, 'x_displays')) {
+        if (isPlainRecord(value) && hasOwn(value, 'x_displays')) {
           candidateContainers.push(value)
           break
         }
@@ -415,7 +527,7 @@ function extractSlotsFromInfoJson(
 
   let invalidDeclared = false
   for (const container of candidateContainers) {
-    if (!Object.prototype.hasOwnProperty.call(container, 'x_displays')) continue
+    if (!hasOwn(container, 'x_displays')) continue
     const validated = validateXDisplays(container.x_displays)
     if (validated) return { slots: validated, invalidDeclared: false }
     invalidDeclared = true
@@ -463,7 +575,26 @@ export function detectDisplayCapabilityState(
     .join('\n')
   const kconfig = parseKconfigDisplayState(mergedKconfigText)
 
-  if (!buildDetection.declared && !slots) {
+  const slotDrivers = (() => {
+    if (!slots) return [] as string[]
+    const list = Array.isArray(slots) ? slots : Object.values(slots)
+    return list
+      .map(slot => (typeof slot?.driver === 'string' ? slot.driver.trim() : ''))
+      .filter(Boolean)
+  })()
+  const uniqueDrivers = [...new Set(slotDrivers)]
+  const slotDriver = uniqueDrivers.length === 1 ? uniqueDrivers[0]! : null
+
+  if (uniqueDrivers.length > 1) {
+    return {
+      supported: false,
+      reason: `Declared x_displays slots mix incompatible drivers: ${uniqueDrivers.join(', ')}.`,
+      slots: null,
+      kconfig
+    }
+  }
+
+  if (!buildDetection.declared && (!slots || !slotDriver)) {
     const reasons: string[] = [buildDetection.reason]
     if (infoResult.invalidDeclared || sidecarResult.invalidDeclared) {
       reasons.push('Declared x_displays metadata is invalid or empty.')
@@ -473,6 +604,15 @@ export function detectDisplayCapabilityState(
     return {
       supported: false,
       reason: reasons.join(' '),
+      slots: null,
+      kconfig
+    }
+  }
+
+  if (buildDetection.declared && slotDriver && slotDriver !== shieldName) {
+    return {
+      supported: false,
+      reason: `Declared x_displays driver "${slotDriver}" does not match build.yaml shield "${shieldName}".`,
       slots: null,
       kconfig
     }
@@ -491,7 +631,7 @@ export function detectDisplayCapabilityState(
 
   return {
     supported: true,
-    driver: shieldName,
+    driver: buildDetection.declared ? shieldName : slotDriver!,
     slots,
     kconfig,
     rotate180Declared: kconfig.rotate180 !== null,
@@ -590,17 +730,28 @@ export function applyKconfigDisplayPatch(
 ): KconfigDisplayPatchResult {
   const targetValues = new Map<string, string>()
 
+  const enabledPresets: string[] = []
   if (updates.enablePresetSymbol !== undefined) {
-    if (!KCONFIG_SYMBOL_RE.test(updates.enablePresetSymbol)) {
-      throw new Error(`Invalid Kconfig preset symbol: ${updates.enablePresetSymbol}`)
+    enabledPresets.push(updates.enablePresetSymbol)
+  }
+  if (updates.enablePresetSymbols !== undefined) {
+    enabledPresets.push(...updates.enablePresetSymbols)
+  }
+  for (const symbol of enabledPresets) {
+    if (!KCONFIG_SYMBOL_RE.test(symbol)) {
+      throw new Error(`Invalid Kconfig preset symbol: ${symbol}`)
     }
-    targetValues.set(updates.enablePresetSymbol, 'y')
+    targetValues.set(symbol, 'y')
   }
   if (updates.inverted !== undefined) {
     targetValues.set(KCONFIG_INVERTED_SYMBOL, updates.inverted ? 'y' : 'n')
   }
   if (updates.durationMs !== undefined) {
-    if (!Number.isSafeInteger(updates.durationMs) || updates.durationMs < 0) {
+    if (
+      !Number.isSafeInteger(updates.durationMs) ||
+      updates.durationMs < MIN_DISPLAY_DURATION_MS ||
+      updates.durationMs > MAX_DISPLAY_DURATION_MS
+    ) {
       throw new RangeError(`Invalid display durationMs: ${String(updates.durationMs)}`)
     }
     targetValues.set(KCONFIG_DURATION_MS_SYMBOL, String(updates.durationMs))
@@ -610,15 +761,28 @@ export function applyKconfigDisplayPatch(
   }
 
   const presetSet = new Set(updates.allPresetSymbols ?? [])
-  const switchPreset = updates.enablePresetSymbol !== undefined
-  const detectedEol = confText.includes('\r\n') ? '\r\n' : '\n'
+  const switchChoicePreset = enabledPresets.some(
+    sym => sym.startsWith(KCONFIG_PRESET_PREFIX) || presetSet.has(sym)
+  )
   const records = splitLinesPreservingEol(confText)
+  const lastNonEmptyEol = [...records].reverse().find(r => r.eol !== '')?.eol
+  const detectedEol =
+    lastNonEmptyEol ?? (confText.includes('\r\n') ? '\r\n' : confText.includes('\r') ? '\r' : '\n')
   const originalTexts = records.map(r => r.text)
   const updatedRecords: LineRecord[] = records.map(r => ({ text: r.text, eol: r.eol }))
   const foundSymbols = new Set<string>()
 
   for (let i = 0; i < updatedRecords.length; i++) {
     const record = updatedRecords[i]!
+    const notSetMatch = /^\s*#\s*(CONFIG_[A-Z0-9_]+)\s+is not set\s*$/.exec(record.text)
+    if (notSetMatch) {
+      const symbol = notSetMatch[1]!
+      if (targetValues.has(symbol)) {
+        foundSymbols.add(symbol)
+        record.text = `${symbol}=${targetValues.get(symbol)!}`
+      }
+      continue
+    }
     if (/^\s*#/.test(record.text)) continue
 
     const { code, trailing } = splitAssignmentAndComment(record.text)
@@ -637,9 +801,11 @@ export function applyKconfigDisplayPatch(
     }
 
     if (
-      switchPreset &&
+      switchChoicePreset &&
       currentValue === 'y' &&
-      (presetSet.has(symbol!) || symbol!.startsWith(KCONFIG_PRESET_PREFIX))
+      (presetSet.size > 0
+        ? presetSet.has(symbol!)
+        : symbol!.startsWith(KCONFIG_PRESET_PREFIX))
     ) {
       record.text = `# ${record.text}`
     }

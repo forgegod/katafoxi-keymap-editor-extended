@@ -1,6 +1,12 @@
 import {
+  DEFAULT_DURATION_MS_SYMBOL,
+  DEFAULT_INVERTED_SYMBOL,
+  DEFAULT_PRESET_PREFIX,
+  DEFAULT_ROTATE_180_SYMBOL,
   emitDisplayPresetKconfig,
   matchDisplayCatalog,
+  MAX_DISPLAY_DURATION_MS,
+  MIN_DISPLAY_DURATION_MS,
   type DeclaredDisplayState,
   type DisplayCatalog,
   type DisplayMatchResult,
@@ -11,6 +17,8 @@ import {
   type DisplaySlot,
   type EmitDisplayPresetKconfigOptions
 } from '@keymap-editor/keymap-core'
+
+export { MAX_DISPLAY_DURATION_MS, MIN_DISPLAY_DURATION_MS }
 
 export type {
   DeclaredDisplayState,
@@ -196,18 +204,37 @@ export function resolveDisplayMatch(
   return matchDisplayCatalog(catalog, declared)
 }
 
+export interface ManagedDisplayKconfigSymbols {
+  presetPrefix?: string
+  invertedSymbol?: string
+  rotate180Symbol?: string
+  durationMsSymbol?: string
+  removableSymbols?: ReadonlySet<string>
+}
+
 export function buildDisplayKconfigDiffLines(
   previousLines: readonly string[],
-  nextLines: readonly string[]
+  nextLines: readonly string[],
+  managed?: string | ManagedDisplayKconfigSymbols
 ): DisplayKconfigDiffLine[] {
   const prevMap = normalizeKconfigLines(previousLines)
   const nextMap = normalizeKconfigLines(nextLines)
   const keys = [...new Set([...prevMap.keys(), ...nextMap.keys()])].sort(codeUnitSort)
   const diff: DisplayKconfigDiffLine[] = []
+  const opts: ManagedDisplayKconfigSymbols | undefined =
+    typeof managed === 'string' ? { presetPrefix: managed } : managed
+  const prefix = opts?.presetPrefix ?? DEFAULT_PRESET_PREFIX
+  const invSym = opts?.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL
+  const rotSym = opts?.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL
+  const durSym = opts?.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL
 
   for (const key of keys) {
     const prev = prevMap.get(key)
     const next = nextMap.get(key)
+    const isManaged =
+      opts?.removableSymbols !== undefined
+        ? opts.removableSymbols.has(key)
+        : key.startsWith(prefix) || key === invSym || key === rotSym || key === durSym
     if (prev !== undefined && next !== undefined) {
       if (prev === next) {
         diff.push({ kind: 'context', text: next })
@@ -216,6 +243,9 @@ export function buildDisplayKconfigDiffLines(
         diff.push({ kind: 'add', text: next })
       }
     } else if (prev !== undefined) {
+      if (opts && !isManaged) {
+        continue
+      }
       diff.push({ kind: 'remove', text: prev })
     } else if (next !== undefined) {
       diff.push({ kind: 'add', text: next })
@@ -262,7 +292,8 @@ export function stageDisplayCombination(
     anySupportsDuration &&
     typeof selection.durationMs === 'number' &&
     Number.isInteger(selection.durationMs) &&
-    selection.durationMs > 0
+    selection.durationMs >= MIN_DISPLAY_DURATION_MS &&
+    selection.durationMs <= MAX_DISPLAY_DURATION_MS
       ? selection.durationMs
       : null
 
@@ -270,10 +301,10 @@ export function stageDisplayCombination(
 
   for (const preset of selectedPresets) {
     const opts: EmitDisplayPresetKconfigOptions = {}
-    if (preset.supportsInvert) {
+    if (preset.supportsInvert && selection.inverted !== undefined) {
       opts.inverted = inverted
     }
-    if (supportsRotate180) {
+    if (supportsRotate180 && selection.rotate180 !== undefined) {
       opts.rotate180 = rotate180
     }
     if (presetSupportsDuration(preset) && validDuration !== null) {
@@ -289,7 +320,34 @@ export function stageDisplayCombination(
     .sort(([a], [b]) => codeUnitSort(a, b))
     .map(([, line]) => line)
 
-  const diffLines = buildDisplayKconfigDiffLines(selection.previousLines ?? [], lines)
+  const presetPrefix = catalog.kconfig.presetPrefix ?? DEFAULT_PRESET_PREFIX
+  const invSym = catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL
+  const rotSym = catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL
+  const durSym = catalog.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL
+  const changedRoles = new Set<DisplayRole>(selectedPresets.map(p => p.role))
+  const removableSymbols = new Set<string>()
+  for (const preset of catalog.presets) {
+    if (changedRoles.has(preset.role)) removableSymbols.add(preset.kconfigSymbol)
+  }
+  for (const raw of selection.previousLines ?? []) {
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const key = kconfigKey(trimmed)
+    if (key.startsWith(presetPrefix) && changedRoles.has('peripheral')) {
+      removableSymbols.add(key)
+    }
+  }
+  if (merged.has(invSym)) removableSymbols.add(invSym)
+  if (merged.has(rotSym)) removableSymbols.add(rotSym)
+  if (merged.has(durSym)) removableSymbols.add(durSym)
+
+  const diffLines = buildDisplayKconfigDiffLines(selection.previousLines ?? [], lines, {
+    presetPrefix,
+    invertedSymbol: invSym,
+    rotate180Symbol: rotSym,
+    durationMsSymbol: durSym,
+    removableSymbols
+  })
   const reflashRequired = selectedPresets.some(p => p.reflashRequired)
 
   return {
@@ -315,13 +373,25 @@ export function deriveDeclaredDisplayStateFromSlots(
 ): DeclaredDisplayState | null {
   if (!slots || slots.length === 0) return null
   const primary = slots[0]
+  if (
+    slots.some(
+      slot =>
+        slot.driver !== primary.driver ||
+        slot.width_px !== primary.width_px ||
+        slot.height_px !== primary.height_px ||
+        slot.orientation !== primary.orientation ||
+        slot.rotation_deg !== primary.rotation_deg
+    )
+  ) {
+    return null
+  }
   const roles = [...new Set<DisplayRole>(slots.map(slot => slot.role))]
   const declared: DeclaredDisplayState = {
     driver: primary.driver,
     width_px: primary.width_px,
     height_px: primary.height_px,
     orientation: primary.orientation,
-    split: extras.split ?? slots.length > 1,
+    split: extras.split ?? false,
     rotation_deg: primary.rotation_deg,
     roles,
     source: 'x_displays'

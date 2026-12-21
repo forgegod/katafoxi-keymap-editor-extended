@@ -76,7 +76,7 @@ function makeCatalog(overrides: Partial<{ rotation_supported: number[] }> = {}):
         mode: 'reactive_wpm',
         kconfigSymbol: 'CONFIG_SHARP_MIP_PRESET_BONGO_CAT',
         frameCount: 4,
-        defaultDurationMs: 250,
+        defaultDurationMs: 1200,
         estimatedFlashBytes: 18432,
         supportsInvert: true,
         reflashRequired: true,
@@ -279,17 +279,18 @@ describe('DisplayCombinationsPanel', () => {
     expect(modalRoot.textContent).toContain('Source: example/widgets')
     expect(modalRoot.textContent).toContain('Code: MIT')
 
+    const realCards = () => modalRoot.querySelectorAll('.display-preset-card:not([data-role-none])')
     clickTab('Static')
-    expect(modalRoot.querySelectorAll('.display-preset-card')).toHaveLength(1)
+    expect(realCards()).toHaveLength(1)
     expect(modalRoot.textContent).toContain('No peripheral presets match this filter.')
 
     clickTab('Animated')
-    expect(modalRoot.querySelectorAll('.display-preset-card')).toHaveLength(2)
+    expect(realCards()).toHaveLength(2)
     expect(modalRoot.textContent).toContain('Urchin Wave')
     expect(modalRoot.textContent).toContain('Bongo Cat')
 
     clickTab('Slideshow')
-    expect(modalRoot.querySelectorAll('.display-preset-card')).toHaveLength(1)
+    expect(realCards()).toHaveLength(1)
     expect(modalRoot.textContent).toContain('Slideshow Loop')
   })
 
@@ -314,15 +315,15 @@ describe('DisplayCombinationsPanel', () => {
     expect(peripheralPreview().getAttribute('data-preview-kind')).toBe('urchin')
     expect(centralPreview().getAttribute('data-frame')).toBe('0')
 
-    // Change duration to 200ms and verify timer advances both previews.
+    // Change total duration to 1600ms (4 frames -> 400ms/frame on both animated previews).
     const durationInput = modalRoot.querySelector<HTMLInputElement>(
-      '[aria-label="Frame duration (ms)"]'
+      '[aria-label="Total duration (ms)"]'
     )!
-    durationInput.value = '200'
+    durationInput.value = '1600'
     durationInput.dispatchEvent(new Event('input', { bubbles: true }))
     flushSync()
 
-    vi.advanceTimersByTime(200)
+    vi.advanceTimersByTime(400)
     flushSync()
     expect(centralPreview().getAttribute('data-frame')).toBe('1')
     expect(centralPreview().getAttribute('aria-label')).toContain('TAP L')
@@ -331,25 +332,25 @@ describe('DisplayCombinationsPanel', () => {
     // Pause stops playback.
     findButton('Pause preview').click()
     flushSync()
-    vi.advanceTimersByTime(1000)
+    vi.advanceTimersByTime(2000)
     flushSync()
     expect(centralPreview().getAttribute('data-frame')).toBe('1')
     expect(peripheralPreview().getAttribute('data-frame')).toBe('1')
 
-    // Slideshow and random boot previews switch cleanly.
+    // Slideshow (500ms total / 4 frames = 125ms/frame) and random boot (400ms / 3 = 133ms/frame).
     clickPreset('Slideshow Loop')
     expect(peripheralPreview().getAttribute('data-preview-kind')).toBe('slideshow')
     expect(peripheralPreview().textContent).toContain('1/4')
     findButton('Play preview').click()
     flushSync()
-    vi.advanceTimersByTime(500)
+    vi.advanceTimersByTime(125)
     flushSync()
     expect(peripheralPreview().textContent).toContain('2/4')
 
     clickPreset('Random Boot Set')
     expect(peripheralPreview().getAttribute('data-preview-kind')).toBe('random_boot')
     expect(peripheralPreview().textContent).toContain('BOOT')
-    vi.advanceTimersByTime(400)
+    vi.advanceTimersByTime(135)
     flushSync()
     expect(peripheralPreview().getAttribute('data-frame')).toBe('1')
   })
@@ -401,12 +402,16 @@ describe('DisplayCombinationsPanel', () => {
     await tick()
 
     const central = modalRoot.querySelector('.mip-preview[data-role="central"]')!
-    // Initial rotation matches declared 180°.
+    // Explicit Kconfig =n wins over declared rotation_deg: 180.
+    expect(central.getAttribute('data-rotation')).toBe('0')
+
+    // Toggle 180° rotation and dark background (invert) live.
+    findButton('Rotate 180°').click()
+    flushSync()
     expect(central.getAttribute('data-rotation')).toBe('180')
     expect(central.querySelector('.is-rotated-180')).not.toBeNull()
 
-    // Toggle dark bg (invert).
-    findButton('Dark bg').click()
+    findButton('Dark background').click()
     flushSync()
     expect(central.getAttribute('data-inverted')).toBe('true')
 
@@ -448,13 +453,13 @@ describe('DisplayCombinationsPanel', () => {
     await tick()
 
     const durationInput = modalRoot.querySelector<HTMLInputElement>(
-      '[aria-label="Frame duration (ms)"]'
+      '[aria-label="Total duration (ms)"]'
     )!
     durationInput.value = '0'
     durationInput.dispatchEvent(new Event('input', { bubbles: true }))
     flushSync()
 
-    expect(modalRoot.querySelector('[role="alert"]')?.textContent).toContain('positive integer')
+    expect(modalRoot.querySelector('[role="alert"]')?.textContent).toContain('300 and 600000 ms')
     expect(findButton('Stage display config').disabled).toBe(true)
   })
 })

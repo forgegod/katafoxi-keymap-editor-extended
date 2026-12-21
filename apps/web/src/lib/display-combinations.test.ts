@@ -60,7 +60,7 @@ function makeCatalog(): DisplayCatalog {
         mode: 'reactive_wpm',
         kconfigSymbol: 'CONFIG_SHARP_MIP_PRESET_BONGO_WPM',
         frameCount: 4,
-        defaultDurationMs: 250,
+        defaultDurationMs: 1200,
         estimatedFlashBytes: 18432,
         supportsInvert: true,
         reflashRequired: true,
@@ -290,7 +290,7 @@ describe('display-combinations web helpers', () => {
       }
     ]
     expect(
-      deriveDeclaredDisplayStateFromSlots(slots, { zmk_version: 'v0.3', lvgl_version: 8 })
+      deriveDeclaredDisplayStateFromSlots(slots, { split: true, zmk_version: 'v0.3', lvgl_version: 8 })
     ).toEqual({
       driver: 'sharp_mip',
       width_px: 68,
@@ -303,5 +303,6 @@ describe('display-combinations web helpers', () => {
       lvgl_version: 8,
       source: 'x_displays'
     })
+    expect(deriveDeclaredDisplayStateFromSlots(slots)?.split).toBe(false)
   })
 })

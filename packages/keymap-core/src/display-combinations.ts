@@ -127,9 +127,22 @@ const KCONFIG_PREFIX_RE = /^CONFIG_[A-Z0-9_]*$/
 const PRESET_ID_RE = /^[a-z0-9][a-z0-9._-]*$/i
 const RUNTIME_URL_RE = /(?:^|\s)(?:https?:|ftp:|file:|data:|blob:|javascript:)|^\/\//i
 
-const DEFAULT_INVERTED_SYMBOL = 'CONFIG_SHARP_MIP_WIDGET_INVERTED'
-const DEFAULT_DURATION_MS_SYMBOL = 'CONFIG_SHARP_MIP_ART_DURATION_MS'
-const DEFAULT_ROTATE_180_SYMBOL = 'CONFIG_SHARP_MIP_ROTATE_180'
+export const DEFAULT_INVERTED_SYMBOL = 'CONFIG_SHARP_MIP_WIDGET_INVERTED'
+export const DEFAULT_DURATION_MS_SYMBOL = 'CONFIG_SHARP_MIP_ART_DURATION_MS'
+export const DEFAULT_ROTATE_180_SYMBOL = 'CONFIG_SHARP_MIP_ROTATE_180'
+export const DEFAULT_PRESET_PREFIX = 'CONFIG_SHARP_MIP_DISPLAY_PRESET_'
+export const MIN_DISPLAY_DURATION_MS = 300
+export const MAX_DISPLAY_DURATION_MS = 600000
+
+const ALLOWED_KCONFIG_KEYS = new Set([
+  'presetPrefix',
+  'invertedSymbol',
+  'durationMsSymbol',
+  'rotate180Symbol',
+  'invert',
+  'durationMs',
+  'rotate180'
+])
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -409,6 +422,11 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
     errors.push('kconfig must be an object')
   } else {
     const kc = input.kconfig
+    for (const key of Object.keys(kc)) {
+      if (!ALLOWED_KCONFIG_KEYS.has(key)) {
+        errors.push(`kconfig contains unsupported key "${key}"`)
+      }
+    }
     if (kc.presetPrefix !== undefined) {
       if (typeof kc.presetPrefix !== 'string' || !KCONFIG_PREFIX_RE.test(kc.presetPrefix)) {
         errors.push('kconfig.presetPrefix must match CONFIG_[A-Z0-9_]*')
@@ -419,25 +437,37 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
     if (kc.invertedSymbol !== undefined && (typeof kc.invertedSymbol !== 'string' || !KCONFIG_SYMBOL_RE.test(kc.invertedSymbol))) {
       errors.push('kconfig.invertedSymbol must be a valid CONFIG_* symbol')
     }
+    if (kc.invert !== undefined && (typeof kc.invert !== 'string' || !KCONFIG_SYMBOL_RE.test(kc.invert))) {
+      errors.push('kconfig.invert must be a valid CONFIG_* symbol')
+    }
     if (kc.durationMsSymbol !== undefined && (typeof kc.durationMsSymbol !== 'string' || !KCONFIG_SYMBOL_RE.test(kc.durationMsSymbol))) {
       errors.push('kconfig.durationMsSymbol must be a valid CONFIG_* symbol')
+    }
+    if (kc.durationMs !== undefined && (typeof kc.durationMs !== 'string' || !KCONFIG_SYMBOL_RE.test(kc.durationMs))) {
+      errors.push('kconfig.durationMs must be a valid CONFIG_* symbol')
     }
     if (kc.rotate180Symbol !== undefined && (typeof kc.rotate180Symbol !== 'string' || !KCONFIG_SYMBOL_RE.test(kc.rotate180Symbol))) {
       errors.push('kconfig.rotate180Symbol must be a valid CONFIG_* symbol')
     }
+    if (kc.rotate180 !== undefined && (typeof kc.rotate180 !== 'string' || !KCONFIG_SYMBOL_RE.test(kc.rotate180))) {
+      errors.push('kconfig.rotate180 must be a valid CONFIG_* symbol')
+    }
+    const rawInvert = kc.invertedSymbol ?? kc.invert
+    const rawDuration = kc.durationMsSymbol ?? kc.durationMs
+    const rawRotate180 = kc.rotate180Symbol ?? kc.rotate180
 
     validatedKconfig = {}
     if (typeof kc.presetPrefix === 'string' && KCONFIG_PREFIX_RE.test(kc.presetPrefix)) {
       validatedKconfig.presetPrefix = kc.presetPrefix
     }
-    if (typeof kc.invertedSymbol === 'string' && KCONFIG_SYMBOL_RE.test(kc.invertedSymbol)) {
-      validatedKconfig.invertedSymbol = kc.invertedSymbol
+    if (typeof rawInvert === 'string' && KCONFIG_SYMBOL_RE.test(rawInvert)) {
+      validatedKconfig.invertedSymbol = rawInvert
     }
-    if (typeof kc.durationMsSymbol === 'string' && KCONFIG_SYMBOL_RE.test(kc.durationMsSymbol)) {
-      validatedKconfig.durationMsSymbol = kc.durationMsSymbol
+    if (typeof rawDuration === 'string' && KCONFIG_SYMBOL_RE.test(rawDuration)) {
+      validatedKconfig.durationMsSymbol = rawDuration
     }
-    if (typeof kc.rotate180Symbol === 'string' && KCONFIG_SYMBOL_RE.test(kc.rotate180Symbol)) {
-      validatedKconfig.rotate180Symbol = kc.rotate180Symbol
+    if (typeof rawRotate180 === 'string' && KCONFIG_SYMBOL_RE.test(rawRotate180)) {
+      validatedKconfig.rotate180Symbol = rawRotate180
     }
   }
 
@@ -488,8 +518,15 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
       if (!isPositiveInt(rawPreset.frameCount)) {
         errors.push(`${prefix}.frameCount must be a positive integer`)
       }
-      if (rawPreset.defaultDurationMs !== undefined && !isPositiveInt(rawPreset.defaultDurationMs)) {
-        errors.push(`${prefix}.defaultDurationMs must be a positive integer when present`)
+      if (
+        rawPreset.defaultDurationMs !== undefined &&
+        (!isPositiveInt(rawPreset.defaultDurationMs) ||
+          rawPreset.defaultDurationMs < MIN_DISPLAY_DURATION_MS ||
+          rawPreset.defaultDurationMs > MAX_DISPLAY_DURATION_MS)
+      ) {
+        errors.push(
+          `${prefix}.defaultDurationMs must be an integer between ${MIN_DISPLAY_DURATION_MS} and ${MAX_DISPLAY_DURATION_MS} when present`
+        )
       }
       if (!isPositiveInt(rawPreset.estimatedFlashBytes)) {
         errors.push(`${prefix}.estimatedFlashBytes must be a positive integer`)
@@ -757,6 +794,11 @@ export function emitDisplayPresetKconfig(
     if (!isPositiveInt(options.durationMs)) {
       throw new Error('durationMs must be a positive integer.')
     }
+    if (options.durationMs < MIN_DISPLAY_DURATION_MS || options.durationMs > MAX_DISPLAY_DURATION_MS) {
+      throw new Error(
+        `durationMs must be between ${MIN_DISPLAY_DURATION_MS} and ${MAX_DISPLAY_DURATION_MS} ms.`
+      )
+    }
     if (!supportsDuration) {
       throw new Error(
         `Display preset "${preset.id}" (mode "${preset.mode}") does not support durationMs.`
@@ -764,6 +806,15 @@ export function emitDisplayPresetKconfig(
     }
     lines.push(`${durationMsSymbol}=${options.durationMs}`)
   } else if (preset.defaultDurationMs !== undefined) {
+    if (
+      !isPositiveInt(preset.defaultDurationMs) ||
+      preset.defaultDurationMs < MIN_DISPLAY_DURATION_MS ||
+      preset.defaultDurationMs > MAX_DISPLAY_DURATION_MS
+    ) {
+      throw new Error(
+        `defaultDurationMs must be between ${MIN_DISPLAY_DURATION_MS} and ${MAX_DISPLAY_DURATION_MS} ms.`
+      )
+    }
     lines.push(`${durationMsSymbol}=${preset.defaultDurationMs}`)
   }
 

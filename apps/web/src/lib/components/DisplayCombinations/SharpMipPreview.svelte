@@ -51,7 +51,8 @@
   const intervalMs = $derived.by(() => {
     const candidate = durationMs ?? preset?.defaultDurationMs ?? DEFAULT_DISPLAY_DURATION_MS
     if (!Number.isFinite(candidate) || candidate <= 0) return DEFAULT_DISPLAY_DURATION_MS
-    return Math.max(50, Math.round(candidate))
+    const perFrame = totalFrames > 1 ? candidate / totalFrames : candidate
+    return Math.max(50, Math.round(perFrame))
   })
   const displayLabel = $derived(
     label ?? preset?.label ?? (role === 'central' ? 'Central display' : 'Peripheral display')

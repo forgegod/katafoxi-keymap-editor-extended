@@ -333,7 +333,7 @@
 @media (max-width: 760px) {
   .display-combinations-panel {
     width: calc(100vw - 16px);
-    max-height: calc(100dvh - 32px);
+    max-height: calc(100dvh - 88px);
     padding: 12px;
   }
 

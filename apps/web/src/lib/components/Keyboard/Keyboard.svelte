@@ -172,7 +172,15 @@
 
   const hiddenKeys = $derived.by(() => {
     if (schemeMode) return new Set<number>()
-    return new Set(absentLayoutIndexes(layout))
+    const merged = new Set(absentLayoutIndexes(layout))
+    if (displaySlots?.length) {
+      for (const slot of displaySlots) {
+        if (slot.replaces_positions) {
+          for (const pos of slot.replaces_positions) merged.add(pos)
+        }
+      }
+    }
+    return merged
   })
 
   const bounds = $derived.by(() => {
@@ -194,6 +202,19 @@
       maxX = Math.max(maxX, box.max.x)
       maxY = Math.max(maxY, box.max.y)
       counted++
+    }
+    if (displaySlots?.length) {
+      for (const slot of displaySlots) {
+        const box = getKeyBoundingBox(
+          { x: slot.x, y: slot.y },
+          { u: slot.w, h: slot.h }
+        )
+        minX = Math.min(minX, box.min.x)
+        minY = Math.min(minY, box.min.y)
+        maxX = Math.max(maxX, box.max.x)
+        maxY = Math.max(maxY, box.max.y)
+        counted++
+      }
     }
     if (counted === 0 || !Number.isFinite(minX) || !Number.isFinite(minY)) {
       return { minX: 0, minY: 0, width: 0, height: 0 }
@@ -342,8 +363,9 @@
         {#if isReady}
           <KeyboardLayout
             {layout}
-            {displaySlots}
+            displaySlots={schemeMode ? null : displaySlots}
             hidden={hiddenKeys}
+            hideReplaced={false}
             bindings={keymap.layers[0]}
             layerStack={keymap.layers}
             layerIndex={0}

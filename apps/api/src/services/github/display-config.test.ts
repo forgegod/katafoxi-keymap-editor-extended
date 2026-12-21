@@ -176,10 +176,36 @@ include:
     })
   })
 
-  it('reads valid x_displays from infoJson[layoutName] and infoJson.layouts[layoutName]', () => {
+  it('reads valid x_displays from top-level infoJson.x_displays, infoJson[layoutName], and infoJson.layouts[layoutName]', () => {
+    const validSlot = {
+      role: 'peripheral',
+      driver: 'sharp_mip',
+      width_px: 160,
+      height_px: 68,
+      orientation: 'portrait',
+      rotation_deg: 0,
+      x: 8.12,
+      y: 0.78,
+      w: 0.74,
+      h: 1.76
+    }
+    const topLevelReport = detectDisplayCapabilityState({
+      infoJson: {
+        x_displays: {
+          LAYOUT_DEFAULT: [validSlot]
+        }
+      },
+      layoutName: 'LAYOUT_DEFAULT'
+    })
+    expect(topLevelReport.supported).toBe(true)
+    if (topLevelReport.supported) {
+      expect(topLevelReport.slots).toEqual([validSlot])
+      expect(topLevelReport.driver).toBe('sharp_mip')
+    }
+
     const directInfo = {
       LAYOUT_DEFAULT: {
-        x_displays: [{ id: 'primary', role: 'art' }]
+        x_displays: [validSlot]
       }
     }
     const directReport = detectDisplayCapabilityState({
@@ -188,7 +214,7 @@ include:
     })
     expect(directReport.supported).toBe(true)
     if (!directReport.supported) return
-    expect(directReport.slots).toEqual([{ id: 'primary', role: 'art' }])
+    expect(directReport.slots).toEqual([validSlot])
     expect(directReport.rotate180Declared).toBe(false)
 
     const nestedInfo = {
@@ -196,8 +222,8 @@ include:
         LAYOUT_SPLIT: {
           layout: [],
           x_displays: {
-            left: { role: 'status' },
-            right: { role: 'art' }
+            left: { ...validSlot, role: 'central' },
+            right: validSlot
           }
         }
       }
@@ -209,26 +235,46 @@ include:
     expect(nestedReport.supported).toBe(true)
     if (!nestedReport.supported) return
     expect(nestedReport.slots).toEqual({
-      left: { role: 'status' },
-      right: { role: 'art' }
+      left: { ...validSlot, role: 'central' },
+      right: validSlot
     })
   })
 
   it('uses explicit sidecarJson with x_displays and no layouts as fallback', () => {
+    const validSlot = {
+      role: 'peripheral',
+      driver: 'sharp_mip',
+      width_px: 160,
+      height_px: 68,
+      orientation: 'portrait',
+      rotation_deg: 0,
+      x: 8.12,
+      y: 0.78,
+      w: 0.74,
+      h: 1.76
+    }
     const validSidecar = detectDisplayCapabilityState({
       sidecarJson: {
-        x_displays: [{ id: 'side', width: 160, height: 68 }]
+        x_displays: [validSlot]
       }
     })
     expect(validSidecar.supported).toBe(true)
     if (validSidecar.supported) {
-      expect(validSidecar.slots).toEqual([{ id: 'side', width: 160, height: 68 }])
+      expect(validSidecar.slots).toEqual([validSlot])
     }
+
+    const invalidMinimalSidecar = detectDisplayCapabilityState({
+      sidecarJson: {
+        x_displays: [{ id: 'side', width: 160, height: 68 }]
+      }
+    })
+    expect(invalidMinimalSidecar.supported).toBe(false)
+    expect(invalidMinimalSidecar.slots).toBeNull()
 
     const rejectedWithLayouts = detectDisplayCapabilityState({
       sidecarJson: {
         layouts: {},
-        x_displays: [{ id: 'side' }]
+        x_displays: [validSlot]
       }
     })
     expect(rejectedWithLayouts.supported).toBe(false)
@@ -350,7 +396,7 @@ describe('applyKconfigDisplayPatch', () => {
     expect(patched.content).toBe(
       [
         '# CONFIG_CUSTOM_PRESET_ONE=y',
-        '# CONFIG_SHARP_MIP_DISPLAY_PRESET_TWO=y',
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_TWO=y',
         'CONFIG_CUSTOM_PRESET_KEEP=y',
         'CONFIG_CUSTOM_PRESET_THREE=y',
         ''
@@ -396,5 +442,80 @@ describe('applyKconfigDisplayPatch', () => {
     expect(() =>
       applyKconfigDisplayPatch('', { durationMs: 1.5 })
     ).toThrow(RangeError)
+    expect(() =>
+      applyKconfigDisplayPatch('', { durationMs: 299 })
+    ).toThrow(RangeError)
+    expect(() =>
+      applyKconfigDisplayPatch('', { durationMs: 600001 })
+    ).toThrow(RangeError)
+    expect(applyKconfigDisplayPatch('', { durationMs: 300 }).content).toBe(
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=300\n'
+    )
+    expect(applyKconfigDisplayPatch('', { durationMs: 600000 }).content).toBe(
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=600000\n'
+    )
+    expect(
+      applyKconfigDisplayPatch('# CONFIG_SHARP_MIP_WIDGET_INVERTED is not set\n', {
+        inverted: true
+      }).content
+    ).toBe('CONFIG_SHARP_MIP_WIDGET_INVERTED=y\n')
+    expect(
+      parseKconfigDisplayState('# CONFIG_SHARP_MIP_WIDGET_INVERTED is not set\n').inverted
+    ).toBe(false)
+    expect(
+      applyKconfigDisplayPatch(
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_OLD=y\nCONFIG_SHARP_MIP_CENTRAL_KEEP=y\n',
+        {
+          enablePresetSymbols: ['CONFIG_SHARP_MIP_DISPLAY_PRESET_NEW'],
+          allPresetSymbols: [
+            'CONFIG_SHARP_MIP_DISPLAY_PRESET_OLD',
+            'CONFIG_SHARP_MIP_DISPLAY_PRESET_NEW'
+          ]
+        }
+      ).content
+    ).toBe(
+      '# CONFIG_SHARP_MIP_DISPLAY_PRESET_OLD=y\nCONFIG_SHARP_MIP_CENTRAL_KEEP=y\nCONFIG_SHARP_MIP_DISPLAY_PRESET_NEW=y\n'
+    )
+    expect(
+      detectDisplayCapabilityState({
+        infoJson: { x_displays: { LAYOUT_DEFAULT: [] } },
+        layoutName: 'LAYOUT_DEFAULT'
+      }).supported
+    ).toBe(false)
+    expect(
+      detectDisplayCapabilityState({
+        infoJson: {
+          x_displays: {
+            LAYOUT_DEFAULT: [
+              {
+                role: 'central',
+                driver: 'sharp_mip',
+                width_px: 160,
+                height_px: 68,
+                orientation: 'portrait',
+                rotation_deg: 0,
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 2
+              },
+              {
+                role: 'peripheral',
+                driver: 'ssd1306',
+                width_px: 128,
+                height_px: 32,
+                orientation: 'landscape',
+                rotation_deg: 0,
+                x: 5,
+                y: 0,
+                w: 2,
+                h: 1
+              }
+            ]
+          }
+        },
+        layoutName: 'LAYOUT_DEFAULT'
+      }).supported
+    ).toBe(false)
   })
 })

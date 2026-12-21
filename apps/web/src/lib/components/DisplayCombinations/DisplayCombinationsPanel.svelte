@@ -3,6 +3,8 @@
     DEFAULT_DISPLAY_DURATION_MS,
     DISPLAY_FILTER_TABS,
     DISPLAY_REFLASH_NOTICE,
+    MAX_DISPLAY_DURATION_MS,
+    MIN_DISPLAY_DURATION_MS,
     displayModeLabel,
     filterDisplayPresets,
     formatFlashBytes,
@@ -119,7 +121,11 @@
     const trimmed = durationMsText.trim()
     if (!/^[1-9][0-9]*$/.test(trimmed)) return undefined
     const value = Number(trimmed)
-    return Number.isSafeInteger(value) && value > 0 ? value : undefined
+    return Number.isSafeInteger(value) &&
+      value >= MIN_DISPLAY_DURATION_MS &&
+      value <= MAX_DISPLAY_DURATION_MS
+      ? value
+      : undefined
   })
   const previewDurationMs = $derived(
     parsedDurationMs ??
@@ -127,6 +133,55 @@
       selectedCentral?.defaultDurationMs ??
       DEFAULT_DISPLAY_DURATION_MS
   )
+  const centralPreviewDurationMs = $derived(
+    selectedCentral && presetSupportsDuration(selectedCentral) ? previewDurationMs : undefined
+  )
+  const peripheralPreviewDurationMs = $derived(
+    selectedPeripheral && presetSupportsDuration(selectedPeripheral) ? previewDurationMs : undefined
+  )
+
+  const seededKconfigState = $derived.by(() => {
+    const invSym = catalog?.kconfig.invertedSymbol ?? 'CONFIG_SHARP_MIP_WIDGET_INVERTED'
+    const rotSym = catalog?.kconfig.rotate180Symbol ?? 'CONFIG_SHARP_MIP_ROTATE_180'
+    const durSym = catalog?.kconfig.durationMsSymbol ?? 'CONFIG_SHARP_MIP_ART_DURATION_MS'
+    let invertedVal: boolean | undefined
+    let rotateVal: boolean | undefined
+    let durationVal: number | undefined
+    for (const raw of currentKconfigLines) {
+      const trimmed = raw.trim()
+      const notSet = /^#\s*(CONFIG_[A-Z0-9_]+)\s+is not set$/.exec(trimmed)
+      if (notSet) {
+        if (notSet[1] === invSym) invertedVal = false
+        if (notSet[1] === rotSym) rotateVal = false
+        continue
+      }
+      if (!trimmed || trimmed.startsWith('#')) continue
+      const eq = trimmed.indexOf('=')
+      if (eq === -1) continue
+      const key = trimmed.slice(0, eq).trim()
+      const val = trimmed.slice(eq + 1).trim()
+      if (key === invSym) {
+        if (val === 'y') invertedVal = true
+        else if (val === 'n') invertedVal = false
+      } else if (key === rotSym) {
+        if (val === 'y') rotateVal = true
+        else if (val === 'n') rotateVal = false
+      } else if (key === durSym && /^[1-9][0-9]*$/.test(val)) {
+        const parsed = Number(val)
+        if (
+          Number.isSafeInteger(parsed) &&
+          parsed >= MIN_DISPLAY_DURATION_MS &&
+          parsed <= MAX_DISPLAY_DURATION_MS
+        ) {
+          durationVal = parsed
+        }
+      }
+    }
+    return { invertedVal, rotateVal, durationVal }
+  })
+
+  let touchedInverted = $state(false)
+  let touchedRotate180 = $state(false)
 
   const previewConfig = $derived.by((): StagedDisplayConfig | null => {
     if (!catalog || !match.eligible || selectedList.length === 0) return null
@@ -134,8 +189,14 @@
       return stageDisplayCombination(catalog, {
         centralPresetId: selectedCentral?.id ?? null,
         peripheralPresetId: selectedPeripheral?.id ?? null,
-        inverted: canInvert && inverted,
-        rotate180: canRotate180 && rotate180,
+        inverted:
+          canInvert && (touchedInverted || seededKconfigState.invertedVal !== undefined)
+            ? inverted
+            : undefined,
+        rotate180:
+          canRotate180 && (touchedRotate180 || seededKconfigState.rotateVal !== undefined)
+            ? rotate180
+            : undefined,
         durationMs: supportsDuration ? parsedDurationMs : undefined,
         previousLines: currentKconfigLines
       })
@@ -157,22 +218,30 @@
   function seedDefaults() {
     const compatible = match.compatiblePresets
     const defaultCentral =
-      (initialCentralPresetId && compatible.some(p => p.id === initialCentralPresetId)
+      initialCentralPresetId && compatible.some(p => p.id === initialCentralPresetId)
         ? initialCentralPresetId
-        : compatible.find(p => p.role === 'central')?.id) ?? null
+        : null
     const defaultPeripheral =
-      (initialPeripheralPresetId && compatible.some(p => p.id === initialPeripheralPresetId)
+      initialPeripheralPresetId && compatible.some(p => p.id === initialPeripheralPresetId)
         ? initialPeripheralPresetId
-        : compatible.find(p => p.role === 'peripheral')?.id) ?? null
+        : compatible.find(p => p.role === 'peripheral' && p.license.cleared)?.id ?? null
 
     centralPresetId = defaultCentral
     peripheralPresetId = defaultPeripheral
-    rotate180 = canRotate180 && declared?.rotation_deg === 180
-    inverted = false
+    touchedInverted = false
+    touchedRotate180 = false
+    rotate180 =
+      canRotate180 &&
+      (seededKconfigState.rotateVal ?? (declared?.rotation_deg === 180))
+    inverted = seededKconfigState.invertedVal ?? false
     const presetWithDuration =
       compatible.find(p => p.id === defaultPeripheral && p.defaultDurationMs !== undefined) ??
       compatible.find(p => p.id === defaultCentral && p.defaultDurationMs !== undefined)
-    durationMsText = String(presetWithDuration?.defaultDurationMs ?? DEFAULT_DISPLAY_DURATION_MS)
+    durationMsText = String(
+      seededKconfigState.durationVal ??
+        presetWithDuration?.defaultDurationMs ??
+        DEFAULT_DISPLAY_DURATION_MS
+    )
     const reduce = getReducedMotionPreference()
     reducedMotion = reduce
     playing = !reduce
@@ -181,7 +250,7 @@
   }
 
   $effect(() => {
-    if (isOpen && !initializedForOpen) {
+    if (isOpen && !initializedForOpen && match.eligible) {
       initializedForOpen = true
       seedDefaults()
     } else if (!isOpen) {
@@ -201,13 +270,35 @@
     onClose?.()
   }
 
+  function clearRole(role: 'central' | 'peripheral') {
+    if (role === 'central') centralPresetId = null
+    else peripheralPresetId = null
+    stagedResult = null
+    stageError = ''
+  }
+
+  function handleTabKeydown(event: KeyboardEvent, index: number) {
+    const count = DISPLAY_FILTER_TABS.length
+    let next = -1
+    if (event.key === 'ArrowRight') next = (index + 1) % count
+    else if (event.key === 'ArrowLeft') next = (index - 1 + count) % count
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = count - 1
+    if (next !== -1) {
+      event.preventDefault()
+      activeFilter = DISPLAY_FILTER_TABS[next]!.id
+      const tabs = (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+      tabs?.[next]?.focus()
+    }
+  }
+
   function selectPreset(preset: DisplayPreset) {
     if (preset.role === 'central') {
       centralPresetId = preset.id
     } else {
       peripheralPresetId = preset.id
     }
-    if (preset.defaultDurationMs !== undefined) {
+    if (preset.defaultDurationMs !== undefined && presetSupportsDuration(preset)) {
       durationMsText = String(preset.defaultDurationMs)
     }
     stagedResult = null
@@ -220,8 +311,14 @@
       const staged = stageDisplayCombination(catalog, {
         centralPresetId: selectedCentral?.id ?? null,
         peripheralPresetId: selectedPeripheral?.id ?? null,
-        inverted: canInvert && inverted,
-        rotate180: canRotate180 && rotate180,
+        inverted:
+          canInvert && (touchedInverted || seededKconfigState.invertedVal !== undefined)
+            ? inverted
+            : undefined,
+        rotate180:
+          canRotate180 && (touchedRotate180 || seededKconfigState.rotateVal !== undefined)
+            ? rotate180
+            : undefined,
         durationMs: supportsDuration ? parsedDurationMs : undefined,
         previousLines: currentKconfigLines
       })
@@ -294,27 +391,42 @@
         {/if}
 
         <div class="display-tabs" role="tablist" aria-label="Filter display presets">
-          {#each DISPLAY_FILTER_TABS as tab}
+          {#each DISPLAY_FILTER_TABS as tab, tabIndex}
             <button
               type="button"
               role="tab"
+              id={`display-tab-${tab.id}`}
+              aria-controls="display-preset-tabpanel"
+              tabindex={activeFilter === tab.id ? 0 : -1}
               class="display-tab"
               aria-selected={activeFilter === tab.id}
               onclick={() => { activeFilter = tab.id }}
+              onkeydown={e => handleTabKeydown(e, tabIndex)}
             >
               {tab.label}
             </button>
           {/each}
         </div>
 
-        <div class="display-body">
+        <div class="display-body" id="display-preset-tabpanel" role="tabpanel" aria-labelledby={`display-tab-${activeFilter}`}>
           <div class="display-presets-column">
             <div class="display-role-section" aria-label="Central presets">
               <div class="display-role-heading">Central presets</div>
+              <div class="display-preset-list">
+                <button
+                  type="button"
+                  class="display-preset-card"
+                  data-role-none="central"
+                  aria-pressed={centralPresetId === null}
+                  onclick={() => clearRole('central')}
+                >
+                  <div class="display-preset-title-row">
+                    <span class="display-preset-title">No change (keep current)</span>
+                  </div>
+                </button>
               {#if pairedFiltered.central.length === 0}
                 <div class="display-empty-note">No central presets match this filter.</div>
               {:else}
-                <div class="display-preset-list">
                   {#each pairedFiltered.central as preset (preset.id)}
                     <button
                       type="button"
@@ -340,16 +452,27 @@
                       <span class="display-preset-meta">{presetAttribution(preset)}</span>
                     </button>
                   {/each}
-                </div>
               {/if}
+              </div>
             </div>
 
             <div class="display-role-section" aria-label="Peripheral presets">
               <div class="display-role-heading">Peripheral presets</div>
+              <div class="display-preset-list">
+                <button
+                  type="button"
+                  class="display-preset-card"
+                  data-role-none="peripheral"
+                  aria-pressed={peripheralPresetId === null}
+                  onclick={() => clearRole('peripheral')}
+                >
+                  <div class="display-preset-title-row">
+                    <span class="display-preset-title">No change (keep current)</span>
+                  </div>
+                </button>
               {#if pairedFiltered.peripheral.length === 0}
                 <div class="display-empty-note">No peripheral presets match this filter.</div>
               {:else}
-                <div class="display-preset-list">
                   {#each pairedFiltered.peripheral as preset (preset.id)}
                     <button
                       type="button"
@@ -375,8 +498,8 @@
                       <span class="display-preset-meta">{presetAttribution(preset)}</span>
                     </button>
                   {/each}
-                </div>
               {/if}
+              </div>
             </div>
           </div>
 
@@ -388,7 +511,7 @@
                 orientation="portrait"
                 inverted={Boolean(selectedCentral?.supportsInvert && inverted)}
                 rotationDeg={canRotate180 && rotate180 ? 180 : 0}
-                durationMs={previewDurationMs}
+                durationMs={centralPreviewDurationMs}
                 {playing}
               />
               <SharpMipPreview
@@ -397,7 +520,7 @@
                 orientation="portrait"
                 inverted={Boolean(selectedPeripheral?.supportsInvert && inverted)}
                 rotationDeg={canRotate180 && rotate180 ? 180 : 0}
-                durationMs={previewDurationMs}
+                durationMs={peripheralPreviewDurationMs}
                 {playing}
               />
             </div>
@@ -406,36 +529,34 @@
               <Button
                 variant="outline"
                 aria-label={playing ? 'Pause preview' : 'Play preview'}
-                aria-pressed={playing}
                 onclick={() => { playing = !playing }}
               >
                 {playing ? 'Pause' : 'Play'}
               </Button>
               <Button
                 variant="outline"
-                aria-label={inverted ? 'Light bg' : 'Dark bg'}
-                aria-pressed={inverted}
+                aria-pressed={canInvert ? inverted : false}
                 disabled={!canInvert}
-                onclick={() => { inverted = !inverted; stagedResult = null }}
+                onclick={() => { inverted = !inverted; touchedInverted = true; stagedResult = null }}
               >
-                {inverted ? 'Light bg' : 'Dark bg'}
+                Dark background
               </Button>
               <Button
                 variant="outline"
                 aria-label="Rotate 180°"
                 aria-pressed={rotate180}
                 disabled={!canRotate180}
-                onclick={() => { rotate180 = !rotate180; stagedResult = null }}
+                onclick={() => { rotate180 = !rotate180; touchedRotate180 = true; stagedResult = null }}
               >
                 180°
               </Button>
               {#if supportsDuration}
                 <label class="display-duration-field">
-                  Frame duration (ms)
+                  Total duration (ms)
                   <input
                     type="text"
                     inputmode="numeric"
-                    aria-label="Frame duration (ms)"
+                    aria-label="Total duration (ms)"
                     bind:value={durationMsText}
                     oninput={() => { stagedResult = null }}
                   />
@@ -447,7 +568,7 @@
               <p class="display-reflash-notice">Reduced motion is active; previews start paused.</p>
             {/if}
             {#if durationInputInvalid}
-              <p role="alert">Frame duration must be a positive integer in milliseconds.</p>
+              <p role="alert">Total duration must be an integer between 300 and 600000 ms.</p>
             {/if}
 
             <div class="display-diff-box" aria-label="Staged Kconfig diff section">
@@ -461,8 +582,7 @@
                       class="display-diff-line"
                       class:is-add={line.kind === 'add'}
                       class:is-remove={line.kind === 'remove'}
-                    >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>
-{/each}{:else}Select a preset to preview Kconfig changes.{/if}</pre>
+                    >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}{:else}Select a preset to preview Kconfig changes.{/if}</pre>
               <p class="display-reflash-notice">{DISPLAY_REFLASH_NOTICE}</p>
             </div>
           </div>
