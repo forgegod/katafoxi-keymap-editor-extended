@@ -45,6 +45,8 @@ export type SaveNotice = {
   messages: string[]
   /** Optional help links for load/save warnings (e.g. Shield Wizard). */
   links?: Array<{ href: string; label: string }>
+  /** Optional recovery action bar rendered inside the notice banner. */
+  recovery?: 'stale-github-base'
 }
 
 export type GithubMeta = {

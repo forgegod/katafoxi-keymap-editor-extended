@@ -18,7 +18,10 @@ vi.mock('./lib/config', () => ({
   apiBaseUrl: '',
   githubAppName: 'test-app',
   enableGitHub: true,
-  enableLocal: true
+  enableLocal: true,
+  appVersion: '2.1.0-preview.2',
+  appCommitSha: 'abc1234',
+  releaseLabel: 'v2.1.0-preview.2 · abc1234'
 }))
 
 // happy-dom comment nodes are not `instanceof Comment`. Svelte skips empty

@@ -18,13 +18,19 @@
     /** Ask the source menu to switch to GitHub. */
     onConnectGithub?: () => void
     showGithubCta?: boolean
+    /** When false, defer loading other catalog thumbnails until the menu opens. */
+    open?: boolean
+    /** Report in-flight demo loading state to parent chrome. */
+    onStatus?: (status: { loading: boolean }) => void
   }
 
   let {
     onSelect,
     onConnectClipboard,
     onConnectGithub,
-    showGithubCta = true
+    showGithubCta = true,
+    open = true,
+    onStatus
   }: Props = $props()
 
   let cards = $state<
@@ -37,9 +43,13 @@
   let selectedId = $state(readStoredDemoId())
   let error = $state<string | null>(null)
   let loadedId = $state<string | null>(null)
+  let catalogLoaded = $state(false)
   let emitGeneration = 0
 
-  onDestroy(() => { emitGeneration += 1 })
+  onDestroy(() => {
+    emitGeneration += 1
+    onStatus?.({ loading: false })
+  })
 
   const selectedEntry = $derived(
     DEMO_CATALOG.find(entry => entry.id === selectedId) ?? DEMO_CATALOG[0]
@@ -48,6 +58,7 @@
   async function emitDemo(id: string, userInitiated = false) {
     const generation = ++emitGeneration
     error = null
+    onStatus?.({ loading: true })
     try {
       const bundle = await loadDemo(id)
       if (generation !== emitGeneration) return
@@ -68,10 +79,13 @@
       if (generation !== emitGeneration) return
       error = err instanceof Error ? err.message : 'Failed to load demo'
       console.error(err)
+    } finally {
+      if (generation === emitGeneration) onStatus?.({ loading: false })
     }
   }
 
   $effect(() => {
+    if (!open || catalogLoaded) return
     let cancelled = false
     void Promise.all(
       DEMO_CATALOG.map(async entry => {
@@ -79,7 +93,10 @@
         return { entry, layout: bundle.layout }
       })
     ).then(next => {
-      if (!cancelled) cards = next
+      if (!cancelled) {
+        cards = next
+        catalogLoaded = true
+      }
     })
     return () => {
       cancelled = true

@@ -8,6 +8,8 @@
   import { publishKeymap } from './lib/publish-keymap'
   import { reloadLocalKeyboard } from './lib/api'
   import { copyClipboardKeymap, isClipboardCopyEditor, type ClipboardCopySheet } from './lib/editor/clipboard-copy'
+  import { buildClipboardExport } from './lib/clipboard/export'
+  import { formatKeymapSaveWarnings } from './lib/keymap-save-warnings'
   import {
     armBeforeUnloadConfirmation,
     needsUnpublishedLeaveWarning
@@ -49,6 +51,8 @@
   let tourExpandLegend = $state(false)
   let tourRestartKey = $state(0)
   let clipboardExport = $state<ClipboardCopySheet | null>(null)
+  let sourceBusy = $state(false)
+  const zmkBusy = $derived(sourceBusy || editor.saving || editor.hostRecoveryBusy)
 
   $effect(() => {
     const root = topEl
@@ -173,6 +177,67 @@
     const sheet = await copyClipboardKeymap(editor)
     if (sheet) clipboardExport = sheet
   }
+
+  async function handleBackupDraftCopy() {
+    if (!editor.layout || !editor.draftKeymap) return
+    try {
+      const built = buildClipboardExport(editor.layout, editor.draftKeymap, null)
+      let copied = false
+      try {
+        await navigator.clipboard.writeText(built.code)
+        copied = true
+      } catch {
+        copied = false
+      }
+      clipboardExport = {
+        code: built.code,
+        copied,
+        warnings: formatKeymapSaveWarnings(built.warnings),
+        onCopied: () => {}
+      }
+    } catch (err) {
+      editor.saveNotice = {
+        kind: 'error',
+        messages: [err instanceof Error ? err.message : 'Could not build the .keymap export']
+      }
+    }
+  }
+
+  async function handleDiscardAndReloadGithub() {
+    const gh = editor.githubMeta
+    if (!gh) return
+    const ok = window.confirm(
+      'Discard the restored browser draft and reload the latest version from GitHub?\n\nCopy .keymap first if you want a backup. This cannot be undone with Undo.'
+    )
+    if (!ok) return
+    const discarded = await editor.discardDraft()
+    if (!discarded) return
+    try {
+      const selection = gh.keymapPath
+        ? [{ keymapPath: gh.keymapPath, ...(gh.ownershipMode ? { expectedMode: gh.ownershipMode } : {}) }]
+        : []
+      const response = await github.fetchLayoutAndKeymap(gh.repository, gh.branch, ...selection)
+      await editor.selectKeyboard({
+        source: 'github',
+        github: {
+          repository: gh.repository,
+          branch: gh.branch,
+          headSha: response.headSha,
+          ...(response.keymapPath ? { keymapPath: response.keymapPath } : {}),
+          ...(response.ownershipMode ? { ownershipMode: response.ownershipMode } : {}),
+          ...(response.jsonChoiceRequired !== undefined ? { jsonChoiceRequired: response.jsonChoiceRequired } : {})
+        },
+        userInitiated: true,
+        ...response
+      })
+    } catch (err) {
+      editor.applySaveFailure(
+        (err as { response?: { data?: unknown } })?.response?.data ?? {
+          errors: [err instanceof Error ? err.message : 'Failed to reload latest commit from GitHub']
+        }
+      )
+    }
+  }
 </script>
 
 <Loader load={initialize}>
@@ -187,8 +252,10 @@
         <div class="chrome-lane chrome-zmk" aria-label="What the firmware sends">
           <span
             class="lane-label"
+            class:loading={zmkBusy}
+            aria-busy={zmkBusy || undefined}
             title="What the firmware sends — source, edit history, and publish"
-          >ZMK</span>
+          >ZMKee</span>
 
           {#if editor.draftKeymap && (editor.isPublishDirty || editor.source !== 'demo')}
             <div class="chrome-group chrome-draft">
@@ -236,6 +303,7 @@
             <KeyboardPicker
               openSource={openSourceRequest}
               onOpenSourceConsumed={() => (openSourceRequest = null)}
+              onBusyChange={busy => (sourceBusy = busy)}
               onSelect={async event => {
                 if (event.source === 'filesystem') return editor.selectFilesystemKeyboard(event)
                 await editor.selectKeyboard(event)
@@ -383,6 +451,16 @@
               >
             </p>
           {/each}
+          {#if editor.saveNotice.recovery === 'stale-github-base' && editor.source === 'github' && editor.draftKeymap && editor.layout}
+            <div class="save-notice-actions">
+              <Button variant="outline" onclick={() => void handleBackupDraftCopy()}>
+                Copy .keymap
+              </Button>
+              <Button variant="danger" onclick={() => void handleDiscardAndReloadGithub()}>
+                Discard draft &amp; reload latest
+              </Button>
+            </div>
+          {/if}
         </div>
       {/if}
     </div>
@@ -438,6 +516,12 @@
       />
     {/if}
   </div>
+
+  {#if config.releaseLabel}
+    <footer class="app-footer" aria-label="Deployed release">
+      <span class="app-release">{config.releaseLabel}</span>
+    </footer>
+  {/if}
 </Loader>
 
 {#if clipboardExport}
@@ -522,8 +606,34 @@
 
   /* Tight label column + fixed status slot so Draft/Changed dots share an edge. */
   .chrome-pipelines :global(.lane-label) {
-    width: 2.6rem;
+    width: 3.4rem;
     margin-right: 0;
+  }
+
+  .chrome-zmk :global(.lane-label) {
+    text-transform: none;
+    letter-spacing: 0.04em;
+  }
+
+  .chrome-zmk :global(.lane-label.loading) {
+    color: var(--accent);
+    animation: zmkee-loading-pulse 1.1s ease-in-out infinite;
+  }
+
+  @keyframes zmkee-loading-pulse {
+    0%,
+    100% {
+      opacity: 0.45;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chrome-zmk :global(.lane-label.loading) {
+      animation: none;
+    }
   }
 
   .chrome-pipelines :global(.chrome-status) {
@@ -670,5 +780,28 @@
   .save-notice.error {
     background: var(--danger-wash);
     color: var(--danger-ink);
+  }
+
+  .save-notice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .app-footer {
+    flex: 0 0 auto;
+    display: flex;
+    justify-content: flex-end;
+    padding: 2px 10px 4px;
+    background: var(--stage-bg);
+    color: var(--text-muted);
+    font-size: var(--font-xs, 0.72rem);
+    line-height: 1.2;
+  }
+
+  .app-release {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
   }
 </style>

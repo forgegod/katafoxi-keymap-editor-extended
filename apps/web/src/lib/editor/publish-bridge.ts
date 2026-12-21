@@ -138,7 +138,16 @@ export function applyReloadFailure(this: EditorState, source: string | null = th
   }
 }
 
+const STALE_GITHUB_NOTICE = 'Branch changed on GitHub — reload'
+
 export function applySaveFailure(this: EditorState, data: unknown) {
-  this.saveNotice = { kind: 'error', messages: extractErrorMessages(data) }
+  const messages = extractErrorMessages(data)
+  const staleGithub =
+    this.source === 'github' && messages.some(message => message === STALE_GITHUB_NOTICE)
+  this.saveNotice = {
+    kind: 'error',
+    messages,
+    ...(staleGithub ? { recovery: 'stale-github-base' as const } : {})
+  }
 }
 

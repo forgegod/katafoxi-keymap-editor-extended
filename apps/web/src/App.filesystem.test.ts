@@ -8,7 +8,7 @@ import { saveFilesystemKeymap } from './lib/filesystem-save'
 import type { FilesystemFileHandleLike } from './lib/filesystem-access'
 import App from './App.svelte'
 
-vi.mock('./lib/config', () => ({ apiBaseUrl: '', enableGitHub: false, enableLocal: false }))
+vi.mock('./lib/config', () => ({ apiBaseUrl: '', enableGitHub: false, enableLocal: false, appVersion: '', appCommitSha: '', releaseLabel: '' }))
 
 // Match the real Comment constructor used by happy-dom's Svelte anchors.
 const comment = document.createComment('')

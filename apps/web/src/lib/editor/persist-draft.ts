@@ -191,6 +191,7 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
     return
   }
 
+  let restoredFromStaleGithubHead = false
   if (this.source === 'github' && identity.keymapPath) {
     const base = stored.githubBaseline
     if (!base || !base.headSha || !Array.isArray(base.layout) || !draftMatchesLayout(base.layout, base.keymap) || !draftMatchesLayout(base.layout, stored.draftKeymap)) {
@@ -198,6 +199,8 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
       this.saveNotice = { kind: 'error', messages: ['Stored GitHub draft provenance is invalid; the recovery row was retained.'] }
       return
     }
+    const fetchedHeadSha = this.githubMeta?.headSha
+    restoredFromStaleGithubHead = Boolean(fetchedHeadSha && fetchedHeadSha !== base.headSha)
     this.baselineKeymap = cloneParsedKeymap(base.keymap)
     this.baselineLayout = cloneLayout(base.layout)
     this.layout = cloneLayout(base.layout)
@@ -269,6 +272,15 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
       if (this.source === 'clipboard') this.clipboardOriginalSource = stored.layerOperation.snapshot.source
     }
     this.clearHistory()
+    if (restoredFromStaleGithubHead) {
+      this.saveNotice = {
+        kind: 'warning',
+        recovery: 'stale-github-base',
+        messages: [
+          'Restored draft is based on an older GitHub commit. Committing directly may conflict with newer changes on GitHub.'
+        ]
+      }
+    }
   } else if (this.source === 'github') {
     this.hasPendingFirmwareRecovery = true
   } else {

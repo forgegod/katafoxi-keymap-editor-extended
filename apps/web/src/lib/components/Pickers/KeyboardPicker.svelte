@@ -39,10 +39,17 @@
     /** Switch source and open the menu (coach-tour / Demo CTAs). */
     openSource?: string | null
     onOpenSourceConsumed?: () => void
+    /** Notify parent chrome when the active source is busy loading or saving. */
+    onBusyChange?: (busy: boolean) => void
   }
 
-  let { onSelect, onLogout, openSource = null, onOpenSourceConsumed }: Props =
-    $props()
+  let {
+    onSelect,
+    onLogout,
+    openSource = null,
+    onOpenSourceConsumed,
+    onBusyChange
+  }: Props = $props()
 
   const sourceChoices = compact([
     { id: 'demo' as const, name: 'Demo', blurb: SOURCE_BLURBS.demo },
@@ -77,9 +84,20 @@
   let demoName = $state<string | null>(
     DEMO_CATALOG.find(entry => entry.id === readStoredDemoId())?.name ?? null
   )
+  let demoLoading = $state(false)
   let clipboardKeyboard = $state<string | null>(null)
   let fsStatus = $state<{ name: string | null; busy: boolean } | null>(null)
   let sourceRequest = 0
+
+  const sourceBusy = $derived(
+    (source === 'demo' && demoLoading) ||
+      (source === 'github' && !!gh?.loading) ||
+      (source === 'filesystem' && !!fsStatus?.busy)
+  )
+
+  $effect(() => {
+    onBusyChange?.(sourceBusy)
+  })
 
   async function changeSource(next: KeyboardSelectionSource) {
     const request = ++sourceRequest
@@ -326,7 +344,7 @@
     <SourceMenu
       label={triggerLabel}
       title={triggerTitle}
-      busy={(source === 'github' && !!gh?.loading) || (source === 'filesystem' && !!fsStatus?.busy)}
+      busy={sourceBusy}
       accent={source === 'demo'}
       popup={gate === null}
       viewportBound={source === 'usb'}
@@ -363,6 +381,8 @@
       {/if}
       {#if source === 'demo'}
         <DemoPicker
+          open={menuOpen}
+          onStatus={status => (demoLoading = status.loading)}
           onSelect={async event => { await handleKeyboardSelected(event) }}
           onConnectClipboard={connectClipboard}
           onConnectGithub={config.enableGitHub ? connectGithub : undefined}
