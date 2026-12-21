@@ -1,4 +1,5 @@
 import {
+  clipShownLayers,
   comboChordOverlap,
   comboChordOverlapPartners,
   comboKeysIssue,
@@ -436,6 +437,7 @@ export function undo(this: EditorState) {
   const previousLayerSnapshot = this._layerHistory.get(prev)
   if (previousLayerSnapshot) restoreLayerSnapshot.call(this, previousLayerSnapshot)
   syncActiveComboId.call(this, this.draftKeymap.combos)
+  this.layerView = clipShownLayers(this.layerView, this.draftKeymap.layers.length)
   this.schedulePersist()
 }
 
@@ -452,6 +454,7 @@ export function redo(this: EditorState) {
   const nextLayerSnapshot = this._layerHistory.get(next)
   if (nextLayerSnapshot) restoreLayerSnapshot.call(this, nextLayerSnapshot)
   syncActiveComboId.call(this, this.draftKeymap.combos)
+  this.layerView = clipShownLayers(this.layerView, this.draftKeymap.layers.length)
   this.schedulePersist()
 }
 
@@ -471,6 +474,7 @@ export async function discardDraft(this: EditorState): Promise<boolean> {
   })
   this.draftKeymap = cloneParsedKeymap(this.baselineKeymap)
   this.layout = cloneLayout(this.baselineLayout)
+  this.layerView = clipShownLayers(this.layerView, this.draftKeymap.layers.length)
   this.clearHistory()
   this.saveNotice = null
   await this.clearPersistedDraft()

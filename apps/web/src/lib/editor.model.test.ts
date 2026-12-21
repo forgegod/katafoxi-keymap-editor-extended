@@ -501,7 +501,7 @@ describe('EditorState model commands', () => {
     expect(effectiveShownLayers(editor.layerView, layerCount + 1)).toEqual([0, layerCount])
     expect(await editor.discardDraft()).toBe(true)
     expect(editor.draftKeymap).toEqual(editor.baselineKeymap)
-    expect(editor.layerView).toEqual({ shown: [0, layerCount], layer0Raw: true })
+    expect(editor.layerView).toEqual({ shown: [0], layer0Raw: true })
     expect(effectiveShownLayers(editor.layerView, layerCount)).toEqual([0])
     assertInvariants(editor, false)
   })
@@ -513,7 +513,7 @@ describe('EditorState model commands', () => {
     expect(effectiveShownLayers(editor.layerView, 5)).toEqual([0, 2, 3, 4])
     expect(await editor.discardDraft()).toBe(true)
     expect(editor.draftKeymap).toEqual(editor.baselineKeymap)
-    expect(editor.layerView).toEqual({ shown: [0, 2, 3, 4], layer0Raw: true })
+    expect(editor.layerView).toEqual({ shown: [0, 2, 3], layer0Raw: true })
     expect(effectiveShownLayers(editor.layerView, 4)).toEqual([0, 2, 3])
     assertInvariants(editor, false)
   })
@@ -525,14 +525,14 @@ describe('EditorState model commands', () => {
 
     editor.undo()
     expect(editor.draftKeymap!.layers).toHaveLength(4)
-    expect(editor.layerView).toEqual({ shown: [0, 2, 3, 4], layer0Raw: true })
+    expect(editor.layerView).toEqual({ shown: [0, 2, 3], layer0Raw: true })
     expect(effectiveShownLayers(editor.layerView, 4)).toEqual([0, 2, 3])
     assertInvariants(editor, false)
 
     editor.redo()
     expect(editor.draftKeymap!.layers).toHaveLength(5)
-    expect(editor.layerView).toEqual({ shown: [0, 2, 3, 4], layer0Raw: true })
-    expect(effectiveShownLayers(editor.layerView, 5)).toEqual([0, 2, 3, 4])
+    expect(editor.layerView).toEqual({ shown: [0, 2, 3], layer0Raw: true })
+    expect(effectiveShownLayers(editor.layerView, 5)).toEqual([0, 2, 3])
     assertInvariants(editor, false)
   })
 
@@ -556,6 +556,20 @@ describe('EditorState model commands', () => {
       parameters
     )
   }, 20_000)
+
+  it('drops a shown layer that redo or discard removes again', async () => {
+    await selectFixture()
+    editor.deleteLayer(3)
+    editor.undo()
+    editor.layerView = toggleShownLayer(editor.layerView, 3)
+    editor.redo()
+    assertInvariants(editor, false)
+
+    editor.addLayer()
+    editor.layerView = { shown: [0, 4], layer0Raw: false }
+    await editor.discardDraft()
+    assertInvariants(editor, false)
+  })
 
   it('restores the baseline after N edits and N undos', async () => {
     await fc.assert(

@@ -1,5 +1,5 @@
 import aliasesData from '../data/zmk-unicode-aliases.json' with { type: 'json' }
-import type { KeyBindingNode } from './types.js'
+import type { KeyBindingNode, ParsedKeymap } from './types.js'
 import { scanDts } from './dts-scan.js'
 import { dominantEol } from './eol.js'
 
@@ -33,6 +33,36 @@ export const UNICODE_MODES = Object.freeze([
   { code: 'UC_SET_WIN_ALT', value: 4, name: 'Windows (HexNumpad)', setup: 'Requires EnableHexNumpad on Windows; limited to U+FFFF and not recommended upstream.' },
   { code: 'UC_SET_EMACS', value: 5, name: 'Emacs', setup: 'Uses the Emacs insert-char command.' }
 ].map(mode => Object.freeze(mode)))
+
+/**
+ * Base-level characters that the editor-managed English table can prove for
+ * the module's service sequence. Space and Enter are required at runtime too,
+ * but are not character levels in these host layout tables.
+ */
+const UNICODE_SERVICE_BASE = Object.freeze([
+  ...[...'1234567890'].map(character => [`N${character}`, character] as const),
+  ...[...'ABCDEF'].map(character => [character, character.toLowerCase()] as const),
+  ['U', 'u'] as const
+])
+
+const UNICODE_SERVICE_BY_ZMK: ReadonlyMap<string, string> = new Map(UNICODE_SERVICE_BASE)
+
+/** Unshifted character the `&uc` service sequence needs on this host cell, or null. */
+export function unicodeServiceCharacter(zmk: string, level: number): string | null {
+  return level === 0 ? (UNICODE_SERVICE_BY_ZMK.get(zmk) ?? null) : null
+}
+
+/** Layer keys, combos, and sensor turns bound to `&uc`. */
+export function unicodeBindingCount(
+  keymap: Pick<ParsedKeymap, 'layers' | 'combos' | 'sensorBindings'>
+): number {
+  const bindings = [
+    ...keymap.layers.flat(),
+    ...(keymap.combos ?? []).map(combo => combo.binding),
+    ...(keymap.sensorBindings ?? []).flat()
+  ]
+  return bindings.filter(binding => binding.value === '&uc').length
+}
 
 /** Unicode scalar input, not a grapheme/string sequence. Zero is the module sentinel. */
 export function unicodeCodePoint(input: string | number): number | null {

@@ -61,7 +61,7 @@ describe('layer identity lifecycle', () => {
     expect(editor.undoStack).toHaveLength(0)
     expect(await editor.discardDraft()).toBe(true)
     expect(editor.clipboardOriginalSource).toBe(sheet!.code)
-    expect(editor.layerView).toEqual({ shown: [0, 2, 7], layer0Raw: true })
+    expect(editor.layerView).toEqual({ shown: [0, 2], layer0Raw: true })
   })
 
   it('revalidates copied source before the next operation and ignores superseded copy receipts', async () => {
@@ -160,7 +160,7 @@ describe('layer identity lifecycle', () => {
     expect(editor.isDirty).toBe(true)
     expect(editor.clipboardOriginalSource).toBe(source)
     expect(await editor.discardDraft()).toBe(true)
-    expect(editor.layerView).toEqual({ shown: [0, 2, 7], layer0Raw: true })
+    expect(editor.layerView).toEqual({ shown: [0, 2], layer0Raw: true })
     expect(editor.clipboardOriginalSource).toBe(copied!.code)
     expect(editor.isDirty).toBe(false)
   })
@@ -290,7 +290,7 @@ describe('layer identity lifecycle', () => {
     expect(editor.reorderLayers([0, 2, 1, 3]).ok).toBe(true)
     expect(await editor.discardDraft()).toBe(true)
     expect(editor.draftKeymap).toEqual(published)
-    expect(editor.layerView.shown).toEqual([0, 2, 7])
+    expect(editor.layerView.shown).toEqual([0, 2])
     expect(editor.clipboardOriginalSource).toBe(copied!.code)
   })
 
@@ -310,7 +310,7 @@ describe('layer identity lifecycle', () => {
     editor.undo()
     editor.undo()
     expect(editor.isDirty).toBe(false)
-    expect(editor.layerView.shown).toEqual([0, 1, 7])
+    expect(editor.layerView.shown).toEqual([0, 1])
     editor.redo()
     editor.redo()
     expect(editor.draftKeymap?.layer_names?.[4]).toBe('Lower copy')
@@ -329,7 +329,7 @@ describe('layer identity lifecycle', () => {
     expect(editor.layerView.shown).toEqual([0, 2, 7])
     editor.layerView = toggleShownLayer(editor.layerView, 1)
     await editor.discardDraft()
-    expect(editor.layerView).toEqual({ shown: [0, 1, 7, 2], layer0Raw: true })
+    expect(editor.layerView).toEqual({ shown: [0, 1, 2], layer0Raw: true })
   })
 
   it('maps current eye preferences through a structural transaction, undo, redo and discard', async () => {
@@ -338,13 +338,13 @@ describe('layer identity lifecycle', () => {
     expect(editor.layerView.shown).toEqual([0, 2, 7])
     editor.layerView = toggleShownLayer(editor.layerView, 1)
     editor.undo()
-    expect(editor.layerView).toEqual({ shown: [0, 1, 7, 2], layer0Raw: true })
+    expect(editor.layerView).toEqual({ shown: [0, 1, 2], layer0Raw: true })
     editor.layerView = toggleShownLayer(editor.layerView, 1)
     editor.redo()
-    expect(editor.layerView.shown).toEqual([0, 7, 1])
+    expect(editor.layerView.shown).toEqual([0, 1])
     editor.clearHistory()
     expect(await editor.discardDraft()).toBe(true)
-    expect(editor.layerView).toEqual({ shown: [0, 7, 2], layer0Raw: true })
+    expect(editor.layerView).toEqual({ shown: [0, 2], layer0Raw: true })
   })
 
   it('retains an immutable identity snapshot with each normal edit and undo', () => {

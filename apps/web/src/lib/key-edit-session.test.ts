@@ -233,6 +233,29 @@ describe('CHG-009 stock selection contract', () => {
 })
 
 describe('createKeyEditSession extra cases', () => {
+  it.each(['&vendor UC_DE_AE', '&vendor 0xE4 0xC4', '&custom WRAP(1,2) 3'])(
+    'preserves unknown binding parameters when Apply is pressed: %s',
+    code => {
+      const onUpdate = vi.fn()
+      const binding = parseKeyBinding(code)
+      runSession(onUpdate, [binding], session => {
+        session.confirm()
+      })
+      expect(onUpdate).toHaveBeenCalledOnce()
+      expect(onUpdate.mock.calls[0][2]).toEqual(binding)
+    }
+  )
+
+  it('leaves a new Unicode binding empty until the picker supplies one', () => {
+    const onUpdate = vi.fn()
+    runSession(onUpdate, [{ value: '&none', params: [] }], session => {
+      session.selectBehaviour({ code: '&uc' })
+      expect(session.bindingLabel).toBe('&uc')
+      session.confirm()
+    })
+    expect(encodeKeyBinding(onUpdate.mock.calls[0][2])).toBe('&uc')
+  })
+
   it('assigns a complete Unicode binding from its dedicated picker', () => {
     const onUpdate = vi.fn()
     const binding = parseKeyBinding('&uc 0xE4 0xC4')

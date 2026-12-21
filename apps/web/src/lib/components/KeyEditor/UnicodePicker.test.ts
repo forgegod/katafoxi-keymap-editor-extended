@@ -72,6 +72,12 @@ describe('UnicodePicker', () => {
     expect(JSON.stringify(compatibility)).toBe(before)
   })
 
+  it('does not stage a scalar for a new empty binding', () => {
+    open()
+    expect(lastBinding()).toBeNull()
+    expect(target.textContent).toContain('A digit string is a code point')
+  })
+
   it('creates a normal and Shift character pair with glyph previews', () => {
     open()
     input('Normal Unicode character or code point', 'ä')
@@ -88,12 +94,32 @@ describe('UnicodePicker', () => {
     expect(target.querySelector('[role="alert"]')?.textContent).toContain('surrogates')
   })
 
+  it('warns when the selected English layout remaps a required unshifted service key', () => {
+    const layout = withHostKey(hostLayout('system-us')!, 'N1', 0, 'exclam')!
+    open('&uc 0xE4 0', unicodeHostLayoutCompatibility(layout))
+
+    const status = target.querySelector('[role="status"][aria-label="Unicode host-layout compatibility"]')!
+    expect(status.textContent).toContain('N1: remapped; expected 1; found exclam')
+    expect(target.textContent).toContain('compatible English layout to be active')
+  })
+
   it('selects an upstream alias without rewriting it into numeric cells', () => {
     open()
     input('Filter Unicode aliases', 'UC_DE_OE')
     target.querySelector<HTMLButtonElement>('[data-unicode-alias="UC_DE_OE"]')!.click()
     flushSync()
     expect(lastBinding()).toBe('&uc UC_DE_OE')
+    expect(target.querySelector('[data-unicode-alias-binding="UC_DE_OE"]')?.textContent).toContain('UC_DE_OE')
+    expect(target.querySelector<HTMLButtonElement>('[data-unicode-alias="UC_DE_OE"]')?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('replaces a kept alias with numeric code points when a field changes', () => {
+    open('&uc UC_DE_AE')
+    expect(lastBinding()).toBe('&uc UC_DE_AE')
+    expect(target.querySelector('[data-unicode-alias-binding="UC_DE_AE"]')).not.toBeNull()
+    input('Normal Unicode character or code point', 'ö')
+    expect(lastBinding()).toBe('&uc 0xF6 0xC4')
+    expect(target.querySelector('[data-unicode-alias-binding]')).toBeNull()
   })
 
   it('creates an input mode switch rather than treating the sentinel as a glyph', () => {
