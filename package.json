@@ -1,7 +1,7 @@
 {
   "name": "keymap-editor",
   "private": true,
-  "version": "2.1.0-preview.1",
+  "version": "2.1.0-preview.2",
   "description": "ZMK keymap editor (Svelte + Hono monorepo)",
   "scripts": {
     "dev": "pnpm --filter @keymap-editor/keymap-core build && node scripts/dev-servers.mjs",
