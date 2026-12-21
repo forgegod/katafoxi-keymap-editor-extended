@@ -1,11 +1,14 @@
 <script lang="ts">
   import type {
+    DisplaySlot,
     HostLegendView,
     LayerView,
     KeyBindingNode,
     LayoutKey,
     LegendHover
   } from '@keymap-editor/keymap-core'
+  import { getKeyStyles } from '../../key-units'
+  import SharpMipPreview from '../DisplayCombinations/SharpMipPreview.svelte'
   import Key from './Keys/Key.svelte'
 
   interface KeyGeometry {
@@ -33,6 +36,7 @@
     /** Bead hover: highlight these keys' layer strips. */
     comboPeek?: { positions: ReadonlySet<number>; faceLayer: number } | null
     onComboToggle?: (keyIndex: number) => void
+    displaySlots?: DisplaySlot[] | null
   }
 
   let {
@@ -52,10 +56,22 @@
     comboMode = false,
     comboPositions = null,
     comboPeek = null,
-    onComboToggle
+    onComboToggle,
+    displaySlots = null
   }: Props = $props()
 
   const BLANK: KeyBindingNode = { value: '&none', params: [] }
+
+  const effectiveHidden = $derived.by((): ReadonlySet<number> | undefined => {
+    if (!displaySlots?.length) return hidden
+    const merged = new Set<number>(hidden ?? [])
+    for (const slot of displaySlots) {
+      if (slot.replaces_positions) {
+        for (const pos of slot.replaces_positions) merged.add(pos)
+      }
+    }
+    return merged
+  })
 
   const normalized = $derived(
     layout.map((_, i) => bindings[i] || { value: '&none', params: [] })
@@ -112,7 +128,7 @@
 
 <div style="position: relative">
   {#each layout as key, i (i)}
-    {#if !hidden?.has(i)}
+    {#if !effectiveHidden?.has(i)}
     {@const geom = keyGeometry[i]}
     <Key
       position={geom.position}
@@ -141,4 +157,26 @@
     />
     {/if}
   {/each}
+  {#if displaySlots?.length}
+    {#each displaySlots as slot, slotIndex (`${slot.role}-${slotIndex}`)}
+      {@const slotStyle = getKeyStyles(
+        { x: slot.x, y: slot.y },
+        { u: slot.w, h: slot.h }
+      )}
+      <div
+        class="display-slot-overlay"
+        data-display-slot-role={slot.role}
+        style={`position: absolute; top: ${slotStyle.top}; left: ${slotStyle.left}; width: ${slotStyle.width}; height: ${slotStyle.height};`}
+      >
+        <SharpMipPreview
+          role={slot.role}
+          orientation={slot.orientation}
+          rotationDeg={slot.rotation_deg}
+          widthPx={slot.width_px}
+          heightPx={slot.height_px}
+          compact={true}
+        />
+      </div>
+    {/each}
+  {/if}
 </div>

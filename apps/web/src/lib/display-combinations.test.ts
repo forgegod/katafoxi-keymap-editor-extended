@@ -1,0 +1,307 @@
+import { describe, expect, it } from 'vitest'
+import { validateDisplayCatalog } from '@keymap-editor/keymap-core'
+import {
+  buildDisplayKconfigDiffLines,
+  classifyDisplayPreview,
+  deriveDeclaredDisplayStateFromSlots,
+  DISPLAY_FILTER_TABS,
+  DISPLAY_REFLASH_NOTICE,
+  displayModeLabel,
+  filterDisplayPresets,
+  formatFlashBytes,
+  pairPresetsByRole,
+  presetSupportsDuration,
+  resolveDisplayMatch,
+  stageDisplayCombination,
+  type DeclaredDisplayState,
+  type DisplayCatalog,
+  type DisplaySlot
+} from './display-combinations'
+
+function makeCatalog(): DisplayCatalog {
+  return validateDisplayCatalog({
+    schemaVersion: 1,
+    capability: {
+      driver: 'sharp_mip',
+      width_px: 68,
+      height_px: 160,
+      orientation: 'portrait',
+      split: true,
+      rotation_supported: [0, 180],
+      zmk_version: 'v0.3',
+      lvgl_version: 8
+    },
+    kconfig: {
+      presetPrefix: 'CONFIG_SHARP_MIP_PRESET_',
+      invertedSymbol: 'CONFIG_SHARP_MIP_WIDGET_INVERTED',
+      durationMsSymbol: 'CONFIG_SHARP_MIP_ART_DURATION_MS',
+      rotate180Symbol: 'CONFIG_SHARP_MIP_ROTATE_180'
+    },
+    presets: [
+      {
+        id: 'status-static',
+        label: 'Status Static',
+        role: 'central',
+        mode: 'static',
+        kconfigSymbol: 'CONFIG_SHARP_MIP_PRESET_STATUS_STATIC',
+        frameCount: 1,
+        estimatedFlashBytes: 4096,
+        supportsInvert: true,
+        reflashRequired: true,
+        requiresLvgl: 8,
+        sourceFork: 'example/display-widgets',
+        pinnedRef: 'abc1234',
+        license: { code: 'MIT', artwork: 'CC0-1.0', cleared: true }
+      },
+      {
+        id: 'bongo-wpm',
+        label: 'Bongo Cat WPM',
+        role: 'central',
+        mode: 'reactive_wpm',
+        kconfigSymbol: 'CONFIG_SHARP_MIP_PRESET_BONGO_WPM',
+        frameCount: 4,
+        defaultDurationMs: 250,
+        estimatedFlashBytes: 18432,
+        supportsInvert: true,
+        reflashRequired: true,
+        requiresLvgl: 8,
+        license: { code: 'MIT', artwork: 'CC-BY-4.0', cleared: true }
+      },
+      {
+        id: 'boot-random',
+        label: 'Random Boot Gallery',
+        role: 'peripheral',
+        mode: 'random_boot',
+        kconfigSymbol: 'CONFIG_SHARP_MIP_PRESET_BOOT_RANDOM',
+        frameCount: 6,
+        estimatedFlashBytes: 32768,
+        flashWarning: true,
+        supportsInvert: true,
+        reflashRequired: true,
+        requiresLvgl: 8,
+        license: { code: 'MIT', artwork: 'CC-BY-4.0', cleared: true }
+      },
+      {
+        id: 'urchin-wave',
+        label: 'Urchin Wave',
+        role: 'peripheral',
+        mode: 'animation',
+        kconfigSymbol: 'CONFIG_SHARP_MIP_PRESET_URCHIN_WAVE',
+        frameCount: 4,
+        defaultDurationMs: 300,
+        estimatedFlashBytes: 12288,
+        supportsInvert: true,
+        reflashRequired: true,
+        requiresLvgl: 8,
+        license: { code: 'Apache-2.0', artwork: 'CC0-1.0', cleared: true }
+      },
+      {
+        id: 'gallery-slideshow',
+        label: 'Slideshow Loop',
+        role: 'peripheral',
+        mode: 'slideshow',
+        kconfigSymbol: 'CONFIG_SHARP_MIP_PRESET_SLIDESHOW',
+        frameCount: 4,
+        defaultDurationMs: 5000,
+        estimatedFlashBytes: 24576,
+        supportsInvert: false,
+        reflashRequired: true,
+        requiresLvgl: 8,
+        license: { code: 'Apache-2.0', artwork: 'CC0-1.0', cleared: true }
+      }
+    ]
+  })
+}
+
+function makeDeclared(overrides: Partial<DeclaredDisplayState> = {}): DeclaredDisplayState {
+  return {
+    driver: 'sharp_mip',
+    width_px: 68,
+    height_px: 160,
+    orientation: 'portrait',
+    split: true,
+    rotation_deg: 0,
+    zmk_version: 'v0.3',
+    lvgl_version: 8,
+    source: 'x_displays',
+    ...overrides
+  }
+}
+
+describe('display-combinations web helpers', () => {
+  it('exposes the five approved filter tabs in order', () => {
+    expect(DISPLAY_FILTER_TABS.map(tab => tab.label)).toEqual([
+      'All',
+      'Static',
+      'Random boot',
+      'Animated',
+      'Slideshow'
+    ])
+  })
+
+  it('filters presets by mode tab and pairs reactive_wpm with Animated', () => {
+    const { presets } = makeCatalog()
+    expect(filterDisplayPresets(presets, 'all')).toHaveLength(5)
+    expect(filterDisplayPresets(presets, 'static').map(p => p.id)).toEqual(['status-static'])
+    expect(filterDisplayPresets(presets, 'random_boot').map(p => p.id)).toEqual(['boot-random'])
+    expect(filterDisplayPresets(presets, 'animation').map(p => p.id)).toEqual([
+      'bongo-wpm',
+      'urchin-wave'
+    ])
+    expect(filterDisplayPresets(presets, 'slideshow').map(p => p.id)).toEqual([
+      'gallery-slideshow'
+    ])
+  })
+
+  it('pairs presets by role and classifies preview kinds', () => {
+    const { presets } = makeCatalog()
+    const paired = pairPresetsByRole(presets)
+    expect(paired.central.map(p => p.id)).toEqual(['status-static', 'bongo-wpm'])
+    expect(paired.peripheral.map(p => p.id)).toEqual([
+      'boot-random',
+      'urchin-wave',
+      'gallery-slideshow'
+    ])
+    expect(classifyDisplayPreview(presets[0])).toBe('static')
+    expect(classifyDisplayPreview(presets[1])).toBe('bongo_cat')
+    expect(classifyDisplayPreview(presets[2])).toBe('random_boot')
+    expect(classifyDisplayPreview(presets[3])).toBe('urchin')
+    expect(classifyDisplayPreview(presets[4])).toBe('slideshow')
+    expect(classifyDisplayPreview(null)).toBe('static')
+    expect(displayModeLabel('reactive_wpm')).toBe('Reactive WPM')
+  })
+
+  it('formats flash sizes and detects duration support', () => {
+    expect(formatFlashBytes(0)).toBe('0 B')
+    expect(formatFlashBytes(512)).toBe('512 B')
+    expect(formatFlashBytes(4096)).toBe('4 KB')
+    expect(formatFlashBytes(1536)).toBe('1.5 KB')
+    expect(formatFlashBytes(1024 * 1024)).toBe('1.0 MB')
+    const { presets } = makeCatalog()
+    expect(presetSupportsDuration(presets[0])).toBe(false)
+    expect(presetSupportsDuration(presets[3])).toBe(true)
+    expect(presetSupportsDuration(presets[4])).toBe(true)
+  })
+
+  it('computes deterministic sorted diff lines ignoring comments and blanks', () => {
+    const diff = buildDisplayKconfigDiffLines(
+      [
+        '# comment',
+        '',
+        'CONFIG_SHARP_MIP_PRESET_OLD=y',
+        'CONFIG_SHARP_MIP_ROTATE_180=n',
+        'CONFIG_SHARP_MIP_WIDGET_INVERTED=y'
+      ],
+      [
+        'CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
+        'CONFIG_SHARP_MIP_ROTATE_180=y',
+        'CONFIG_SHARP_MIP_PRESET_NEW=y'
+      ]
+    )
+    expect(diff).toEqual([
+      { kind: 'add', text: 'CONFIG_SHARP_MIP_PRESET_NEW=y' },
+      { kind: 'remove', text: 'CONFIG_SHARP_MIP_PRESET_OLD=y' },
+      { kind: 'remove', text: 'CONFIG_SHARP_MIP_ROTATE_180=n' },
+      { kind: 'add', text: 'CONFIG_SHARP_MIP_ROTATE_180=y' },
+      { kind: 'context', text: 'CONFIG_SHARP_MIP_WIDGET_INVERTED=y' }
+    ])
+  })
+
+  it('stages paired central and peripheral presets even when only one supports invert', () => {
+    const catalog = makeCatalog()
+    const staged = stageDisplayCombination(catalog, {
+      centralPresetId: 'status-static',
+      peripheralPresetId: 'gallery-slideshow',
+      inverted: true,
+      rotate180: true,
+      durationMs: 2500,
+      previousLines: [
+        'CONFIG_SHARP_MIP_PRESET_STATUS_STATIC=y',
+        'CONFIG_SHARP_MIP_WIDGET_INVERTED=n',
+        'CONFIG_SHARP_MIP_ROTATE_180=n'
+      ]
+    })
+
+    expect(staged.lines).toEqual([
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=2500',
+      'CONFIG_SHARP_MIP_PRESET_SLIDESHOW=y',
+      'CONFIG_SHARP_MIP_PRESET_STATUS_STATIC=y',
+      'CONFIG_SHARP_MIP_ROTATE_180=y',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=y'
+    ])
+    expect(staged.diffLines).toEqual([
+      { kind: 'add', text: 'CONFIG_SHARP_MIP_ART_DURATION_MS=2500' },
+      { kind: 'add', text: 'CONFIG_SHARP_MIP_PRESET_SLIDESHOW=y' },
+      { kind: 'context', text: 'CONFIG_SHARP_MIP_PRESET_STATUS_STATIC=y' },
+      { kind: 'remove', text: 'CONFIG_SHARP_MIP_ROTATE_180=n' },
+      { kind: 'add', text: 'CONFIG_SHARP_MIP_ROTATE_180=y' },
+      { kind: 'remove', text: 'CONFIG_SHARP_MIP_WIDGET_INVERTED=n' },
+      { kind: 'add', text: 'CONFIG_SHARP_MIP_WIDGET_INVERTED=y' }
+    ])
+    expect(staged.reflashRequired).toBe(true)
+    expect(staged.notice).toBe(DISPLAY_REFLASH_NOTICE)
+  })
+
+  it('throws on missing selection or unknown preset ID', () => {
+    const catalog = makeCatalog()
+    expect(() => stageDisplayCombination(catalog, {})).toThrow(/Select at least one/)
+    expect(() =>
+      stageDisplayCombination(catalog, { centralPresetId: 'does-not-exist' })
+    ).toThrow(/Unknown display preset/)
+  })
+
+  it('refuses display matching when catalog or declared metadata is missing', () => {
+    const catalog = makeCatalog()
+    expect(resolveDisplayMatch(null, makeDeclared()).eligible).toBe(false)
+    const missing = resolveDisplayMatch(catalog, null)
+    expect(missing.eligible).toBe(false)
+    expect(missing.compatiblePresets).toEqual([])
+    expect(missing.reasons[0]).toMatch(/Missing declared display metadata/)
+  })
+
+  it('derives DeclaredDisplayState strictly from explicit slots', () => {
+    expect(deriveDeclaredDisplayStateFromSlots(null)).toBeNull()
+    expect(deriveDeclaredDisplayStateFromSlots([])).toBeNull()
+    const slots: DisplaySlot[] = [
+      {
+        role: 'central',
+        driver: 'sharp_mip',
+        width_px: 68,
+        height_px: 160,
+        orientation: 'portrait',
+        rotation_deg: 180,
+        x: 0,
+        y: 0,
+        w: 1,
+        h: 2,
+        replaces_positions: [0]
+      },
+      {
+        role: 'peripheral',
+        driver: 'sharp_mip',
+        width_px: 68,
+        height_px: 160,
+        orientation: 'portrait',
+        rotation_deg: 180,
+        x: 10,
+        y: 0,
+        w: 1,
+        h: 2
+      }
+    ]
+    expect(
+      deriveDeclaredDisplayStateFromSlots(slots, { zmk_version: 'v0.3', lvgl_version: 8 })
+    ).toEqual({
+      driver: 'sharp_mip',
+      width_px: 68,
+      height_px: 160,
+      orientation: 'portrait',
+      split: true,
+      rotation_deg: 180,
+      roles: ['central', 'peripheral'],
+      zmk_version: 'v0.3',
+      lvgl_version: 8,
+      source: 'x_displays'
+    })
+  })
+})
