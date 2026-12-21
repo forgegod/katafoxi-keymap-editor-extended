@@ -1,0 +1,780 @@
+import { InfoValidationError } from './errors.js'
+
+export type DisplayRole = 'central' | 'peripheral'
+
+export type DisplayOrientation = 'portrait' | 'landscape'
+
+export type DisplayMode =
+  | 'static'
+  | 'random_boot'
+  | 'animation'
+  | 'slideshow'
+  | 'reactive_wpm'
+
+export interface DisplaySlot {
+  role: DisplayRole
+  driver: string
+  width_px: number
+  height_px: number
+  orientation: DisplayOrientation
+  rotation_deg: number
+  x: number
+  y: number
+  w: number
+  h: number
+  replaces_positions?: number[]
+}
+
+export interface DisplayCapability {
+  driver: string
+  width_px: number
+  height_px: number
+  orientation: DisplayOrientation
+  split: boolean
+  rotation_supported: number[]
+  zmk_version?: string
+  lvgl_version?: number
+}
+
+export interface DeclaredDisplayState {
+  driver: string
+  width_px: number
+  height_px: number
+  orientation: DisplayOrientation
+  split: boolean
+  rotation_deg?: number
+  roles?: DisplayRole[]
+  zmk_version?: string
+  lvgl_version?: number
+  source: 'x_displays' | 'sidecar' | 'explicit_metadata'
+}
+
+export interface DisplayPresetLicense {
+  code: string
+  artwork: string
+  cleared: boolean
+}
+
+export interface DisplayPreset {
+  id: string
+  label: string
+  role: DisplayRole
+  mode: DisplayMode
+  kconfigSymbol: string
+  frameCount: number
+  defaultDurationMs?: number
+  estimatedFlashBytes: number
+  flashWarning?: boolean
+  supportsInvert: boolean
+  reflashRequired: boolean
+  requiresLvgl: number
+  sourceFork?: string
+  pinnedRef?: string
+  previewFrames?: string[]
+  license: DisplayPresetLicense
+}
+
+export interface DisplayCatalogKconfig {
+  presetPrefix?: string
+  invertedSymbol?: string
+  durationMsSymbol?: string
+  rotate180Symbol?: string
+}
+
+export interface DisplayCatalog {
+  schemaVersion: 1
+  capability: DisplayCapability
+  kconfig: DisplayCatalogKconfig
+  presets: DisplayPreset[]
+}
+
+export interface DisplayMatchResult {
+  eligible: boolean
+  reasons: string[]
+  warnings: string[]
+  compatiblePresets: DisplayPreset[]
+}
+
+export interface EmitDisplayPresetKconfigOptions {
+  inverted?: boolean
+  durationMs?: number
+  rotate180?: boolean
+}
+
+export class DisplayCatalogValidationError extends Error {
+  errors: string[]
+
+  constructor(errors: string[]) {
+    super(errors.join('; '))
+    this.name = 'DisplayCatalogValidationError'
+    this.errors = errors
+  }
+}
+
+const VALID_ROLES = new Set<DisplayRole>(['central', 'peripheral'])
+const VALID_ORIENTATIONS = new Set<DisplayOrientation>(['portrait', 'landscape'])
+const VALID_MODES = new Set<DisplayMode>([
+  'static',
+  'random_boot',
+  'animation',
+  'slideshow',
+  'reactive_wpm'
+])
+const VALID_ROTATIONS = new Set([0, 90, 180, 270])
+
+const KCONFIG_SYMBOL_RE = /^CONFIG_[A-Z0-9_]+$/
+const KCONFIG_PREFIX_RE = /^CONFIG_[A-Z0-9_]*$/
+const PRESET_ID_RE = /^[a-z0-9][a-z0-9._-]*$/i
+const RUNTIME_URL_RE = /(?:^|\s)(?:https?:|ftp:|file:|data:|blob:|javascript:)|^\/\//i
+
+const DEFAULT_INVERTED_SYMBOL = 'CONFIG_SHARP_MIP_WIDGET_INVERTED'
+const DEFAULT_DURATION_MS_SYMBOL = 'CONFIG_SHARP_MIP_ART_DURATION_MS'
+const DEFAULT_ROTATE_180_SYMBOL = 'CONFIG_SHARP_MIP_ROTATE_180'
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function hasOwn(obj: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function isPositiveFiniteNumber(value: unknown): value is number {
+  return isFiniteNumber(value) && value > 0
+}
+
+function containsRuntimeUrl(value: string): boolean {
+  return RUNTIME_URL_RE.test(value.trim())
+}
+
+function isSafeRelativeAssetPath(value: string): boolean {
+  if (value.trim().length === 0) return false
+  if (containsRuntimeUrl(value)) return false
+  if (value.startsWith('/') || value.includes('\\')) return false
+  const segments = value.split('/')
+  return segments.every(segment => segment.length > 0 && segment !== '.' && segment !== '..')
+}
+
+function codeUnitSort(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+/**
+ * Extract and validate optional `x_displays[layoutName]` slots from an info.json object.
+ * Returns `null` when `x_displays` or the requested layout entry is absent.
+ * Never mutates `info` and never inspects `layouts.<name>.layout[]`.
+ */
+export function parseDisplaySlotsFromInfoJson(
+  info: unknown,
+  layoutName: string
+): DisplaySlot[] | null {
+  if (!isPlainObject(info) || !hasOwn(info, 'x_displays')) {
+    return null
+  }
+
+  const rawDisplays = info.x_displays
+  if (!isPlainObject(rawDisplays)) {
+    throw new InfoValidationError(['x_displays must be a JSON object'])
+  }
+
+  if (!isNonEmptyString(layoutName)) {
+    throw new InfoValidationError(['x_displays layout name must be a non-empty string'])
+  }
+
+  if (!hasOwn(rawDisplays, layoutName)) {
+    return null
+  }
+
+  const rawSlots = rawDisplays[layoutName]
+  if (!Array.isArray(rawSlots)) {
+    throw new InfoValidationError([`x_displays.${layoutName} must be an array`])
+  }
+
+  const errors: string[] = []
+  const slots: DisplaySlot[] = []
+
+  rawSlots.forEach((entry, index) => {
+    const prefix = `x_displays.${layoutName}[${index}]`
+    if (!isPlainObject(entry)) {
+      errors.push(`${prefix} must be an object`)
+      return
+    }
+
+    const role = entry.role
+    if (typeof role !== 'string' || !VALID_ROLES.has(role as DisplayRole)) {
+      errors.push(`${prefix}.role must be "central" or "peripheral"`)
+    }
+
+    const driver = entry.driver
+    if (!isNonEmptyString(driver)) {
+      errors.push(`${prefix}.driver must be a non-empty string`)
+    }
+
+    const widthPx = entry.width_px
+    if (!isPositiveInt(widthPx)) {
+      errors.push(`${prefix}.width_px must be a positive integer`)
+    }
+
+    const heightPx = entry.height_px
+    if (!isPositiveInt(heightPx)) {
+      errors.push(`${prefix}.height_px must be a positive integer`)
+    }
+
+    const orientation = entry.orientation
+    if (typeof orientation !== 'string' || !VALID_ORIENTATIONS.has(orientation as DisplayOrientation)) {
+      errors.push(`${prefix}.orientation must be "portrait" or "landscape"`)
+    }
+
+    const rotationDeg = entry.rotation_deg
+    if (typeof rotationDeg !== 'number' || !VALID_ROTATIONS.has(rotationDeg)) {
+      errors.push(`${prefix}.rotation_deg must be 0, 90, 180, or 270`)
+    }
+
+    const x = entry.x
+    if (!isFiniteNumber(x)) {
+      errors.push(`${prefix}.x must be a finite number`)
+    }
+
+    const y = entry.y
+    if (!isFiniteNumber(y)) {
+      errors.push(`${prefix}.y must be a finite number`)
+    }
+
+    const w = entry.w
+    if (!isPositiveFiniteNumber(w)) {
+      errors.push(`${prefix}.w must be a positive finite number`)
+    }
+
+    const h = entry.h
+    if (!isPositiveFiniteNumber(h)) {
+      errors.push(`${prefix}.h must be a positive finite number`)
+    }
+
+    let replacesPositions: number[] | undefined
+    if (entry.replaces_positions !== undefined) {
+      if (!Array.isArray(entry.replaces_positions)) {
+        errors.push(`${prefix}.replaces_positions must be an array of non-negative integers`)
+      } else {
+        const seen = new Set<number>()
+        const validPositions: number[] = []
+        entry.replaces_positions.forEach((pos, posIdx) => {
+          if (typeof pos !== 'number' || !Number.isInteger(pos) || pos < 0) {
+            errors.push(`${prefix}.replaces_positions[${posIdx}] must be a non-negative integer`)
+          } else if (seen.has(pos)) {
+            errors.push(`${prefix}.replaces_positions[${posIdx}] duplicates position ${pos}`)
+          } else {
+            seen.add(pos)
+            validPositions.push(pos)
+          }
+        })
+        replacesPositions = validPositions
+      }
+    }
+
+    if (
+      typeof role === 'string' &&
+      VALID_ROLES.has(role as DisplayRole) &&
+      isNonEmptyString(driver) &&
+      isPositiveInt(widthPx) &&
+      isPositiveInt(heightPx) &&
+      typeof orientation === 'string' &&
+      VALID_ORIENTATIONS.has(orientation as DisplayOrientation) &&
+      typeof rotationDeg === 'number' &&
+      VALID_ROTATIONS.has(rotationDeg) &&
+      isFiniteNumber(x) &&
+      isFiniteNumber(y) &&
+      isPositiveFiniteNumber(w) &&
+      isPositiveFiniteNumber(h)
+    ) {
+      const slot: DisplaySlot = {
+        role: role as DisplayRole,
+        driver,
+        width_px: widthPx,
+        height_px: heightPx,
+        orientation: orientation as DisplayOrientation,
+        rotation_deg: rotationDeg,
+        x,
+        y,
+        w,
+        h
+      }
+      if (replacesPositions !== undefined) {
+        slot.replaces_positions = replacesPositions
+      }
+      slots.push(slot)
+    }
+  })
+
+  if (errors.length > 0) {
+    throw new InfoValidationError(errors)
+  }
+
+  return slots
+}
+
+/**
+ * Validate a display combination catalog (`presets.json` schema v1).
+ * Rejects unknown schema versions, duplicate preset IDs, non-positive dimensions or
+ * byte counts, missing license metadata, and runtime URLs.
+ */
+export function validateDisplayCatalog(input: unknown): DisplayCatalog {
+  if (!isPlainObject(input)) {
+    throw new DisplayCatalogValidationError(['Display catalog must be a JSON object'])
+  }
+
+  const errors: string[] = []
+
+  if (input.schemaVersion !== 1) {
+    errors.push('schemaVersion must be 1')
+  }
+
+  let validatedCapability: DisplayCapability | null = null
+  if (!isPlainObject(input.capability)) {
+    errors.push('capability must be an object')
+  } else {
+    const cap = input.capability
+    if (!isNonEmptyString(cap.driver)) {
+      errors.push('capability.driver must be a non-empty string')
+    } else if (containsRuntimeUrl(cap.driver)) {
+      errors.push('capability.driver must not be a runtime URL')
+    }
+
+    if (!isPositiveInt(cap.width_px)) {
+      errors.push('capability.width_px must be a positive integer')
+    }
+    if (!isPositiveInt(cap.height_px)) {
+      errors.push('capability.height_px must be a positive integer')
+    }
+    if (typeof cap.orientation !== 'string' || !VALID_ORIENTATIONS.has(cap.orientation as DisplayOrientation)) {
+      errors.push('capability.orientation must be "portrait" or "landscape"')
+    }
+    if (typeof cap.split !== 'boolean') {
+      errors.push('capability.split must be a boolean')
+    }
+    let rotationSupported: number[] | null = null
+    if (!Array.isArray(cap.rotation_supported) || cap.rotation_supported.length === 0) {
+      errors.push('capability.rotation_supported must be a non-empty array of rotation angles')
+    } else if (!cap.rotation_supported.every(angle => typeof angle === 'number' && VALID_ROTATIONS.has(angle))) {
+      errors.push('capability.rotation_supported entries must be 0, 90, 180, or 270')
+    } else {
+      rotationSupported = [...new Set(cap.rotation_supported as number[])]
+    }
+    if (cap.zmk_version !== undefined && !isNonEmptyString(cap.zmk_version)) {
+      errors.push('capability.zmk_version must be a non-empty string when present')
+    }
+    if (cap.lvgl_version !== undefined && !isPositiveInt(cap.lvgl_version)) {
+      errors.push('capability.lvgl_version must be a positive integer when present')
+    }
+
+    if (
+      isNonEmptyString(cap.driver) &&
+      !containsRuntimeUrl(cap.driver) &&
+      isPositiveInt(cap.width_px) &&
+      isPositiveInt(cap.height_px) &&
+      typeof cap.orientation === 'string' &&
+      VALID_ORIENTATIONS.has(cap.orientation as DisplayOrientation) &&
+      typeof cap.split === 'boolean' &&
+      rotationSupported !== null &&
+      (cap.zmk_version === undefined || isNonEmptyString(cap.zmk_version)) &&
+      (cap.lvgl_version === undefined || isPositiveInt(cap.lvgl_version))
+    ) {
+      validatedCapability = {
+        driver: cap.driver,
+        width_px: cap.width_px,
+        height_px: cap.height_px,
+        orientation: cap.orientation as DisplayOrientation,
+        split: cap.split,
+        rotation_supported: rotationSupported
+      }
+      if (cap.zmk_version !== undefined) validatedCapability.zmk_version = cap.zmk_version
+      if (cap.lvgl_version !== undefined) validatedCapability.lvgl_version = cap.lvgl_version
+    }
+  }
+
+  let validatedKconfig: DisplayCatalogKconfig | null = null
+  let validPresetPrefix: string | undefined
+  if (!isPlainObject(input.kconfig)) {
+    errors.push('kconfig must be an object')
+  } else {
+    const kc = input.kconfig
+    if (kc.presetPrefix !== undefined) {
+      if (typeof kc.presetPrefix !== 'string' || !KCONFIG_PREFIX_RE.test(kc.presetPrefix)) {
+        errors.push('kconfig.presetPrefix must match CONFIG_[A-Z0-9_]*')
+      } else {
+        validPresetPrefix = kc.presetPrefix
+      }
+    }
+    if (kc.invertedSymbol !== undefined && (typeof kc.invertedSymbol !== 'string' || !KCONFIG_SYMBOL_RE.test(kc.invertedSymbol))) {
+      errors.push('kconfig.invertedSymbol must be a valid CONFIG_* symbol')
+    }
+    if (kc.durationMsSymbol !== undefined && (typeof kc.durationMsSymbol !== 'string' || !KCONFIG_SYMBOL_RE.test(kc.durationMsSymbol))) {
+      errors.push('kconfig.durationMsSymbol must be a valid CONFIG_* symbol')
+    }
+    if (kc.rotate180Symbol !== undefined && (typeof kc.rotate180Symbol !== 'string' || !KCONFIG_SYMBOL_RE.test(kc.rotate180Symbol))) {
+      errors.push('kconfig.rotate180Symbol must be a valid CONFIG_* symbol')
+    }
+
+    validatedKconfig = {}
+    if (typeof kc.presetPrefix === 'string' && KCONFIG_PREFIX_RE.test(kc.presetPrefix)) {
+      validatedKconfig.presetPrefix = kc.presetPrefix
+    }
+    if (typeof kc.invertedSymbol === 'string' && KCONFIG_SYMBOL_RE.test(kc.invertedSymbol)) {
+      validatedKconfig.invertedSymbol = kc.invertedSymbol
+    }
+    if (typeof kc.durationMsSymbol === 'string' && KCONFIG_SYMBOL_RE.test(kc.durationMsSymbol)) {
+      validatedKconfig.durationMsSymbol = kc.durationMsSymbol
+    }
+    if (typeof kc.rotate180Symbol === 'string' && KCONFIG_SYMBOL_RE.test(kc.rotate180Symbol)) {
+      validatedKconfig.rotate180Symbol = kc.rotate180Symbol
+    }
+  }
+
+  const validatedPresets: DisplayPreset[] = []
+  if (!Array.isArray(input.presets)) {
+    errors.push('presets must be an array')
+  } else {
+    const seenIds = new Set<string>()
+
+    input.presets.forEach((rawPreset, index) => {
+      const prefix = `presets[${index}]`
+      if (!isPlainObject(rawPreset)) {
+        errors.push(`${prefix} must be an object`)
+        return
+      }
+
+      const startErrorCount = errors.length
+
+      if (!isNonEmptyString(rawPreset.id)) {
+        errors.push(`${prefix}.id must be a non-empty string`)
+      } else if (containsRuntimeUrl(rawPreset.id)) {
+        errors.push(`${prefix}.id must not be a runtime URL`)
+      } else if (!PRESET_ID_RE.test(rawPreset.id)) {
+        errors.push(`${prefix}.id contains invalid characters`)
+      } else if (seenIds.has(rawPreset.id)) {
+        errors.push(`${prefix}.id duplicates preset id "${rawPreset.id}"`)
+      } else {
+        seenIds.add(rawPreset.id)
+      }
+
+      if (!isNonEmptyString(rawPreset.label)) {
+        errors.push(`${prefix}.label must be a non-empty string`)
+      }
+      if (typeof rawPreset.role !== 'string' || !VALID_ROLES.has(rawPreset.role as DisplayRole)) {
+        errors.push(`${prefix}.role must be "central" or "peripheral"`)
+      }
+      if (typeof rawPreset.mode !== 'string' || !VALID_MODES.has(rawPreset.mode as DisplayMode)) {
+        errors.push(
+          `${prefix}.mode must be one of "static", "random_boot", "animation", "slideshow", "reactive_wpm"`
+        )
+      }
+      if (typeof rawPreset.kconfigSymbol !== 'string' || !KCONFIG_SYMBOL_RE.test(rawPreset.kconfigSymbol)) {
+        errors.push(`${prefix}.kconfigSymbol must be a valid CONFIG_* symbol`)
+      } else if (validPresetPrefix !== undefined && !rawPreset.kconfigSymbol.startsWith(validPresetPrefix)) {
+        errors.push(`${prefix}.kconfigSymbol must start with "${validPresetPrefix}"`)
+      }
+
+      if (!isPositiveInt(rawPreset.frameCount)) {
+        errors.push(`${prefix}.frameCount must be a positive integer`)
+      }
+      if (rawPreset.defaultDurationMs !== undefined && !isPositiveInt(rawPreset.defaultDurationMs)) {
+        errors.push(`${prefix}.defaultDurationMs must be a positive integer when present`)
+      }
+      if (!isPositiveInt(rawPreset.estimatedFlashBytes)) {
+        errors.push(`${prefix}.estimatedFlashBytes must be a positive integer`)
+      }
+      if (rawPreset.flashWarning !== undefined && typeof rawPreset.flashWarning !== 'boolean') {
+        errors.push(`${prefix}.flashWarning must be a boolean when present`)
+      }
+      if (typeof rawPreset.supportsInvert !== 'boolean') {
+        errors.push(`${prefix}.supportsInvert must be a boolean`)
+      }
+      if (typeof rawPreset.reflashRequired !== 'boolean') {
+        errors.push(`${prefix}.reflashRequired must be a boolean`)
+      }
+      if (!isPositiveInt(rawPreset.requiresLvgl)) {
+        errors.push(`${prefix}.requiresLvgl must be a positive integer`)
+      }
+
+      if (rawPreset.sourceFork !== undefined) {
+        if (!isNonEmptyString(rawPreset.sourceFork)) {
+          errors.push(`${prefix}.sourceFork must be a non-empty string when present`)
+        } else if (containsRuntimeUrl(rawPreset.sourceFork)) {
+          errors.push(`${prefix}.sourceFork must not be a runtime URL`)
+        }
+      }
+      if (rawPreset.pinnedRef !== undefined) {
+        if (!isNonEmptyString(rawPreset.pinnedRef)) {
+          errors.push(`${prefix}.pinnedRef must be a non-empty string when present`)
+        } else if (containsRuntimeUrl(rawPreset.pinnedRef)) {
+          errors.push(`${prefix}.pinnedRef must not be a runtime URL`)
+        }
+      }
+
+      let previewFrames: string[] | undefined
+      if (rawPreset.previewFrames !== undefined) {
+        if (!Array.isArray(rawPreset.previewFrames)) {
+          errors.push(`${prefix}.previewFrames must be an array of relative asset paths`)
+        } else {
+          previewFrames = []
+          rawPreset.previewFrames.forEach((frame, frameIdx) => {
+            if (typeof frame !== 'string') {
+              errors.push(`${prefix}.previewFrames[${frameIdx}] must be a string`)
+            } else if (containsRuntimeUrl(frame)) {
+              errors.push(`${prefix}.previewFrames[${frameIdx}] must not be a runtime URL`)
+            } else if (!isSafeRelativeAssetPath(frame)) {
+              errors.push(`${prefix}.previewFrames[${frameIdx}] must be a safe relative asset path`)
+            } else {
+              previewFrames!.push(frame)
+            }
+          })
+        }
+      }
+
+      let license: DisplayPresetLicense | null = null
+      if (!isPlainObject(rawPreset.license)) {
+        errors.push(`${prefix}.license is required and must be an object`)
+      } else {
+        const lic = rawPreset.license
+        if (!isNonEmptyString(lic.code)) {
+          errors.push(`${prefix}.license.code must be a non-empty string`)
+        }
+        if (!isNonEmptyString(lic.artwork)) {
+          errors.push(`${prefix}.license.artwork must be a non-empty string`)
+        }
+        if (typeof lic.cleared !== 'boolean') {
+          errors.push(`${prefix}.license.cleared must be a boolean`)
+        }
+        if (isNonEmptyString(lic.code) && isNonEmptyString(lic.artwork) && typeof lic.cleared === 'boolean') {
+          license = {
+            code: lic.code,
+            artwork: lic.artwork,
+            cleared: lic.cleared
+          }
+        }
+      }
+
+      if (errors.length === startErrorCount && license !== null) {
+        const preset: DisplayPreset = {
+          id: rawPreset.id as string,
+          label: rawPreset.label as string,
+          role: rawPreset.role as DisplayRole,
+          mode: rawPreset.mode as DisplayMode,
+          kconfigSymbol: rawPreset.kconfigSymbol as string,
+          frameCount: rawPreset.frameCount as number,
+          estimatedFlashBytes: rawPreset.estimatedFlashBytes as number,
+          supportsInvert: rawPreset.supportsInvert as boolean,
+          reflashRequired: rawPreset.reflashRequired as boolean,
+          requiresLvgl: rawPreset.requiresLvgl as number,
+          license
+        }
+        if (rawPreset.defaultDurationMs !== undefined) {
+          preset.defaultDurationMs = rawPreset.defaultDurationMs as number
+        }
+        if (rawPreset.flashWarning !== undefined) {
+          preset.flashWarning = rawPreset.flashWarning as boolean
+        }
+        if (rawPreset.sourceFork !== undefined) {
+          preset.sourceFork = rawPreset.sourceFork as string
+        }
+        if (rawPreset.pinnedRef !== undefined) {
+          preset.pinnedRef = rawPreset.pinnedRef as string
+        }
+        if (previewFrames !== undefined) {
+          preset.previewFrames = previewFrames
+        }
+        validatedPresets.push(preset)
+      }
+    })
+  }
+
+  if (errors.length > 0 || validatedCapability === null || validatedKconfig === null) {
+    throw new DisplayCatalogValidationError(errors)
+  }
+
+  return {
+    schemaVersion: 1,
+    capability: validatedCapability,
+    kconfig: validatedKconfig,
+    presets: validatedPresets
+  }
+}
+
+/**
+ * Determine whether a catalog's display presets match explicitly declared hardware metadata.
+ * Refuses unconditionally when `declared` is null or missing.
+ */
+export function matchDisplayCatalog(
+  catalog: DisplayCatalog,
+  declared: DeclaredDisplayState | null
+): DisplayMatchResult {
+  if (declared === null || declared === undefined) {
+    return {
+      eligible: false,
+      reasons: ['Missing declared display metadata; display presets are disabled.'],
+      warnings: [],
+      compatiblePresets: []
+    }
+  }
+
+  const cap = catalog.capability
+  const reasons: string[] = []
+  const warnings: string[] = []
+
+  if (declared.driver !== cap.driver) {
+    reasons.push(
+      `Display driver mismatch: declared "${declared.driver}", catalog requires "${cap.driver}".`
+    )
+  }
+
+  if (declared.width_px !== cap.width_px || declared.height_px !== cap.height_px) {
+    reasons.push(
+      `Display resolution mismatch: declared ${declared.width_px}x${declared.height_px}, catalog requires ${cap.width_px}x${cap.height_px}.`
+    )
+  }
+
+  if (declared.orientation !== cap.orientation) {
+    reasons.push(
+      `Display orientation mismatch: declared "${declared.orientation}", catalog requires "${cap.orientation}".`
+    )
+  }
+
+  if (declared.split !== cap.split) {
+    reasons.push(
+      cap.split
+        ? 'Display catalog requires a split keyboard declaration.'
+        : 'Display catalog requires a non-split keyboard declaration.'
+    )
+  }
+
+  const rotation = declared.rotation_deg ?? 0
+  if (!cap.rotation_supported.includes(rotation)) {
+    reasons.push(`Unsupported display rotation: ${rotation} degrees (supported: ${cap.rotation_supported.join(', ')}).`)
+  }
+
+  if (
+    cap.zmk_version !== undefined &&
+    declared.zmk_version !== undefined &&
+    declared.zmk_version !== cap.zmk_version
+  ) {
+    warnings.push(
+      `ZMK version mismatch: declared "${declared.zmk_version}", catalog targets "${cap.zmk_version}".`
+    )
+  }
+
+  if (
+    cap.lvgl_version !== undefined &&
+    declared.lvgl_version !== undefined &&
+    declared.lvgl_version !== cap.lvgl_version
+  ) {
+    warnings.push(
+      `LVGL version mismatch: declared "${declared.lvgl_version}", catalog targets "${cap.lvgl_version}".`
+    )
+  }
+
+  if (reasons.length > 0) {
+    return {
+      eligible: false,
+      reasons,
+      warnings,
+      compatiblePresets: []
+    }
+  }
+
+  const allowedRoles =
+    declared.roles !== undefined && declared.roles.length > 0
+      ? new Set(declared.roles)
+      : null
+
+  const compatiblePresets =
+    allowedRoles === null
+      ? [...catalog.presets]
+      : catalog.presets.filter(preset => allowedRoles.has(preset.role))
+
+  if (compatiblePresets.length === 0 && allowedRoles !== null) {
+    return {
+      eligible: false,
+      reasons: [`No compatible display presets match declared roles: ${[...allowedRoles].join(', ')}.`],
+      warnings,
+      compatiblePresets: []
+    }
+  }
+
+  return {
+    eligible: true,
+    reasons: [],
+    warnings,
+    compatiblePresets
+  }
+}
+
+/**
+ * Emit deterministic, sorted `CONFIG_*` lines for a display preset selection.
+ * Throws on unknown presets, unsupported options, or invalid durations.
+ */
+export function emitDisplayPresetKconfig(
+  catalog: DisplayCatalog,
+  presetId: string,
+  options: EmitDisplayPresetKconfigOptions = {}
+): string[] {
+  const preset = catalog.presets.find(entry => entry.id === presetId)
+  if (!preset) {
+    throw new Error(`Unknown display preset "${presetId}".`)
+  }
+
+  const invertedSymbol = catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL
+  const durationMsSymbol = catalog.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL
+  const rotate180Symbol = catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL
+
+  const lines: string[] = [`${preset.kconfigSymbol}=y`]
+
+  if (options.inverted === true) {
+    if (!preset.supportsInvert) {
+      throw new Error(`Display preset "${preset.id}" does not support inversion.`)
+    }
+    lines.push(`${invertedSymbol}=y`)
+  } else if (options.inverted === false && preset.supportsInvert) {
+    lines.push(`${invertedSymbol}=n`)
+  }
+
+  const supportsDuration =
+    preset.defaultDurationMs !== undefined ||
+    preset.mode === 'animation' ||
+    preset.mode === 'slideshow'
+
+  if (options.durationMs !== undefined) {
+    if (!isPositiveInt(options.durationMs)) {
+      throw new Error('durationMs must be a positive integer.')
+    }
+    if (!supportsDuration) {
+      throw new Error(
+        `Display preset "${preset.id}" (mode "${preset.mode}") does not support durationMs.`
+      )
+    }
+    lines.push(`${durationMsSymbol}=${options.durationMs}`)
+  } else if (preset.defaultDurationMs !== undefined) {
+    lines.push(`${durationMsSymbol}=${preset.defaultDurationMs}`)
+  }
+
+  if (options.rotate180 === true) {
+    if (!catalog.capability.rotation_supported.includes(180)) {
+      throw new Error('Display catalog does not support 180-degree rotation.')
+    }
+    lines.push(`${rotate180Symbol}=y`)
+  } else if (options.rotate180 === false && catalog.capability.rotation_supported.includes(180)) {
+    lines.push(`${rotate180Symbol}=n`)
+  }
+
+  return lines.sort(codeUnitSort)
+}
