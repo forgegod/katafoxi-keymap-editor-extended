@@ -81,11 +81,12 @@ describe('KeyboardPicker', () => {
     flushSync()
   }
 
-  it('defaults to Demo when no source is stored and loads a keyboard', async () => {
+  it('defaults to Start when no source is stored and loads a keyboard', async () => {
     const onSelect = open()
 
     expect(selectedSourceCard().dataset.source).toBe('demo')
-    expect(selectedSourceCard().textContent).toContain('Try a sample keyboard')
+    expect(selectedSourceCard().textContent).toContain('Start')
+    expect(selectedSourceCard().textContent).toContain('Sample or new layout')
     const popover = target.querySelector('.source-popover')
     expect(popover).toBeTruthy()
     expect(popover?.hasAttribute('hidden')).toBe(true)
@@ -99,6 +100,7 @@ describe('KeyboardPicker', () => {
         demo: expect.objectContaining({ id: 'corne' })
       })
     )
+    expect(localStorage.getItem('selectedSource')).toBe('start')
     expect(loadLayout).not.toHaveBeenCalled()
   })
 
@@ -205,15 +207,32 @@ describe('KeyboardPicker', () => {
     expect(loadKeymap).not.toHaveBeenCalled()
   })
 
-  it('keeps the source menu closed when Demo was already chosen before', async () => {
+  it('reads legacy demo and stores start in localStorage', async () => {
     localStorage.setItem('selectedSource', 'demo')
 
     const onSelect = open()
 
+    expect(selectedSourceCard().dataset.source).toBe('demo')
     expect(target.querySelector('.source-popover')?.hasAttribute('hidden')).toBe(
       true
     )
     expect(target.querySelector('.source-trigger-accent')).toBeTruthy()
+    await vi.waitFor(() => {
+      expect(onSelect).toHaveBeenCalled()
+    })
+    expect(localStorage.getItem('selectedSource')).toBe('start')
+  })
+
+  it('reads stored start source and keeps the menu closed', async () => {
+    localStorage.setItem('selectedSource', 'start')
+
+    const onSelect = open()
+
+    expect(selectedSourceCard().dataset.source).toBe('demo')
+    expect(target.querySelector('.source-trigger')?.textContent).toContain('Start')
+    expect(target.querySelector('.source-popover')?.hasAttribute('hidden')).toBe(
+      true
+    )
     await vi.waitFor(() => {
       expect(onSelect).toHaveBeenCalled()
     })
@@ -430,7 +449,7 @@ describe('KeyboardPicker', () => {
     trigger.click()
     flushSync()
     await vi.waitFor(() => {
-      expect(target.querySelector('.demo-card')).toBeTruthy()
+      expect(target.querySelector('.demo-card[role="option"]')).toBeTruthy()
     })
     const option = target.querySelector('.demo-card[role="option"]')
     const repo = target.querySelector('a.demo-repo')
@@ -441,5 +460,24 @@ describe('KeyboardPicker', () => {
     expect(item?.getAttribute('role')).toBe('none')
     expect(item?.contains(option)).toBe(true)
     expect(item?.contains(repo)).toBe(true)
+  })
+
+  it('shows a Shield Wizard grid card next to starter layouts', async () => {
+    open()
+    const trigger = target.querySelector('.source-trigger')
+    if (!(trigger instanceof HTMLButtonElement)) throw new Error('missing source trigger')
+    trigger.click()
+    flushSync()
+    await vi.waitFor(() => {
+      expect(target.querySelector('.demo-card[role="option"]')).toBeTruthy()
+    })
+    const createLink = target.querySelector<HTMLAnchorElement>('a.demo-card-create')
+    expect(createLink).toBeInstanceOf(HTMLAnchorElement)
+    expect(createLink?.getAttribute('href')).toBe('https://shield-wizard.genteure.com/')
+    expect(createLink?.getAttribute('target')).toBe('_blank')
+    expect(createLink?.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(createLink?.textContent).toContain('New layout')
+    expect(createLink?.textContent).toContain('Shield Wizard')
+    expect(createLink?.closest('ul.demo-list')).toBe(target.querySelector('ul.demo-list'))
   })
 })

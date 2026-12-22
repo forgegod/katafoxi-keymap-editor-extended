@@ -22,7 +22,7 @@
   import UsbPicker from './UsbPicker.svelte'
 
   const SOURCE_BLURBS: Record<KeyboardSelectionSource, string> = {
-    demo: 'Try a sample keyboard',
+    demo: 'Sample or new layout',
     usb: 'Read a ZMK Studio keyboard over USB',
     clipboard: 'Paste .keymap · no login',
     github: 'Commit to your firmware repo',
@@ -52,7 +52,7 @@
   }: Props = $props()
 
   const sourceChoices = compact([
-    { id: 'demo' as const, name: 'Demo', blurb: SOURCE_BLURBS.demo },
+    { id: 'demo' as const, name: 'Start', blurb: SOURCE_BLURBS.demo },
     { id: 'clipboard' as const, name: 'Clipboard', blurb: SOURCE_BLURBS.clipboard },
     { id: 'usb' as const, name: 'USB', blurb: SOURCE_BLURBS.usb },
     config.enableLocal
@@ -64,7 +64,14 @@
     { id: 'filesystem' as const, name: 'Filesystem', blurb: SOURCE_BLURBS.filesystem }
   ])
 
-  const selectedSource = localStorage.getItem('selectedSource')
+  const STORED_SOURCE_ALIASES: Record<string, KeyboardSelectionSource> = {
+    start: 'demo',
+    demo: 'demo'
+  }
+  const rawStoredSource = localStorage.getItem('selectedSource')
+  const selectedSource = rawStoredSource
+    ? (STORED_SOURCE_ALIASES[rawStoredSource] ?? rawStoredSource)
+    : null
   const onlySource = sourceChoices.length === 1 ? sourceChoices[0].id : null
   const storedIsChoice = Boolean(
     selectedSource && sourceChoices.some(source => source.id === selectedSource)
@@ -126,7 +133,7 @@
     if (source === 'clipboard') {
       return clipboardKeyboard ? `Clipboard · ${clipboardKeyboard}` : 'Clipboard'
     }
-    if (source === 'demo') return demoName ? `Demo · ${demoName}` : 'Demo'
+    if (source === 'demo') return demoName ? `Start · ${demoName}` : 'Start'
     if (source !== 'github') return 'Source'
     if (gate === 'login') return 'Login with GitHub'
     if (gate === 'install') return 'Add Repository'
@@ -149,8 +156,8 @@
     }
     if (source === 'demo') {
       return demoName
-        ? `Demo keyboard: ${demoName}`
-        : 'Choose a demo keyboard'
+        ? `Start with layout: ${demoName}`
+        : 'Choose a layout or create one'
     }
     if (source !== 'github') return 'Choose a keymap source'
     if (!gh?.ready || !gh.authorized) return 'Login with GitHub'
@@ -289,7 +296,10 @@
     if (request !== sourceRequest) return false
     if (source !== selection.source) return false
     if (accepted !== false && (selection.source !== 'usb' || editor.usbSelection === selection)) {
-      localStorage.setItem('selectedSource', selection.source)
+      localStorage.setItem(
+        'selectedSource',
+        selection.source === 'demo' ? 'start' : selection.source
+      )
       if (event.userInitiated) menuOpen = false
       return true
     }

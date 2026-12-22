@@ -13,15 +13,15 @@ async function skipCoachAndGoto(page: Page) {
   })
   await page.goto('/')
   await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName(
-    'Demo keyboard: Corne'
+    'Start with layout: Corne'
   )
 }
 
 async function chooseDemo(page: Page, name: string) {
-  await openSource(page, 'Demo')
+  await openSource(page, 'Start')
   await page.getByRole('option', { name: new RegExp(`^${name}\\b`) }).click()
   await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName(
-    `Demo keyboard: ${name}`
+    `Start with layout: ${name}`
   )
 }
 
@@ -31,9 +31,9 @@ test.describe('Demo source', () => {
   }) => {
     await page.goto('/')
     await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName(
-      'Demo keyboard: Corne'
+      'Start with layout: Corne'
     )
-    await expect(page.getByText('Demo — not saved to a repo')).toBeVisible()
+    await expect(page.getByText('Start — not saved to a repo')).toBeVisible()
     const tour = page.getByRole('dialog', { name: 'Edit a key' })
     await expect(tour).toBeVisible()
     await tour.getByRole('button', { name: 'Skip' }).click()

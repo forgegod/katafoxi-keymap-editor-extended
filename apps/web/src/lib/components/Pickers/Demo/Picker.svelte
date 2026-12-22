@@ -7,6 +7,7 @@
     writeStoredDemoId,
     type DemoCatalogEntry
   } from '../../../demo/catalog'
+  import { INFO_JSON_LAYOUT_TOOL_LINK } from '../../../keymap-save-warnings'
   import type { LayoutKey } from '@keymap-editor/keymap-core'
   import type { DemoKeyboardSelection } from '../../../editor/types'
   import LayoutThumb from './LayoutThumb.svelte'
@@ -115,11 +116,11 @@
 
 <div class="demo-picker">
   <p class="demo-hint">
-    Explore the editor with a sample keyboard. Edits stay in this browser until you
-    connect your own config.
+    Start with a sample keyboard or create a new ZMK layout. Edits stay in this
+    browser until you connect your own config.
   </p>
 
-  <ul class="demo-list" role="listbox" aria-label="Demo keyboards">
+  <ul class="demo-list" role="listbox" aria-label="Starter layouts">
     {#each cards as card (card.entry.id)}
       <li class="demo-item" role="none">
         <button
@@ -149,6 +150,22 @@
         </a>
       </li>
     {/each}
+    <li class="demo-item" role="none">
+      <a
+        class="demo-card demo-card-create"
+        href={INFO_JSON_LAYOUT_TOOL_LINK.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={INFO_JSON_LAYOUT_TOOL_LINK.label}
+      >
+        <span class="demo-create-thumb" aria-hidden="true">+</span>
+        <span class="demo-meta">
+          <span class="demo-name">New layout</span>
+          <span class="demo-blurb">Create in Shield Wizard</span>
+        </span>
+        <span class="demo-create-cta" aria-hidden="true">Open Shield Wizard ↗</span>
+      </a>
+    </li>
   </ul>
 
   {#if error}
@@ -160,7 +177,7 @@
       <p>
         Ready for your own keymap?
         {#if selectedEntry}
-          You are on the {selectedEntry.name} demo.
+          You are on the {selectedEntry.name} layout.
         {/if}
       </p>
       <div class="cta-links">
@@ -262,6 +279,41 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 1;
     line-clamp: 1;
+  }
+
+  .demo-card-create {
+    height: 100%;
+    box-sizing: border-box;
+    padding-bottom: 6px;
+    justify-content: space-between;
+    text-decoration: none;
+    border-style: dashed;
+    background: color-mix(in srgb, var(--surface) 75%, var(--stage-bg, transparent));
+  }
+
+  .demo-card-create:hover {
+    border-color: var(--accent, #2a9d8f);
+  }
+
+  .demo-create-thumb {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    width: 100%;
+    min-height: 36px;
+    flex: 1 1 auto;
+    color: var(--accent, #2a9d8f);
+    font-size: 1.5rem;
+    font-weight: 500;
+    line-height: 1;
+  }
+
+  .demo-create-cta {
+    color: var(--accent, #2a9d8f);
+    font-size: 0.75rem;
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 
   .demo-repo {

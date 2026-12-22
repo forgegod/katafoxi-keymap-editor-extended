@@ -34,7 +34,7 @@ test('loads Demo and all local assets from the public base path with configured 
     expect(response.headers()['content-type'], asset.href).not.toContain('text/html')
   }
   await page.goto('./')
-  await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Demo keyboard: Corne')
+  await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Start with layout: Corne')
   await expect(page.locator('.keyboard-canvas .key').first()).toBeVisible()
   await page.getByTestId('source-menu-trigger').click()
   await expect(page.getByRole('radio', { name: /^Clipboard/ })).toBeVisible()

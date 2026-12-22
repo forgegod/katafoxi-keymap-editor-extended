@@ -105,7 +105,7 @@ export function statusText(this: EditorState): string {
   }
   if (this.source === 'github') return 'Up to date with repo'
   if (this.source === 'clipboard') return 'Ready — copy .keymap out'
-  if (this.source === 'demo') return 'Demo — not saved to a repo'
+  if (this.source === 'demo') return 'Start — not saved to a repo'
   return 'Up to date with disk'
 }
 

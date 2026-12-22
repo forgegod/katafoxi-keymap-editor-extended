@@ -35,7 +35,7 @@ test('opens / without console errors or CSP violations and loads Demo', async ({
 
   await page.goto('/')
   await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName(
-    'Demo keyboard: Corne'
+    'Start with layout: Corne'
   )
   await expect(page.locator('.keyboard-canvas .key').first()).toBeVisible()
 

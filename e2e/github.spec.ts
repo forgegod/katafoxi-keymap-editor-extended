@@ -146,7 +146,7 @@ test.describe('GitHub source (mocked API)', () => {
         await page.getByRole('button', { name: 'Reload', exact: true }).click()
         await expect(page.getByRole('status', { name: 'Host publication status' })).toContainText('browser-local and unpublishable')
         await showSourceMenu(page)
-        await page.getByRole('radio', { name: /^Demo / }).click()
+        await page.getByRole('radio', { name: /^Start / }).click()
         await expect(page.getByRole('radio', { name: /^GitHub / })).toHaveAttribute('aria-checked', 'true')
         await page.getByTestId('source-menu-trigger').click()
         const beforeCancel = await readRecovery(page)
@@ -173,8 +173,8 @@ test.describe('GitHub source (mocked API)', () => {
         expect(github.commits).toEqual([])
         if (mixed) await expect(page.locator(LARK_E).getByRole('button', { name: '&kp F13, layer 0' })).toBeVisible()
         await showSourceMenu(page)
-        await page.getByRole('radio', { name: /^Demo / }).click()
-        await expect(page.getByRole('radio', { name: /^Demo / })).toHaveAttribute('aria-checked', 'true')
+        await page.getByRole('radio', { name: /^Start / }).click()
+        await expect(page.getByRole('radio', { name: /^Start / })).toHaveAttribute('aria-checked', 'true')
         const restore = mixed ? page.waitForEvent('dialog').then(dialog => dialog.accept()) : Promise.resolve()
         await page.getByRole('radio', { name: /^GitHub / }).click()
         await restore
@@ -206,7 +206,7 @@ test.describe('GitHub source (mocked API)', () => {
     await expect(page.locator(LARK_E).getByRole('button', { name: '&kp F13, layer 0' })).toBeVisible()
     expect(JSON.stringify(hostRows(await readRecovery(page)))).toContain('α')
     await showSourceMenu(page)
-    await page.getByRole('radio', { name: /^Demo / }).click()
+    await page.getByRole('radio', { name: /^Start / }).click()
     await expect(page.getByRole('radio', { name: /^GitHub / })).toHaveAttribute('aria-checked', 'true')
   })
 

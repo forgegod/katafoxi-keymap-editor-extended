@@ -36,7 +36,7 @@ async function copyKeymap(page: Page) {
 test('Clipboard macros create/use/edit/export/reload with cancel and undo/redo', async ({ context, page }) => {
   await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
   await page.goto('/')
-  await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Demo keyboard: Corne')
+  await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Start with layout: Corne')
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
     origin: new URL(page.url()).origin
   })

@@ -63,7 +63,7 @@ test.describe('Clipboard source', () => {
     })
     await page.goto('/')
     await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName(
-      'Demo keyboard: Corne'
+      'Start with layout: Corne'
     )
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
       origin: new URL(page.url()).origin

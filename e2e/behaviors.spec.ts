@@ -42,7 +42,7 @@ async function copyKeymap(page: Page) {
 test.beforeEach(async ({ context, page }) => {
   await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
   await page.goto('/')
-  await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Demo keyboard: Corne')
+  await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Start with layout: Corne')
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
 })
 
@@ -153,7 +153,7 @@ test('Clipboard behaviors create/bind key, combo and encoder/edit/cancel/export/
   expect(await copyKeymap(page)).toBe(copied)
 })
 
-for (const source of ['Demo', 'Clipboard']) {
+for (const source of ['Start', 'Clipboard']) {
   test(`${source} behavior creation survives layer duplicate, move, undo/redo and a further edit`, async ({ page }) => {
     if (source === 'Clipboard') {
       await loadClipboard(page, SOURCE.replace('    base {', '    lower { bindings = <&kp C &kp D>; };\n    base {'))

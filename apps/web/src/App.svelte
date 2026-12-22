@@ -383,9 +383,9 @@
             {#if editor.source === 'demo'}
               <span
                 class="demo-status"
-                title="Demo edits stay in this browser. Connect GitHub or Local to save a real config."
+                title="Starter layout edits stay in this browser. Connect GitHub or Local to save a real config."
               >
-                Demo — not saved to a repo
+                Start — not saved to a repo
               </span>
             {/if}
             {#if editor.source === 'clipboard' && editor.draftKeymap}
