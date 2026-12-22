@@ -109,6 +109,19 @@
     }
   })
 
+  const CENTRAL_BT_PROFILES = [
+    { num: 1, cx: 13, cy: 81, selected: true },
+    { num: 2, cx: 55, cy: 81, selected: false },
+    { num: 3, cx: 34, cy: 102, selected: false },
+    { num: 4, cx: 13, cy: 123, selected: false },
+    { num: 5, cx: 55, cy: 123, selected: false }
+  ] as const
+  // Matches boards/shields/sharp_mip/widgets/status.c (points[i].x = 2 + i * 7, y = 60 - v * 36 / range).
+  const CENTRAL_WPM_POINTS = '2,60 9,60 16,60 23,60 30,60 37,42 44,56 51,31 58,24 65,60'
+  // Approximate LV_SYMBOL_SETTINGS gear shown for an unbonded BLE profile.
+  const CENTRAL_SETTINGS_GEAR_PATH =
+    'M57.6 1h2.8l.5 2c.5.1 1 .3 1.4.6l1.8-1 2 2-1 1.8c.3.4.5.9.6 1.4l2 .5v2.8l-2 .5c-.1.5-.3 1-.6 1.4l1 1.8-2 2-1.8-1c-.4.3-.9.5-1.4.6l-.5 2h-2.8l-.5-2c-.5-.1-1-.3-1.4-.6l-1.8 1-2-2 1-1.8c-.3-.4-.5-.9-.6-1.4l-2-.5V8.3l2-.5c.1-.5.3-1 .6-1.4l-1-1.8 2-2 1.8 1c.4-.3.9-.5 1.4-.6l.5-2z'
+
   const activeFrame = $derived(frameIndex % totalFrames)
   const activeFrameMeta = $derived(frames[activeFrame])
   const decoded = $derived(activeFrameMeta && decodedFrame(activeFrameMeta, orientation))
@@ -170,9 +183,76 @@
               Preview
               <tspan x={cx} dy="12">unavailable</tspan>
             </text>
+          {:else if role === 'central'}
+            <g
+              data-central-status="sharp_mip"
+              transform={orientation === 'landscape' ? 'translate(0, 68) rotate(-90)' : undefined}
+            >
+              <!-- Battery icon (util.c draw_battery) -->
+              <rect x="0.5" y="2.5" width="28" height="11" fill="none" stroke="currentColor" stroke-width="1" />
+              <rect x="2" y="4" width="18" height="8" fill="currentColor" />
+              <rect x="30" y="5.5" width="2.5" height="5" fill="none" stroke="currentColor" stroke-width="1" />
+
+              <!-- Output status glyph (status.c LV_SYMBOL_SETTINGS) -->
+              <path d={CENTRAL_SETTINGS_GEAR_PATH} fill="currentColor" />
+              <circle cx="59" cy="9.7" r="2.2" fill="var(--mip-bg)" />
+
+              <!-- WPM curve box (status.c draw_top) -->
+              <rect x="0.5" y="21.5" width="67" height="41" fill="none" stroke="currentColor" stroke-width="1" />
+              <polyline
+                data-wpm-curve="true"
+                points={CENTRAL_WPM_POINTS}
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.2"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              />
+              <rect x="57" y="52" width="8.5" height="8.5" fill="var(--mip-bg)" />
+              <text x="64" y="59" font-size="7.5" text-anchor="end">0</text>
+
+              <!-- Bluetooth profile selector [1-5] (status.c draw_middle) -->
+              {#each CENTRAL_BT_PROFILES as profile (profile.num)}
+                <g data-bt-profile={profile.num} data-selected={profile.selected ? 'true' : 'false'}>
+                  <circle
+                    cx={profile.cx}
+                    cy={profile.cy}
+                    r="11.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                  />
+                  {#if profile.selected}
+                    <circle cx={profile.cx} cy={profile.cy} r="9.2" fill="currentColor" />
+                  {/if}
+                  <text
+                    x={profile.cx}
+                    y={profile.cy}
+                    font-size="13"
+                    text-anchor="middle"
+                    dominant-baseline="central"
+                    style={profile.selected ? 'fill: var(--mip-bg)' : undefined}
+                  >
+                    {profile.num}
+                  </text>
+                </g>
+              {/each}
+
+              <!-- Active layer name (status.c draw_bottom) -->
+              <text
+                data-layer-label="true"
+                x="34"
+                y="151"
+                font-size="11"
+                text-anchor="middle"
+                dominant-baseline="central"
+              >
+                default
+              </text>
+            </g>
           {:else}
             <text x={cx} y={orientation === 'landscape' ? 16 : 24} font-size="8" text-anchor="middle">
-              {role === 'central' ? 'CENTRAL' : 'PERIPH'}
+              PERIPH
             </text>
             <line
               x1={orientation === 'landscape' ? 14 : 10}
@@ -186,7 +266,7 @@
             <rect x={cx + 16} y={cy - 6} width="3" height="8" fill="currentColor" />
             <rect x={cx - 12} y={cy - 8} width="18" height="12" fill="currentColor" />
             <text x={cx} y={orientation === 'landscape' ? 56 : 118} font-size="11" text-anchor="middle">
-              {role === 'central' ? 'L0' : 'BLE'}
+              BLE
             </text>
             <text x={cx} y={orientation === 'landscape' ? 65 : 138} font-size="7" text-anchor="middle">
               {widthPx}x{heightPx}

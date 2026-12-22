@@ -71,7 +71,8 @@
   transition: background-color 140ms ease, color 140ms ease;
 }
 
-.mip-preview[data-preview-source='extracted'] .mip-screen {
+.mip-preview[data-preview-source='extracted'] .mip-screen,
+.mip-preview[data-role='central'][data-preview-source='idle'] .mip-screen {
   background-image: none;
   border-radius: 0;
 }
