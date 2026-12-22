@@ -549,6 +549,7 @@
         layerView={editor.layerView}
         legendHover={editor.legendHover}
         displaySlots={editor.displaySlots}
+        displayPreviews={editor.displayPreviews}
         schemeMode={editor.schemeMode}
       />
     {/if}

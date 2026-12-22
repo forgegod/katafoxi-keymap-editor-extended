@@ -7,6 +7,11 @@
     LayoutKey,
     LegendHover
   } from '@keymap-editor/keymap-core'
+  import {
+    getReducedMotionPreference,
+    presetSupportsDuration,
+    type ActiveDisplayPreviews
+  } from '../../display-combinations'
   import { getKeyStyles } from '../../key-units'
   import SharpMipPreview from '../DisplayCombinations/SharpMipPreview.svelte'
   import Key from './Keys/Key.svelte'
@@ -38,6 +43,7 @@
     comboPeek?: { positions: ReadonlySet<number>; faceLayer: number } | null
     onComboToggle?: (keyIndex: number) => void
     displaySlots?: DisplaySlot[] | null
+    displayPreviews?: ActiveDisplayPreviews | null
   }
 
   let {
@@ -59,8 +65,27 @@
     comboPositions = null,
     comboPeek = null,
     onComboToggle,
-    displaySlots = null
+    displaySlots = null,
+    displayPreviews = null
   }: Props = $props()
+
+  let reducedMotion = $state(getReducedMotionPreference())
+
+  $effect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      reducedMotion = false
+      return
+    }
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+    reducedMotion = media.matches
+    const onChange = (event: MediaQueryListEvent) => {
+      reducedMotion = event.matches
+    }
+    media.addEventListener?.('change', onChange)
+    return () => {
+      media.removeEventListener?.('change', onChange)
+    }
+  })
 
   const BLANK: KeyBindingNode = { value: '&none', params: [] }
 
@@ -165,6 +190,12 @@
         { x: slot.x, y: slot.y },
         { u: slot.w, h: slot.h }
       )}
+      {@const slotPreset = displayPreviews
+        ? (slot.role === 'central' ? displayPreviews.centralPreset : displayPreviews.peripheralPreset)
+        : null}
+      {@const slotDurationMs = slotPreset && presetSupportsDuration(slotPreset)
+        ? displayPreviews?.durationMs
+        : undefined}
       <div
         class="display-slot-overlay"
         data-display-slot-role={slot.role}
@@ -173,10 +204,13 @@
       >
         <SharpMipPreview
           role={slot.role}
+          preset={slotPreset}
           orientation={slot.orientation}
           rotationDeg={0}
           widthPx={slot.width_px}
           heightPx={slot.height_px}
+          durationMs={slotDurationMs}
+          playing={!reducedMotion}
           compact={true}
         />
       </div>

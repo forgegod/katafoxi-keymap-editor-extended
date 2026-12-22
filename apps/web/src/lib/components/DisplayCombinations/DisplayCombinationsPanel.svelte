@@ -12,6 +12,7 @@
     getReducedMotionPreference,
     pairPresetsByRole,
     presetSupportsDuration,
+    readDisplayKconfigState,
     resolveDisplayMatch,
     stageDisplayCombination,
     type DeclaredDisplayState,
@@ -162,60 +163,9 @@
     selectedPeripheral && presetSupportsDuration(selectedPeripheral) ? previewDurationMs : undefined
   )
 
-  interface KconfigState {
-    invertedVal?: boolean
-    rotateVal?: boolean
-    durationVal?: number
-    active: Set<string>
-  }
-
-  function readKconfig(lines: readonly string[], base?: KconfigState): KconfigState {
-    const invSym = catalog?.kconfig.invertedSymbol ?? 'CONFIG_SHARP_MIP_WIDGET_INVERTED'
-    const rotSym = catalog?.kconfig.rotate180Symbol ?? 'CONFIG_SHARP_MIP_ROTATE_180'
-    const durSym = catalog?.kconfig.durationMsSymbol ?? 'CONFIG_SHARP_MIP_ART_DURATION_MS'
-    let invertedVal = base?.invertedVal
-    let rotateVal = base?.rotateVal
-    let durationVal = base?.durationVal
-    const active = new Set(base?.active)
-    for (const raw of lines) {
-      const trimmed = raw.trim()
-      const notSet = /^#\s*(CONFIG_[A-Z0-9_]+)\s+is not set$/.exec(trimmed)
-      if (notSet) {
-        active.delete(notSet[1])
-        if (notSet[1] === invSym) invertedVal = false
-        if (notSet[1] === rotSym) rotateVal = false
-        continue
-      }
-      if (!trimmed || trimmed.startsWith('#')) continue
-      const eq = trimmed.indexOf('=')
-      if (eq === -1) continue
-      const key = trimmed.slice(0, eq).trim()
-      const val = trimmed.slice(eq + 1).split('#')[0].trim()
-      if (val === 'y') active.add(key)
-      else active.delete(key)
-      if (key === invSym) {
-        if (val === 'y') invertedVal = true
-        else if (val === 'n') invertedVal = false
-      } else if (key === rotSym) {
-        if (val === 'y') rotateVal = true
-        else if (val === 'n') rotateVal = false
-      } else if (key === durSym && /^[1-9][0-9]*$/.test(val)) {
-        const parsed = Number(val)
-        if (
-          Number.isSafeInteger(parsed) &&
-          parsed >= MIN_DISPLAY_DURATION_MS &&
-          parsed <= MAX_DISPLAY_DURATION_MS
-        ) {
-          durationVal = parsed
-        }
-      }
-    }
-    return { invertedVal, rotateVal, durationVal, active }
-  }
-
-  const baseKconfigState = $derived(readKconfig(currentKconfigLines))
+  const baseKconfigState = $derived(readDisplayKconfigState(catalog, currentKconfigLines))
   const seededKconfigState = $derived(
-    stagedResult ? readKconfig(stagedResult.lines, baseKconfigState) : baseKconfigState
+    stagedResult ? readDisplayKconfigState(catalog, stagedResult.lines, baseKconfigState) : baseKconfigState
   )
   const effectiveDefaultRotate180 = $derived(
     canRotate180 && (baseKconfigState.rotateVal ?? (declared?.rotation_deg === 180))
@@ -259,7 +209,7 @@
     if (!stagedResult) return false
     if (durationInputInvalid || !previewConfig) return true
     // Compare emitted settings over the same .conf. A blank duration can emit a preset default.
-    const preview = readKconfig(previewConfig.lines, baseKconfigState)
+    const preview = readDisplayKconfigState(catalog, previewConfig.lines, baseKconfigState)
     return previewConfig.centralPresetId !== stagedResult.centralPresetId ||
       previewConfig.peripheralPresetId !== stagedResult.peripheralPresetId ||
       preview.invertedVal !== seededKconfigState.invertedVal ||

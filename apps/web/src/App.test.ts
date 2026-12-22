@@ -653,6 +653,61 @@ describe('App chrome', () => {
     expect(editor.displayConfLines).toEqual(updated.confLines)
   })
 
+  it('animates the active and staged peripheral preset on the main board overlay', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    }))
+    try {
+      await renderApp()
+      const selection = displaySelection()
+      await loadKeyboard({
+        ...selection,
+        displayConfig: {
+          ...selection.displayConfig,
+          slots: [
+            {
+              role: 'peripheral',
+              driver: 'sharp_mip',
+              width_px: 160,
+              height_px: 68,
+              orientation: 'portrait',
+              rotation_deg: 0,
+              x: 1,
+              y: 0,
+              w: 1,
+              h: 2
+            }
+          ],
+          confLines: [
+            'CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP=y',
+            'CONFIG_SHARP_MIP_ART_DURATION_MS=1200'
+          ]
+        }
+      })
+      const peripheral = () =>
+        target.querySelector<HTMLElement>('.display-slot-overlay[data-display-slot-role="peripheral"] .mip-preview')!
+      expect(peripheral().dataset.previewSource).toBe('extracted')
+      expect(peripheral().dataset.playing).toBe('true')
+      expect(peripheral().querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro01')
+
+      vi.advanceTimersByTime(100)
+      flushSync()
+      expect(peripheral().querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro02')
+
+      click(/Displays/)
+      click(/Balloon \(Static\)/)
+      click(/Stage display config/)
+      expect(peripheral().dataset.playing).toBe('false')
+      expect(peripheral().querySelector('path')?.getAttribute('data-frame-asset')).toBe('balloon')
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('disables Write, Commit, and Discard while saving', async () => {
     await renderApp()
     await loadKeyboard(localSelection())

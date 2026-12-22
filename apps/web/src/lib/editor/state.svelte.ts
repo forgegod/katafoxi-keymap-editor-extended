@@ -25,7 +25,12 @@ import {
   type SymbolAlign,
   type ZmkHoldTap
 } from '@keymap-editor/keymap-core'
-import { deriveDisplayStateFromReport, type DisplayConfigReport, type StagedDisplayConfig } from '../display-combinations'
+import {
+  deriveDisplayStateFromReport,
+  resolveActiveDisplayPreviews,
+  type DisplayConfigReport,
+  type StagedDisplayConfig
+} from '../display-combinations'
 import type { Definitions } from '../context'
 import type { FilesystemRecovery, StoredDraft } from '../draft-storage'
 import * as filesystemDocument from './filesystem-document'
@@ -94,6 +99,15 @@ export class EditorState {
     : this.displayState.unavailableReason)
   displaySlots = $derived(this.displayState.slots)
   displayConfLines = $derived(this.displayState.currentKconfigLines)
+  displayPreviews = $derived(
+    this.displaySlots?.length
+      ? resolveActiveDisplayPreviews(
+          getSharpMipDisplayCatalog(),
+          this.displayConfLines,
+          this.stagedDisplayConfig
+        )
+      : null
+  )
 
   loadDisplayConfig(report?: DisplayConfigReport | null) {
     this.displayConfig = report ?? null

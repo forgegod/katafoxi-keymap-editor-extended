@@ -29,6 +29,7 @@
   } from '../../context'
   import { editor } from '../../editor.svelte.js'
   import { buildSearchContext } from '../../search-context'
+  import type { ActiveDisplayPreviews } from '../../display-combinations'
   import { getKeyBoundingBox } from '../../key-units'
   import KeyboardLayout from './KeyboardLayout.svelte'
   import MatrixSchemeOverlay from './MatrixSchemeOverlay.svelte'
@@ -46,6 +47,8 @@
     legendHover?: LegendHover | null
     /** Optional explicit inline display slots from `x_displays` metadata. */
     displaySlots?: DisplaySlot[] | null
+    /** Optional active/staged preset previews for inline display slots. */
+    displayPreviews?: ActiveDisplayPreviews | null
     /**
      * Firmware-scheme view: show every matrix slot (including absent) and
      * draw layout row/col rails. The legend column owns the toggle.
@@ -61,6 +64,7 @@
     layerView,
     legendHover = null,
     displaySlots = null,
+    displayPreviews = null,
     schemeMode = false
   }: Props = $props()
 
@@ -364,6 +368,7 @@
           <KeyboardLayout
             {layout}
             displaySlots={schemeMode ? null : displaySlots}
+            displayPreviews={schemeMode ? null : displayPreviews}
             hidden={hiddenKeys}
             hideReplaced={false}
             bindings={keymap.layers[0]}

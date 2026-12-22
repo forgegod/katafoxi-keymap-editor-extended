@@ -473,6 +473,97 @@ export function deriveDeclaredDisplayStateFromSlots(
   return declared
 }
 
+export interface DisplayKconfigState {
+  invertedVal?: boolean
+  rotateVal?: boolean
+  durationVal?: number
+  active: Set<string>
+}
+
+export interface ActiveDisplayPreviews {
+  centralPreset: DisplayPreset | null
+  peripheralPreset: DisplayPreset | null
+  durationMs?: number
+}
+
+export function readDisplayKconfigState(
+  catalog: DisplayCatalog | null | undefined,
+  lines: readonly string[],
+  base?: DisplayKconfigState
+): DisplayKconfigState {
+  const invSym = catalog?.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL
+  const rotSym = catalog?.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL
+  const durSym = catalog?.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL
+  let invertedVal = base?.invertedVal
+  let rotateVal = base?.rotateVal
+  let durationVal = base?.durationVal
+  const active = new Set(base?.active)
+  for (const raw of lines) {
+    const trimmed = raw.trim()
+    const notSet = /^#\s*(CONFIG_[A-Z0-9_]+)\s+is not set$/.exec(trimmed)
+    if (notSet) {
+      active.delete(notSet[1])
+      if (notSet[1] === invSym) invertedVal = false
+      if (notSet[1] === rotSym) rotateVal = false
+      continue
+    }
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const eq = trimmed.indexOf('=')
+    if (eq === -1) continue
+    const key = trimmed.slice(0, eq).trim()
+    const val = trimmed.slice(eq + 1).split('#')[0].trim()
+    if (val === 'y') active.add(key)
+    else active.delete(key)
+    if (key === invSym) {
+      if (val === 'y') invertedVal = true
+      else if (val === 'n') invertedVal = false
+    } else if (key === rotSym) {
+      if (val === 'y') rotateVal = true
+      else if (val === 'n') rotateVal = false
+    } else if (key === durSym && /^[1-9][0-9]*$/.test(val)) {
+      const parsed = Number(val)
+      if (
+        Number.isSafeInteger(parsed) &&
+        parsed >= MIN_DISPLAY_DURATION_MS &&
+        parsed <= MAX_DISPLAY_DURATION_MS
+      ) {
+        durationVal = parsed
+      }
+    }
+  }
+  return { invertedVal, rotateVal, durationVal, active }
+}
+
+export function resolveActiveDisplayPreviews(
+  catalog: DisplayCatalog | null | undefined,
+  currentKconfigLines: readonly string[],
+  staged?: StagedDisplayConfig | null
+): ActiveDisplayPreviews {
+  if (!catalog) {
+    return { centralPreset: null, peripheralPreset: null }
+  }
+  const available = catalog.presets.filter(isDisplayPresetAvailable)
+  const baseState = readDisplayKconfigState(catalog, currentKconfigLines)
+  const effectiveState = staged
+    ? readDisplayKconfigState(catalog, staged.lines, baseState)
+    : baseState
+
+  function resolveRole(role: DisplayRole, stagedId: string | null | undefined): DisplayPreset | null {
+    const rolePresets = available.filter(preset => preset.role === role)
+    if (stagedId) {
+      const stagedPreset = rolePresets.find(preset => preset.id === stagedId)
+      if (stagedPreset) return stagedPreset
+    }
+    return rolePresets.find(preset => baseState.active.has(preset.kconfigSymbol)) ?? null
+  }
+
+  return {
+    centralPreset: resolveRole('central', staged?.centralPresetId),
+    peripheralPreset: resolveRole('peripheral', staged?.peripheralPresetId),
+    durationMs: effectiveState.durationVal
+  }
+}
+
 export function getReducedMotionPreference(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return false

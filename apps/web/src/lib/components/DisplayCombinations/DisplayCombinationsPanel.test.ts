@@ -874,6 +874,8 @@ describe('KeyboardLayout optional displaySlots', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
     if (view) unmount(view)
     view = undefined
     target.remove()
@@ -951,5 +953,116 @@ describe('KeyboardLayout optional displaySlots', () => {
     flushSync()
     expect(target.querySelectorAll('.key')).toHaveLength(2)
     expect(target.querySelector('.display-slot-overlay')).toBeNull()
+  })
+
+  it('animates the compact peripheral display preview on the main board', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    }))
+    const catalog = getSharpMipDisplayCatalog()
+    const urchin = catalog.presets.find(entry => entry.id === 'anim_urchin_loop')!
+    const slots: DisplaySlot[] = [
+      {
+        role: 'central',
+        driver: 'sharp_mip',
+        width_px: 68,
+        height_px: 160,
+        orientation: 'portrait',
+        rotation_deg: 0,
+        x: 1,
+        y: 0,
+        w: 1,
+        h: 2
+      },
+      {
+        role: 'peripheral',
+        driver: 'sharp_mip',
+        width_px: 68,
+        height_px: 160,
+        orientation: 'portrait',
+        rotation_deg: 0,
+        x: 3,
+        y: 0,
+        w: 1,
+        h: 2
+      }
+    ]
+    view = mount(KeyboardLayout, {
+      target,
+      props: {
+        layout: [{ x: 0, y: 0, row: 0, col: 0 }],
+        bindings: [{ value: '&kp', params: [{ value: 'A', params: [] }] }],
+        onUpdate: () => {},
+        displaySlots: slots,
+        displayPreviews: {
+          centralPreset: null,
+          peripheralPreset: urchin,
+          durationMs: 1200
+        }
+      }
+    })
+    flushSync()
+
+    const central = target.querySelector<HTMLElement>('.display-slot-overlay[data-display-slot-role="central"] .mip-preview')!
+    const peripheral = target.querySelector<HTMLElement>('.display-slot-overlay[data-display-slot-role="peripheral"] .mip-preview')!
+    expect(central.dataset.previewSource).toBe('idle')
+    expect(peripheral.dataset.previewSource).toBe('extracted')
+    expect(peripheral.dataset.playing).toBe('true')
+    expect(peripheral.querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro01')
+
+    vi.advanceTimersByTime(100)
+    flushSync()
+    expect(peripheral.querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro02')
+  })
+
+  it('pauses the compact peripheral animation when prefers-reduced-motion is active', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    }))
+    const catalog = getSharpMipDisplayCatalog()
+    const urchin = catalog.presets.find(entry => entry.id === 'anim_urchin_loop')!
+    const slots: DisplaySlot[] = [
+      {
+        role: 'peripheral',
+        driver: 'sharp_mip',
+        width_px: 68,
+        height_px: 160,
+        orientation: 'portrait',
+        rotation_deg: 0,
+        x: 2,
+        y: 0,
+        w: 1,
+        h: 2
+      }
+    ]
+    view = mount(KeyboardLayout, {
+      target,
+      props: {
+        layout: [{ x: 0, y: 0, row: 0, col: 0 }],
+        bindings: [{ value: '&kp', params: [{ value: 'A', params: [] }] }],
+        onUpdate: () => {},
+        displaySlots: slots,
+        displayPreviews: {
+          centralPreset: null,
+          peripheralPreset: urchin,
+          durationMs: 1200
+        }
+      }
+    })
+    flushSync()
+
+    const peripheral = target.querySelector<HTMLElement>('.display-slot-overlay[data-display-slot-role="peripheral"] .mip-preview')!
+    expect(peripheral.dataset.playing).toBe('false')
+    expect(peripheral.querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro01')
+
+    vi.advanceTimersByTime(1200)
+    flushSync()
+    expect(peripheral.querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro01')
   })
 })

@@ -13,6 +13,8 @@ import {
   formatFlashBytes,
   pairPresetsByRole,
   presetSupportsDuration,
+  readDisplayKconfigState,
+  resolveActiveDisplayPreviews,
   resolveDisplayMatch,
   stageDisplayCombination,
   type DeclaredDisplayState,
@@ -352,5 +354,54 @@ describe('display-combinations web helpers', () => {
       source: 'x_displays'
     })
     expect(deriveDeclaredDisplayStateFromSlots(slots)?.split).toBe(false)
+  })
+
+  it('reads display Kconfig assignments and unset comments accurately', () => {
+    const catalog = makeCatalog()
+    const state = readDisplayKconfigState(catalog, [
+      'CONFIG_SHARP_MIP_PRESET_URCHIN_WAVE=y',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=y # dark',
+      'CONFIG_SHARP_MIP_ROTATE_180=n',
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=2400',
+      '# CONFIG_SHARP_MIP_WIDGET_INVERTED is not set'
+    ])
+    expect(state.active.has('CONFIG_SHARP_MIP_PRESET_URCHIN_WAVE')).toBe(true)
+    expect(state.invertedVal).toBe(false)
+    expect(state.rotateVal).toBe(false)
+    expect(state.durationVal).toBe(2400)
+  })
+
+  it('resolves active and staged display previews while ignoring unavailable presets', () => {
+    const catalog = makeCatalog()
+    const baseLines = [
+      'CONFIG_SHARP_MIP_PRESET_STATUS_STATIC=y',
+      'CONFIG_SHARP_MIP_PRESET_URCHIN_WAVE=y',
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=2400'
+    ]
+    const fromBase = resolveActiveDisplayPreviews(catalog, baseLines)
+    expect(fromBase.centralPreset?.id).toBe('status-static')
+    expect(fromBase.peripheralPreset?.id).toBe('urchin-wave')
+    expect(fromBase.durationMs).toBe(2400)
+
+    const staged = stageDisplayCombination(catalog, {
+      peripheralPresetId: 'boot-random',
+      previousLines: baseLines
+    })
+    const withStaged = resolveActiveDisplayPreviews(catalog, baseLines, staged)
+    expect(withStaged.centralPreset?.id).toBe('status-static')
+    expect(withStaged.peripheralPreset?.id).toBe('boot-random')
+    expect(withStaged.durationMs).toBe(2400)
+
+    const blockedCatalog: DisplayCatalog = {
+      ...catalog,
+      presets: catalog.presets.map(preset =>
+        preset.id === 'gallery-slideshow'
+          ? { ...preset, license: { ...preset.license, cleared: false } }
+          : preset
+      )
+    }
+    const unavailableOnly = resolveActiveDisplayPreviews(blockedCatalog, ['CONFIG_SHARP_MIP_PRESET_SLIDESHOW=y'])
+    expect(unavailableOnly.peripheralPreset).toBeNull()
+    expect(unavailableOnly.centralPreset).toBeNull()
   })
 })
