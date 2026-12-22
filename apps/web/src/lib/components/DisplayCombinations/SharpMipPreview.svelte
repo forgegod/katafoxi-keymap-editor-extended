@@ -35,6 +35,8 @@
     orientation?: DisplayOrientation
     inverted?: boolean
     rotationDeg?: number
+    firmwareRotationDeg?: number
+    hasRotationBaseline?: boolean
     durationMs?: number
     playing?: boolean
     compact?: boolean
@@ -49,6 +51,8 @@
     orientation = 'portrait',
     inverted = false,
     rotationDeg = 0,
+    firmwareRotationDeg,
+    hasRotationBaseline = true,
     durationMs,
     playing = false,
     compact = false,
@@ -76,6 +80,14 @@
     label ?? preset?.label ?? (role === 'central' ? 'Central display' : 'Peripheral display')
   )
   const normalizedRotation = $derived(((rotationDeg % 360) + 360) % 360)
+  const previewOrientation = $derived(normalizedRotation === 180 ? 'Flipped' : 'Upright')
+  const rotationCaption = $derived.by(() => {
+    if (firmwareRotationDeg !== undefined && !hasRotationBaseline) return `${firmwareRotationDeg}° fw`
+    if (firmwareRotationDeg !== undefined && firmwareRotationDeg !== normalizedRotation) {
+      return `${firmwareRotationDeg}° fw · ${previewOrientation}`
+    }
+    return normalizedRotation === 180 ? '180° · Flipped' : `${normalizedRotation}°`
+  })
   const viewBox = $derived(orientation === 'landscape' ? '0 0 160 68' : '0 0 68 160')
   const cx = $derived(orientation === 'landscape' ? 80 : 34)
   const cy = $derived(orientation === 'landscape' ? 34 : 80)
@@ -104,8 +116,13 @@
     const parts = [
       `${role === 'central' ? 'Central' : 'Peripheral'} display preview: ${displayLabel}`,
       `${inverted ? 'dark background' : 'light background'}`,
-      `${normalizedRotation} deg rotation`
+      firmwareRotationDeg === undefined
+        ? `${normalizedRotation} deg rotation`
+        : `${firmwareRotationDeg} deg firmware rotation`
     ]
+    if (firmwareRotationDeg !== undefined && hasRotationBaseline) {
+      parts.push(`preview ${previewOrientation.toLowerCase()}`)
+    }
     if (totalFrames > 1) {
       parts.push(`frame ${activeFrame + 1} of ${totalFrames}`)
     }
@@ -121,6 +138,7 @@
   data-orientation={orientation}
   data-inverted={inverted ? 'true' : 'false'}
   data-rotation={normalizedRotation}
+  data-firmware-rotation={firmwareRotationDeg}
   data-frame={activeFrame}
   data-frame-count={totalFrames}
   data-preview-source={decoded ? 'extracted' : preset ? 'unavailable' : 'idle'}
@@ -183,8 +201,9 @@
       <span class="mip-caption-role">{role === 'central' ? 'Central' : 'Peripheral'}</span>
       <span class="mip-caption-label">{displayLabel}</span>
       {#if notice}<span class="mip-caption-notice">{notice}</span>{/if}
+      <span class="mip-caption-meta">{rotationCaption}</span>
       <span class="mip-caption-meta">
-        {normalizedRotation}° · {inverted ? 'Dark bg' : 'Light bg'}
+        {inverted ? 'Dark bg' : 'Light bg'}
         {#if totalFrames > 1}· {activeFrame + 1}/{totalFrames}{/if}
       </span>
       {#if decoded}

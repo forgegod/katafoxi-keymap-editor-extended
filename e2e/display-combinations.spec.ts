@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { openSource, skipCoachAndOpenEditor } from './helpers'
 
-test('Clipboard display previews paint extracted pixels and honor reduced motion', async ({ page }) => {
+async function loadDisplay(page: Page, rotation: 0 | 180) {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await skipCoachAndOpenEditor(page)
   await openSource(page, 'Clipboard')
@@ -19,11 +19,31 @@ test('Clipboard display previews paint extracted pixels and honor reduced motion
     x_displays: {
       default: [{
         role: 'peripheral', driver: 'sharp_mip', width_px: 160, height_px: 68,
-        orientation: 'portrait', rotation_deg: 0, x: 2, y: 1, w: 1, h: 2
+        orientation: 'portrait', rotation_deg: rotation, x: 2, y: 1, w: 1, h: 2
       }]
     }
   }))
   await picker.getByRole('button', { name: 'Load' }).click()
+}
+
+test('A 180° mount stays upright until firmware compensation is disabled', async ({ page }) => {
+  await loadDisplay(page, 180)
+  const overlay = page.locator('.display-slot-overlay')
+  await expect(overlay).toHaveAttribute('data-declared-rotation', '180')
+  await expect(overlay.locator('.mip-screen-inner')).toHaveCSS('transform', 'none')
+  await page.getByRole('button', { name: 'Displays' }).click()
+  const panel = page.getByRole('dialog', { name: 'Display combinations' })
+  const preview = panel.locator('.mip-preview[data-role="peripheral"]')
+  const screen = preview.locator('.mip-screen-inner')
+  await expect(preview).toHaveAttribute('data-firmware-rotation', '180')
+  await expect(screen).toHaveCSS('transform', 'none')
+  await panel.getByRole('button', { name: 'Rotate 180°' }).click()
+  await expect(preview).toHaveAttribute('data-firmware-rotation', '0')
+  await expect(screen).toHaveCSS('transform', 'matrix(-1, 0, 0, -1, 0, 0)')
+})
+
+test('Clipboard display previews paint extracted pixels and honor reduced motion', async ({ page }) => {
+  await loadDisplay(page, 0)
   await page.getByRole('button', { name: 'Displays' }).click()
   const panel = page.getByRole('dialog', { name: 'Display combinations' })
   const preview = panel.locator('.mip-preview[data-role="peripheral"]')

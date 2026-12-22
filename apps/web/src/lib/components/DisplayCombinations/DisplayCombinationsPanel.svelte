@@ -128,6 +128,14 @@
     Boolean(catalog?.capability.rotation_supported.includes(180))
   )
   const previewRotation = $derived(canRotate180 && rotate180 ? 180 : 0)
+  // The declared firmware rotation compensates for the panel's mounting.
+  const baselineRotationDeg = $derived(declared?.rotation_deg ?? 0)
+  const hasRotationBaseline = $derived(baselineRotationDeg === 0 || baselineRotationDeg === 180)
+  const visualPreviewRotation = $derived(
+    canRotate180 && hasRotationBaseline
+      ? Math.abs(previewRotation - baselineRotationDeg)
+      : 0
+  )
   const supportsDuration = $derived(
     selectedList.some(preset => presetSupportsDuration(preset))
   )
@@ -400,8 +408,7 @@
               {declared.width_px}x{declared.height_px} · {declared.driver} · {declared.orientation}
             </span>
             {#if match.eligible || declared.rotation_deg !== undefined}
-              {@const usePreview = match.eligible &&
-                (declared.rotation_deg === undefined || declared.rotation_deg === 0 || declared.rotation_deg === 180)}
+              {@const usePreview = match.eligible && hasRotationBaseline}
               <span class="display-chip">{usePreview ? previewRotation : declared.rotation_deg}°</span>
             {/if}
           {:else}
@@ -557,7 +564,9 @@
                 preset={selectedCentral}
                 orientation="portrait"
                 inverted={Boolean(selectedCentral?.supportsInvert && inverted)}
-                rotationDeg={previewRotation}
+                rotationDeg={visualPreviewRotation}
+                firmwareRotationDeg={previewRotation}
+                {hasRotationBaseline}
                 durationMs={centralPreviewDurationMs}
                 {playing}
               />
@@ -566,7 +575,9 @@
                 preset={selectedPeripheral}
                 orientation="portrait"
                 inverted={Boolean(selectedPeripheral?.supportsInvert && inverted)}
-                rotationDeg={previewRotation}
+                rotationDeg={visualPreviewRotation}
+                firmwareRotationDeg={previewRotation}
+                {hasRotationBaseline}
                 durationMs={peripheralPreviewDurationMs}
                 {playing}
               />

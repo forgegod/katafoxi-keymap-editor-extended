@@ -168,12 +168,13 @@
       <div
         class="display-slot-overlay"
         data-display-slot-role={slot.role}
+        data-declared-rotation={slot.rotation_deg}
         style={`position: absolute; top: ${slotStyle.top}; left: ${slotStyle.left}; width: ${slotStyle.width}; height: ${slotStyle.height};`}
       >
         <SharpMipPreview
           role={slot.role}
           orientation={slot.orientation}
-          rotationDeg={slot.rotation_deg}
+          rotationDeg={0}
           widthPx={slot.width_px}
           heightPx={slot.height_px}
           compact={true}

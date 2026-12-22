@@ -467,17 +467,30 @@ describe('DisplayCombinationsPanel', () => {
       .toBe(decodePreviewFramePath(getSharpMipPreviewFrame('balloon')!, 'landscape').path)
   })
 
-  function expectRotation(degrees: 0 | 180) {
-    expect(findButton('Rotate 180°').getAttribute('aria-pressed')).toBe(String(degrees === 180))
+  function expectRotation(firmware: 0 | 180, visual: 0 | 180, badge: number = firmware) {
+    expect(findButton('Rotate 180°').getAttribute('aria-pressed')).toBe(String(firmware === 180))
+    expect(modalRoot.querySelector('.display-header .display-chip:last-child')?.textContent)
+      .toBe(`${badge}°`)
+    const captions = {
+      0: { 0: '0°', 180: '0° fw · Flipped' },
+      180: { 0: '180° fw · Upright', 180: '180° · Flipped' }
+    }
+    const quarterTurn = badge === 90 || badge === 270
+    const rotationLabel = quarterTurn
+      ? `${firmware} deg firmware rotation`
+      : `${firmware} deg firmware rotation, preview ${visual === 180 ? 'flipped' : 'upright'}`
     const previews = modalRoot.querySelectorAll('.mip-preview')
     expect(previews).toHaveLength(2)
     for (const preview of previews) {
-      expect(preview.getAttribute('data-rotation')).toBe(String(degrees))
-      expect(preview.querySelector('.mip-caption-meta')?.textContent?.trim().split(' ')[0])
-        .toBe(`${degrees}°`)
+      expect(preview.getAttribute('data-rotation')).toBe(String(visual))
+      expect(preview.getAttribute('data-firmware-rotation')).toBe(String(firmware))
+      expect(preview.querySelector('.mip-screen-inner')?.classList.contains('is-rotated-180'))
+        .toBe(visual === 180)
+      expect(preview.querySelector('.mip-caption-meta')?.textContent?.trim())
+        .toBe(quarterTurn ? `${firmware}° fw` : captions[firmware][visual])
+      expect(preview.getAttribute('aria-label')).toContain(`, ${rotationLabel}`)
+      if (quarterTurn) expect(preview.getAttribute('aria-label')).not.toContain(', preview ')
     }
-    expect(modalRoot.querySelector('.display-header .display-chip:last-child')?.textContent)
-      .toBe(`${degrees}°`)
   }
 
   function rotationDiff() {
@@ -500,18 +513,18 @@ describe('DisplayCombinationsPanel', () => {
       }
     })
     flushSync()
-    expectRotation(degrees)
+    expectRotation(degrees, 0)
     expect(rotationDiff()).toEqual([])
 
     toggleRotation()
-    expectRotation(degrees === 180 ? 0 : 180)
+    expectRotation(degrees === 180 ? 0 : 180, 180)
     expect(rotationDiff()).toEqual([degrees === 180
       ? '+ CONFIG_SHARP_MIP_ROTATE_180=n'
       : '+ CONFIG_SHARP_MIP_ROTATE_180=y'])
 
     toggleRotation()
     expect(rotationDiff()).toEqual([])
-    expectRotation(degrees)
+    expectRotation(degrees, 0)
   })
 
   it.each([90, 270])('keeps the declared %i° badge for an eligible display', degrees => {
@@ -523,8 +536,9 @@ describe('DisplayCombinationsPanel', () => {
       }
     })
     flushSync()
-    expect(modalRoot.querySelector('.display-header .display-chip:last-child')?.textContent)
-      .toBe(`${degrees}°`)
+    expectRotation(0, 0, degrees)
+    toggleRotation()
+    expectRotation(180, 0, degrees)
   })
 
   it('restores staged rotation on the same mount without a declared rotation', () => {
@@ -540,13 +554,13 @@ describe('DisplayCombinationsPanel', () => {
     flushSync()
     findButton('Displays').click()
     flushSync()
-    expectRotation(0)
+    expectRotation(0, 0)
     toggleRotation()
     findButton('Stage display config').click()
     flushSync()
-    expectRotation(180)
+    expectRotation(180, 180)
     toggleRotation()
-    expectRotation(0)
+    expectRotation(0, 0)
     expect(modalRoot.textContent).toContain('Unstaged changes')
 
     findButton('Cancel').click()
@@ -554,7 +568,7 @@ describe('DisplayCombinationsPanel', () => {
     expect(modalRoot.querySelector('[role="dialog"]')).toBeNull()
     findButton('Displays · Staged').click()
     flushSync()
-    expectRotation(180)
+    expectRotation(180, 180)
     expect(modalRoot.textContent).not.toContain('Unstaged changes')
     expect(findButton('Done')).toBeTruthy()
     toggleRotation()
@@ -598,7 +612,7 @@ describe('DisplayCombinationsPanel', () => {
       }
     })
     flushSync()
-    expectRotation(0)
+    expectRotation(0, 180)
     expect(rotationDiff()).toEqual(['  CONFIG_SHARP_MIP_ROTATE_180=n'])
     expect(findButton('Dark background').getAttribute('aria-pressed')).toBe('true')
     expect(modalRoot.querySelector<HTMLInputElement>('.display-duration-field input')?.value).toBe('900')
@@ -608,11 +622,11 @@ describe('DisplayCombinationsPanel', () => {
     expect(findButton('Done')).toBeTruthy()
 
     toggleRotation()
-    expectRotation(180)
+    expectRotation(180, 0)
     expect(rotationDiff()).toEqual(['- CONFIG_SHARP_MIP_ROTATE_180=n', '+ CONFIG_SHARP_MIP_ROTATE_180=y'])
     expect(modalRoot.textContent).toContain('Unstaged changes')
     toggleRotation()
-    expectRotation(0)
+    expectRotation(0, 180)
     expect(rotationDiff()).toEqual(['  CONFIG_SHARP_MIP_ROTATE_180=n'])
     expect(modalRoot.textContent).not.toContain('Unstaged changes')
   })
@@ -639,7 +653,7 @@ describe('DisplayCombinationsPanel', () => {
     unmount(view)
     view = mount(DisplayCombinationsPanel, { target, props: { ...props, staged } })
     flushSync()
-    expectRotation(expected)
+    expectRotation(expected, expected === 180 ? 0 : 180)
     expect(modalRoot.textContent).not.toContain('Unstaged changes')
     expect(findButton('Done')).toBeTruthy()
     toggleRotation()
@@ -657,10 +671,10 @@ describe('DisplayCombinationsPanel', () => {
       }
     })
     flushSync()
-    expectRotation(0)
+    expectRotation(0, 180)
     expect(rotationDiff()).toEqual(['+ CONFIG_SHARP_MIP_ROTATE_180=n'])
     toggleRotation()
-    expectRotation(180)
+    expectRotation(180, 0)
     expect(rotationDiff()).toEqual(['+ CONFIG_SHARP_MIP_ROTATE_180=y'])
   })
 
@@ -674,7 +688,7 @@ describe('DisplayCombinationsPanel', () => {
     })
     flushSync()
     expect(findButton('Rotate 180°').disabled).toBe(true)
-    expectRotation(0)
+    expectRotation(0, 0)
     expect(rotationDiff()).toEqual([])
   })
 
@@ -708,14 +722,13 @@ describe('DisplayCombinationsPanel', () => {
 
     const central = modalRoot.querySelector('.mip-preview[data-role="central"]')!
     // Explicit Kconfig =n wins over declared rotation_deg: 180.
-    expectRotation(0)
+    expectRotation(0, 180)
     expect(rotationDiff()).toEqual(['  CONFIG_SHARP_MIP_ROTATE_180=n'])
 
     // Toggle 180° rotation and dark background (invert) live.
     toggleRotation()
-    expectRotation(180)
+    expectRotation(180, 0)
     expect(rotationDiff()).toEqual(['- CONFIG_SHARP_MIP_ROTATE_180=n', '+ CONFIG_SHARP_MIP_ROTATE_180=y'])
-    expect(central.querySelector('.is-rotated-180')).not.toBeNull()
 
     findButton('Dark background').click()
     flushSync()
@@ -909,7 +922,10 @@ describe('KeyboardLayout optional displaySlots', () => {
 
     const preview = overlay?.querySelector('.mip-preview')
     expect(preview?.getAttribute('data-compact')).toBe('true')
-    expect(preview?.getAttribute('data-rotation')).toBe('180')
+    expect(preview?.getAttribute('data-rotation')).toBe('0')
+    expect(preview?.getAttribute('aria-label')).toContain(', 0 deg rotation')
+    expect(preview?.querySelector('.is-rotated-180')).toBeNull()
+    expect(overlay?.getAttribute('data-declared-rotation')).toBe('180')
   })
 
   it('keeps existing behavior unchanged when displaySlots is omitted', () => {
