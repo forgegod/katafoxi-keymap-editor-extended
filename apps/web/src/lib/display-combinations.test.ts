@@ -4,6 +4,8 @@ import {
   buildDisplayKconfigDiffLines,
   classifyDisplayPreview,
   deriveDeclaredDisplayStateFromSlots,
+  deriveDisplayStateFromReport,
+  displayConfigFromInfo,
   DISPLAY_FILTER_TABS,
   DISPLAY_REFLASH_NOTICE,
   displayModeLabel,
@@ -129,6 +131,52 @@ function makeDeclared(overrides: Partial<DeclaredDisplayState> = {}): DeclaredDi
 }
 
 describe('display-combinations web helpers', () => {
+  it('uses the declared driver without guessing coordinates and rejects untrusted slots', () => {
+    const catalog = makeCatalog()
+    const report = { supported: true, driver: 'sharp_mip', confLines: ['CONFIG_SHARP_MIP_ROTATE_180=y'] }
+    expect(deriveDisplayStateFromReport(report, catalog)).toMatchObject({
+      declared: { driver: 'sharp_mip', source: 'explicit_metadata' }, slots: null, currentKconfigLines: report.confLines
+    })
+    for (const invalid of [{ supported: false }, { driver: 'other' }, { slots: [{ x: 10 }] }]) {
+      expect(deriveDisplayStateFromReport({ ...report, ...invalid }, catalog).declared).toBeNull()
+    }
+  })
+
+  it('takes explicit non-GitHub positions only from the loaded layout', () => {
+    const slot = {
+      driver: 'sharp_mip', width_px: 68, height_px: 160, orientation: 'portrait',
+      role: 'peripheral', rotation_deg: 0, x: 3, y: 1, w: 1, h: 2
+    }
+    const info = { layouts: { default: { layout: [{ x: 0, y: 0 }] } }, x_displays: { other: [slot] } }
+    expect(displayConfigFromInfo(info)).toBeNull()
+    const report = displayConfigFromInfo({ ...info, x_displays: { default: [slot] } })
+    expect(deriveDisplayStateFromReport(report, makeCatalog())).toMatchObject({
+      declared: { source: 'x_displays', roles: ['peripheral'] }, slots: [slot]
+    })
+  })
+
+  it('keeps split display overlays with independent supported rotations', () => {
+    const slot = {
+      driver: 'sharp_mip', width_px: 68, height_px: 160, orientation: 'portrait',
+      role: 'central', rotation_deg: 0, x: 0, y: 1, w: 1, h: 2
+    }
+    const slots = [slot, { ...slot, role: 'peripheral', x: 5, rotation_deg: 180 }]
+    const report = { supported: true, driver: slot.driver, slots }
+    const result = deriveDisplayStateFromReport(report, makeCatalog())
+    expect(result.slots).toEqual(slots)
+    expect(result.declared?.roles).toEqual(['central', 'peripheral'])
+    slots[1].rotation_deg = 90
+    expect(deriveDisplayStateFromReport(report, makeCatalog()).declared).toBeNull()
+  })
+
+  it('refuses unimplemented and uncleared presets independently', () => {
+    const catalog = makeCatalog()
+    catalog.presets[0].implemented = false
+    catalog.presets[2].license.cleared = false
+    expect(() => stageDisplayCombination(catalog, { centralPresetId: 'status-static' })).toThrow(/unavailable/)
+    expect(() => stageDisplayCombination(catalog, { peripheralPresetId: 'boot-random' })).toThrow(/unavailable/)
+  })
+
   it('exposes the five approved filter tabs in order', () => {
     expect(DISPLAY_FILTER_TABS.map(tab => tab.label)).toEqual([
       'All',

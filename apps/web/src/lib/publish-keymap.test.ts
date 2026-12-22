@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addHostLanguage,
   assignHostLanguageLayout,
+  getSharpMipDisplayCatalog,
   type ParsedKeymap
 } from '@keymap-editor/keymap-core'
 import {
@@ -11,6 +12,7 @@ import {
 } from './draft-storage'
 import { editor } from './editor.svelte.js'
 import type { KeyboardFilesResult } from './github/api.svelte.js'
+import { stageDisplayCombination } from './display-combinations'
 import { publishKeymap } from './publish-keymap'
 
 type PublishReload = Pick<KeyboardFilesResult, 'keymap'> &
@@ -49,7 +51,43 @@ describe('publishKeymap', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    vi.unstubAllGlobals()
     editor.resetForTests()
+  })
+
+  it('retains a failed display patch for retry and clears it on a keyboard switch or logout', async () => {
+    const selection = {
+      source: 'github' as const,
+      github: { repository: 'owner/display', branch: 'main', headSha: 's', keymapPath: 'config/a.keymap' },
+      displayConfig: { supported: true, driver: 'sharp_mip', confPath: 'config/a.conf' },
+      layout, keymap: km('A')
+    }
+    const staged = stageDisplayCombination(getSharpMipDisplayCatalog(), {
+      peripheralPresetId: 'anim_urchin_loop', durationMs: 12000, rotate180: false
+    })
+    await editor.selectKeyboard(selection)
+    editor.stageDisplayConfig(staged)
+    const write = vi.fn().mockRejectedValue(new Error('failed'))
+    expect(await publishKeymap(editor, { write, reload: vi.fn() })).toBe(false)
+    expect(write.mock.calls[0][1]).toEqual({
+      confPath: 'config/a.conf', presetId: 'anim_urchin_loop', durationMs: 12000, rotate180: false
+    })
+    expect(editor.stagedDisplayConfig).toEqual(staged)
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true)
+    vi.stubGlobal('confirm', confirm)
+    await editor.selectKeyboard({ source: 'local', layout, keymap: km('B') })
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/staged display/i))
+    expect(editor.source).toBe('github')
+    expect(editor.stagedDisplayConfig).toBe(staged)
+    await editor.selectKeyboard({ source: 'local', layout, keymap: km('B') })
+    expect(editor.source).toBe('local')
+    expect(editor.stagedDisplayConfig).toBeNull()
+    expect(editor.declaredDisplay).toBeNull()
+    await editor.selectKeyboard(selection)
+    editor.stageDisplayConfig(staged)
+    editor.clearLoadedKeymap()
+    expect(editor.stagedDisplayConfig).toBeNull()
+    expect(editor.displayConfig).toBeNull()
   })
 
   it('ignores a stale reload after switching to another keyboard', async () => {

@@ -1,3 +1,4 @@
+import sharpMipPresets from '../data/display-presets-sharp-mip.json' with { type: 'json' }
 import { InfoValidationError } from './errors.js'
 
 export type DisplayRole = 'central' | 'peripheral'
@@ -60,6 +61,7 @@ export interface DisplayPreset {
   label: string
   role: DisplayRole
   mode: DisplayMode
+  implemented?: boolean
   kconfigSymbol: string
   frameCount: number
   defaultDurationMs?: number
@@ -99,6 +101,21 @@ export interface EmitDisplayPresetKconfigOptions {
   inverted?: boolean
   durationMs?: number
   rotate180?: boolean
+}
+
+export interface DisplayConfigPatch extends EmitDisplayPresetKconfigOptions {
+  confPath: string
+  presetId: string
+}
+
+let sharpMipCatalog: DisplayCatalog | undefined
+
+export function getSharpMipDisplayCatalog(): DisplayCatalog {
+  return sharpMipCatalog ??= validateDisplayCatalog(sharpMipPresets)
+}
+
+export function isDisplayPresetAvailable(preset: DisplayPreset): boolean {
+  return preset.implemented !== false && preset.license.cleared
 }
 
 export class DisplayCatalogValidationError extends Error {
@@ -534,6 +551,9 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
       if (rawPreset.flashWarning !== undefined && typeof rawPreset.flashWarning !== 'boolean') {
         errors.push(`${prefix}.flashWarning must be a boolean when present`)
       }
+      if (rawPreset.implemented !== undefined && typeof rawPreset.implemented !== 'boolean') {
+        errors.push(`${prefix}.implemented must be a boolean when present`)
+      }
       if (typeof rawPreset.supportsInvert !== 'boolean') {
         errors.push(`${prefix}.supportsInvert must be a boolean`)
       }
@@ -616,6 +636,7 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
           requiresLvgl: rawPreset.requiresLvgl as number,
           license
         }
+        if (typeof rawPreset.implemented === 'boolean') preset.implemented = rawPreset.implemented
         if (rawPreset.defaultDurationMs !== undefined) {
           preset.defaultDurationMs = rawPreset.defaultDurationMs as number
         }

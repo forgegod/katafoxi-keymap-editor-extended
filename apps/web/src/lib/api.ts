@@ -1,3 +1,4 @@
+import { displayConfigFromInfo } from './display-combinations'
 import * as config from './config'
 
 export function loadKeymap() {
@@ -10,7 +11,7 @@ export function loadKeymap() {
 }
 
 export function loadLayout() {
-  return fetch(`${config.apiBaseUrl}/layout`).then(response => {
+  return fetch(`${config.apiBaseUrl}/layout?includeInfo=1`).then(response => {
     if (!response.ok) {
       throw new Error(`Failed to load layout (${response.status})`)
     }
@@ -21,5 +22,7 @@ export function loadLayout() {
 /** Re-read local layout + keymap after a successful Write files. */
 export async function reloadLocalKeyboard() {
   const [layout, keymap] = await Promise.all([loadLayout(), loadKeymap()])
-  return { layout, keymap }
+  return Array.isArray(layout)
+    ? { layout, keymap }
+    : { layout: layout.layout, keymap, displayConfig: displayConfigFromInfo(layout.info) ?? undefined }
 }

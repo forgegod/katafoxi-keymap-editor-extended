@@ -35,6 +35,7 @@ import {
   cacheInstallationAccess,
   InstallationAccessError
 } from '../services/github/installation-access.js'
+import { validateDisplayPatch } from '../services/github/display-config.js'
 import * as files from '../services/github/files.js'
 import * as builds from '../services/github/builds.js'
 
@@ -517,6 +518,7 @@ githubRoutes.post('/keyboard-files/:installationId/:repository/:branch', async c
     keymap?: unknown
     layout?: unknown
     hostSnapshot?: unknown
+    displayConfig?: unknown
     hostDeliverables?: unknown
     baseSha?: unknown
     keymapPath?: unknown
@@ -538,7 +540,9 @@ githubRoutes.post('/keyboard-files/:installationId/:repository/:branch', async c
       { requirePush: true }
     )
     const { keymap, layout, hostSnapshot, hostDeliverables, baseSha } = body
-    const selection = selectedFileRequest(body)
+    const selected = selectedFileRequest(body)
+    const selection = body.displayConfig === undefined ? selected
+      : [{ ...selected[0], displayConfig: validateDisplayPatch(body.displayConfig) }]
     if (!Array.isArray(layout)) {
       return c.json({ errors: ['layout must be an array'] }, 400)
     }

@@ -1317,6 +1317,28 @@ describe('session and errors', () => {
 })
 
 describe('POST /github/keyboard-files commit', () => {
+  it.each([
+    { confPath: '../device.conf' }, { presetId: 'central_bongo_cat' },
+    { inverted: 'y' }, { rotate180: 1 }, { durationMs: 200 }, { enablePresetSymbol: 'CONFIG_OTHER' }
+  ])('rejects invalid display options before commit %o', async invalid => {
+    const displayConfig = { confPath: 'config/b.conf', presetId: 'anim_urchin_loop', ...invalid }
+    const { res } = await authedRequest('/github/keyboard-files/1/acme%2Flark/main', {
+      method: 'POST', body: JSON.stringify({ layout: [], keymap: parseKeymap(VALID_KEYMAP), displayConfig })
+    })
+    expect(res.status).toBe(400)
+    expect(files.commitChanges).not.toHaveBeenCalled()
+  })
+
+  it('forwards validated display options with the selected file', async () => {
+    const displayConfig = { confPath: 'config/b.conf', presetId: 'anim_urchin_loop', durationMs: 9600 }
+    const commit = vi.mocked(files.commitChanges).mockResolvedValue({ mode: 'splice', warnings: [], hostWritesOmitted: false })
+    const { res } = await authedRequest('/github/keyboard-files/1/acme%2Flark/main', {
+      method: 'POST', body: JSON.stringify({ layout: [], keymap: parseKeymap(VALID_KEYMAP), keymapPath: 'config/b.keymap', displayConfig })
+    })
+    expect(res.status).toBe(200)
+    expect(commit.mock.calls[0]?.[8]).toEqual({ keymapPath: 'config/b.keymap', displayConfig })
+  })
+
   it('forwards selected identity and preserves server omission classification', async () => {
     const commit = vi.mocked(files.commitChanges).mockResolvedValue({ mode: 'splice', warnings: [], hostWritesOmitted: true, hostSnapshotError: 'incompatible' })
     const { res } = await authedRequest('/github/keyboard-files/1/acme%2Flark/main', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ layout: [{ x: 0, y: 0 }], keymap: parseKeymap(VALID_KEYMAP), keymapPath: 'config/b.keymap', expectedMode: 'scoped', baseSha: 'head' }) })
@@ -1329,6 +1351,22 @@ describe('POST /github/keyboard-files commit', () => {
     const { res } = await authedRequest('/github/keyboard-files/1/acme%2Flark/main', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ layout: [], keymap: parseKeymap(VALID_KEYMAP), keymapPath }) })
     expect(res.status).toBe(400)
     expect(files.commitChanges).not.toHaveBeenCalled()
+  })
+
+  it('returns the capability report alongside the existing keyboard files', async () => {
+    const displayConfig = {
+      supported: true, driver: 'sharp_mip', reason: 'Declared shield', slots: null,
+      confPath: 'config/b.conf', confLines: [], rotate180Declared: false,
+      kconfig: { activePresets: [], inverted: null, rotate180: null, durationMs: null }
+    }
+    vi.mocked(files.fetchKeyboardFiles).mockResolvedValue({
+      info: VALID_INFO, keymap: VALID_KEYMAP, hostSnapshot: null, headSha: 's',
+      keymapPath: 'config/b.keymap', ownershipMode: 'legacy', jsonSource: 'dts',
+      jsonChoiceRequired: false, layoutSource: null, displayConfig
+    })
+    const { res } = await authedRequest('/github/keyboard-files/1/acme%2Flark')
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ displayConfig, headSha: 's', info: VALID_INFO })
   })
 
   it('returns selected path, JSON ownership and host incompatibility on load', async () => {

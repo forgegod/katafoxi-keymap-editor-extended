@@ -182,7 +182,12 @@
   min-width: 0;
 }
 
-.display-preset-card:hover {
+.display-preset-card:disabled {
+  cursor: not-allowed;
+  background: var(--surface-sunken);
+}
+
+.display-preset-card:enabled:hover {
   border-color: var(--accent);
 }
 

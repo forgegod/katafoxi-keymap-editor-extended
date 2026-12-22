@@ -2,9 +2,11 @@ import { flushSync, mount, tick, unmount } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addHostLanguage,
+  getSharpMipDisplayCatalog,
   assignHostLanguageLayout,
   type ParsedKeymap
 } from '@keymap-editor/keymap-core'
+import { stageDisplayCombination } from './lib/display-combinations'
 import { loadClipboardBundle } from './lib/clipboard/load'
 import * as draftStorage from './lib/draft-storage'
 import { buildDraftIdentity, deleteStoredDraft } from './lib/draft-storage'
@@ -460,6 +462,195 @@ describe('App chrome', () => {
     expect(target.querySelector('.discard-draft')).toBeInstanceOf(HTMLButtonElement)
     expect((target.querySelector('.discard-draft') as HTMLButtonElement).disabled).toBe(true)
     expect(target.querySelector('.layer-slot.unpublished')).toBeNull()
+  })
+
+  it('explains missing display metadata even for a keyboard named sharp_mip', async () => {
+    await renderApp()
+    await loadKeyboard(localSelection('A', 'sharp_mip'))
+    buttonMatching(target, /Displays/)!.click()
+    flushSync()
+    expect(target.textContent).toContain('Missing declared display metadata; display presets are disabled.')
+    expect(target.textContent).not.toContain('No display preset catalog is loaded.')
+  })
+
+  it('previews explicit clipboard slots without allowing a file write', async () => {
+    await renderApp()
+    const slot = {
+      role: 'peripheral', driver: 'sharp_mip', width_px: 160, height_px: 68,
+      orientation: 'portrait', rotation_deg: 0, x: 2, y: 1, w: 1, h: 2
+    }
+    const info = { layouts: { default: { layout: oneKeyLayout } }, x_displays: { default: [slot] } }
+    await loadKeyboard({ source: 'clipboard', ...loadClipboardBundle(JSON.stringify(info), CLIPBOARD_SOURCE) })
+    expect(target.querySelector('.display-slot-overlay')).not.toBeNull()
+    buttonMatching(target, /Displays/)!.click()
+    flushSync()
+    expect(target.textContent).toContain('Preview only')
+    expect(buttonMatching(target, /Stage display config/)?.disabled).toBe(true)
+  })
+
+  function displaySelection() {
+    return {
+      source: 'github' as const,
+      github: { repository: 'owner/display', branch: 'main', headSha: 's', keymapPath: 'config/a.keymap' },
+      layout: oneKeyLayout, keymap: km('A'),
+      displayConfig: {
+        supported: true, driver: 'sharp_mip', confPath: 'config/a.conf',
+        confLines: ['CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y', 'CONFIG_SHARP_MIP_WIDGET_INVERTED=y # dark']
+      }
+    }
+  }
+
+  function click(pattern: RegExp) {
+    buttonMatching(target, pattern)!.click()
+    flushSync()
+  }
+
+  it.each(['Escape', 'backdrop'])('keeps staged display settings on %s until explicit Cancel', async dismissal => {
+    await renderApp()
+    await loadKeyboard(displaySelection())
+    click(/Displays/)
+    click(/Balloon \(Static\)/)
+    click(/Stage display config/)
+    const staged = editor.stagedDisplayConfig
+    expect(staged).toBeTruthy()
+    if (dismissal === 'Escape') window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    else target.querySelector<HTMLElement>('.display-combinations-panel')!.closest<HTMLElement>('.modal-wrapper')!.click()
+    flushSync()
+    expect(target.querySelector('.display-combinations-panel')).toBeNull()
+    expect(editor.stagedDisplayConfig).toBe(staged)
+    click(/Displays/)
+    click(/^\s*Cancel\s*$/)
+    expect(editor.stagedDisplayConfig).toBeNull()
+  })
+
+  it('hides Done while the display preset or options differ from the staged result', async () => {
+    await renderApp()
+    await loadKeyboard(displaySelection())
+    click(/Displays/)
+    click(/Stage display config/)
+    const done = () => buttonMatching(target, /^\s*Done\s*$/)
+    expect(done()).toBeTruthy()
+    for (const change of [/Balloon \(Static\)/, /Dark background/]) {
+      click(change)
+      expect(done()).toBeFalsy()
+      expect(target.textContent).toContain('Unstaged changes')
+      click(/Stage display config/)
+      expect(done()).toBeTruthy()
+      expect(target.textContent).not.toContain('Unstaged changes')
+    }
+  })
+
+  it.each([
+    ['same path', true, 'config/a.conf', true],
+    ['legacy session', true, 'config/a.conf', true],
+    ['different path', true, 'config/b.conf', false],
+    ['unsupported', false, 'config/a.conf', false]
+  ] as const)('carries staged display settings to a new branch only when compatible (%s)', async (scenario, supported, confPath, carry) => {
+    const selection = displaySelection()
+    const github = { ...selection.github, keymapPath: scenario === 'legacy session' ? undefined : selection.github.keymapPath }
+    await loadKeyboard({ ...selection, github })
+    const staged = stageDisplayCombination(getSharpMipDisplayCatalog(), { peripheralPresetId: 'static_balloon' })
+    editor.stageDisplayConfig(staged)
+    await loadKeyboard({
+      ...selection, preserveSession: true, github: { ...github, branch: 'copy' },
+      displayConfig: { ...selection.displayConfig, supported, confPath }
+    })
+    expect(editor.githubMeta?.branch).toBe('copy')
+    expect(editor.stagedDisplayConfig).toBe(carry ? staged : null)
+    if (!carry) expect(editor.saveNotice?.messages.join(' ')).toMatch(/staged display/i)
+  })
+
+  it('explains incompatible display slots instead of repeating a successful detection', async () => {
+    await renderApp()
+    const selection = displaySelection()
+    const slot = {
+      role: 'peripheral', driver: 'sharp_mip', width_px: 160, height_px: 68,
+      orientation: 'portrait', rotation_deg: 90, x: 2, y: 1, w: 1, h: 2
+    }
+    await loadKeyboard({
+      ...selection,
+      displayConfig: { ...selection.displayConfig, slots: [slot], reason: 'Valid x_displays metadata found.' }
+    })
+    click(/Displays/)
+    const alert = target.querySelector('[aria-label="Display presets unavailable"]')
+    expect(alert?.textContent).toContain('Unsupported display rotation')
+  })
+
+  it('explains why display support is unavailable for a draft based on an older commit', async () => {
+    await renderApp()
+    const selection = displaySelection()
+    selection.github.repository = 'owner/stale-display'
+    await loadKeyboard(selection)
+    editor.updateKeymap(km('Z'))
+    await editor.flushPendingPersist()
+    editor.resetForTests()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await loadKeyboard({ ...selection, github: { ...selection.github, headSha: 'newer' } })
+    click(/Displays/)
+    const alert = target.querySelector('[aria-label="Display presets unavailable"]')
+    expect(alert?.textContent).toMatch(/older GitHub commit/)
+    expect(alert?.textContent).not.toContain('Missing declared display metadata')
+    await draftStorage.deleteStoredDraft(editor.currentDraftIdentity()!)
+  })
+
+  it('blocks display staging during loading and pending firmware recovery', async () => {
+    await renderApp()
+    await loadKeyboard(displaySelection())
+    const staged = stageDisplayCombination(getSharpMipDisplayCatalog(), { peripheralPresetId: 'static_balloon' })
+    buttonMatching(target, /Displays/)!.click()
+    flushSync()
+    const stage = buttonMatching(target, /Stage display config/)!
+    for (const loading of [true, false]) {
+      editor._firmwareRecoveryLoading = loading
+      editor.hasPendingFirmwareRecovery = !loading
+      flushSync()
+      const reason = loading ? /recovery is being checked/ : /recovery is pending/
+      expect(stage.disabled).toBe(true)
+      expect(target.textContent).toMatch(reason)
+      expect(() => editor.stageDisplayConfig(staged)).toThrow(reason)
+      expect(editor.stagedDisplayConfig).toBeNull()
+    }
+    editor.hasPendingFirmwareRecovery = false
+    flushSync()
+    expect(stage.disabled).toBe(false)
+  })
+
+  it('stages and commits just the display selection without changing bindings', async () => {
+    await renderApp()
+    const selection = displaySelection()
+    const { displayConfig, github: { keymapPath } } = selection
+    await loadKeyboard(selection)
+    const draft = editor.draftKeymap
+    const stage = () => {
+      click(/Displays/)
+      expect(target.querySelector('.display-preset-card[aria-pressed=true]:not([data-role-none])')?.textContent).toContain('Mountain (Static)')
+      click(/Balloon \(Static\)/)
+      click(/Stage display config/)
+      expect(editor.draftKeymap).toBe(draft)
+      expect(editor.isPublishDirty).toBe(true)
+      expect(editor.displayConfLines).toEqual(displayConfig.confLines)
+      expect(github.commitChanges).not.toHaveBeenCalled()
+    }
+    stage()
+    click(/^\s*Cancel\s*$/)
+    expect(editor.isDirty).toBe(false)
+    stage()
+    click(/^\s*Done\s*$/)
+    expect(await editor.discardDraft()).toBe(true)
+    expect(editor.isDirty).toBe(false)
+    flushSync()
+    stage()
+    click(/^\s*Done\s*$/)
+    const updated = { ...displayConfig, confLines: ['CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y'] }
+    vi.mocked(github.fetchLayoutAndKeymap).mockResolvedValue({
+      keymapPath, keymap: km('A'), layout: oneKeyLayout, headSha: 'next', hostSnapshot: null, warnings: [], displayConfig: updated
+    })
+    click(/^\s*Commit\s*$/)
+    await vi.waitFor(() => expect(editor.isDirty).toBe(false))
+    expect(vi.mocked(github.commitChanges).mock.calls[0][7]?.displayConfig).toEqual({
+      confPath: displayConfig.confPath, presetId: 'static_balloon', inverted: true
+    })
+    expect(editor.displayConfLines).toEqual(updated.confLines)
   })
 
   it('disables Write, Commit, and Discard while saving', async () => {

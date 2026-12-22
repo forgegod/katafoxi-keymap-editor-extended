@@ -68,6 +68,11 @@ function readLayoutInfo(): unknown {
   throw missingLayoutInfo()
 }
 
+export function loadLayoutWithInfo() {
+  const info = readLayoutInfo()
+  return { layout: pickInfoLayout(info).layout, info }
+}
+
 export function loadLayout(layoutName?: string): LayoutKey[] {
   return pickInfoLayout(readLayoutInfo(), { layoutName }).layout
 }

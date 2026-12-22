@@ -136,7 +136,7 @@ function mockGithub(
   const errors = options.errors ?? {}
   const treePaths = new Set([
     ...((files.config ?? []) as Array<{ path: string }>).map(entry => entry.path),
-    ...Object.keys(files).filter(p => p.startsWith('host_keymap/'))
+    ...Object.keys(files).filter(p => p === 'build.yaml' || p.startsWith('host_keymap/'))
   ])
   const catalog: Record<string, unknown> = {
     [`GET /repos/${REPO}/git/trees/${BASE_TREE_SHA}`]: { truncated: false, tree: [...treePaths].map(path => ({ path, type: 'blob', mode: '100644' })) },
@@ -298,11 +298,54 @@ describe('findCodeKeymap', () => {
   })
 })
 
+const confPath = 'config/lark.conf'
+const displayFiles = {
+  config: [...LISTING_NO_TEMPLATE, { name: 'lark.conf', path: confPath }],
+  [KEYMAP_PATH]: DTS,
+  'config/info.json': INFO,
+  'build.yaml': 'include:\n  - board: test\n    shield: board_left sharp_mip\n',
+  [confPath]: '# keep\r\nCONFIG_OTHER=y\r\nCONFIG_SHARP_MIP_WIDGET_INVERTED=n # polarity\r\nCONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y\r\n'
+}
+
 describe('fetchKeyboardFiles', () => {
   beforeEach(() => {
     vi.spyOn(auth, 'createInstallationToken').mockResolvedValue({
       data: { token: TOKEN }
     } as Awaited<ReturnType<typeof auth.createInstallationToken>>)
+  })
+
+  it('reports the selected layout slots and pinned companion settings only', async () => {
+    const slot = {
+      driver: 'sharp_mip', role: 'peripheral', width_px: 160, height_px: 68,
+      orientation: 'portrait', rotation_deg: 0, x: 1, y: 1, w: 1, h: 2
+    }
+    const request = mockGithub({
+      ...displayFiles,
+      'build.yaml': displayFiles['build.yaml'] + '  - board: test\n    shield: other_left\n',
+      'config/info.json': { ...INFO, x_displays: { other: [{ ...slot, x: 5 }], LAYOUT: [slot] } }
+    })
+    const { displayConfig } = await fetchKeyboardFiles('1', REPO, 'main')
+    expect(displayConfig).toMatchObject({
+      supported: true, driver: 'sharp_mip', slots: [slot], confPath,
+      kconfig: { inverted: false, activePresets: ['CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON'] },
+      rotate180Declared: false,
+      confLines: ['CONFIG_SHARP_MIP_WIDGET_INVERTED=n # polarity', 'CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y']
+    })
+    for (const path of ['build.yaml', confPath]) {
+      expect(findRequest(request, 'GET', '/repos/' + REPO + '/contents/' + path)?.params).toEqual({ ref: CURRENT_COMMIT_SHA })
+    }
+  })
+
+  it('requires a declaration even with existing Sharp MiP settings', async () => {
+    mockGithub({ ...displayFiles, 'build.yaml': 'include:\n  - shield: other\n' })
+    expect((await fetchKeyboardFiles('1', REPO)).displayConfig.supported).toBe(false)
+  })
+
+  it('loads without either optional file', async () => {
+    mockGithub(displayFiles, { missing: ['build.yaml', confPath] })
+    expect((await fetchKeyboardFiles('1', REPO)).displayConfig).toMatchObject({
+      supported: false, slots: null, confPath: null, confLines: null
+    })
   })
 
   it('reads hold-tap nodes from .keymap when keymap.json does not list them', async () => {
@@ -618,6 +661,83 @@ describe('commitChanges', () => {
     vi.spyOn(auth, 'createInstallationToken').mockResolvedValue({
       data: { token: TOKEN }
     } as Awaited<ReturnType<typeof auth.createInstallationToken>>)
+  })
+
+  const commitDisplay = (displayConfig: { confPath: string; presetId: string; inverted?: boolean }) =>
+    commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, EDITED_KEYMAP, null, null, CURRENT_COMMIT_SHA, { displayConfig })
+
+  it.each([
+    ['mixed targets', true, true],
+    ['mixed targets only', true, false],
+    ['multiple keymaps only', false, true]
+  ] as const)('requires selected layout metadata for %s on load and commit', async (_, mixed, multiple) => {
+    const request = mockGithub({
+      ...displayFiles,
+      config: multiple ? [...displayFiles.config, { name: 'other.keymap', path: 'config/other.keymap' }] : displayFiles.config,
+      'build.yaml': displayFiles['build.yaml'] + (mixed ? '  - board: test\n    shield: other_left\n' : '')
+    })
+    const selection = { keymapPath: KEYMAP_PATH }
+    const { displayConfig } = await fetchKeyboardFiles('1', REPO, 'main', selection)
+    expect.soft(displayConfig).toMatchObject({ supported: false, reason: expect.stringContaining('x_displays') })
+    await expect(commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, EDITED_KEYMAP, null, null, CURRENT_COMMIT_SHA, {
+      ...selection, displayConfig: { confPath, presetId: 'static_mountain' }
+    })).rejects.toThrow(/display/i)
+    expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
+  })
+
+  it('rejects invalid x_displays even with a declared shield', async () => {
+    mockGithub({ ...displayFiles, 'config/info.json': { ...INFO, x_displays: { LAYOUT: [{}] } } })
+    expect((await fetchKeyboardFiles('1', REPO)).displayConfig).toMatchObject({
+      supported: false, reason: expect.stringMatching(/x_displays.*invalid/i)
+    })
+    await expect(commitDisplay({ confPath, presetId: 'static_mountain' })).rejects.toThrow(/display/i)
+  })
+
+  it('rejects a symlinked companion before writing the tree', async () => {
+    const request = mockGithub({
+      ...displayFiles,
+      [`GET /repos/${REPO}/git/trees/${BASE_TREE_SHA}`]: {
+        truncated: false,
+        tree: [...displayFiles.config, { path: 'build.yaml' }].map(({ path }) => ({
+          path, type: 'blob', mode: path === confPath ? '120000' : '100644'
+        }))
+      }
+    })
+    await expect(commitDisplay({ confPath, presetId: 'static_mountain' })).rejects.toThrow(/display/i)
+    expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
+  })
+
+  it('switches the display choice in the firmware tree while preserving unrelated bytes', async () => {
+    const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main') })
+    await commitDisplay({ confPath, presetId: 'static_mountain', inverted: true })
+    expect(treeBlobs(request).tree?.map(b => b.path)).toEqual([KEYMAP_PATH, 'config/keymap.json', confPath])
+    expect(treeBlobs(request).tree?.at(-1)?.content).toBe(
+      '# keep\r\nCONFIG_OTHER=y\r\nCONFIG_SHARP_MIP_WIDGET_INVERTED=y # polarity\r\n# CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y\r\nCONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y\r\n'
+    )
+  })
+
+  it('keeps the existing commit path untouched without a staged patch', async () => {
+    const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main') })
+    await commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, EDITED_KEYMAP, null, null, CURRENT_COMMIT_SHA)
+    expect(treeBlobs(request).tree?.map(b => b.path)).toEqual([KEYMAP_PATH, 'config/keymap.json'])
+    expect(requestUrls(request).some(url => url.endsWith(confPath) || url.endsWith('build.yaml'))).toBe(false)
+  })
+
+  it('omits an unchanged display blob', async () => {
+    const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main') })
+    await commitDisplay({ confPath, presetId: 'static_balloon' })
+    expect(treeBlobs(request).tree?.map(b => b.path)).not.toContain(confPath)
+  })
+
+  it.each([
+    [confPath, 'static_mountain', ''],
+    ['config/other.conf', 'static_mountain', displayFiles['build.yaml']],
+    ['config/../outside.conf', 'static_mountain', displayFiles['build.yaml']],
+    [confPath, 'slideshow_hammerbeam', displayFiles['build.yaml']]
+  ])('refuses unsupported or unsafe display edits to %s (%s)', async (path, presetId, build) => {
+    const request = mockGithub({ ...displayFiles, 'build.yaml': build })
+    await expect(commitDisplay({ confPath: path, presetId })).rejects.toThrow(/display/i)
+    expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
   })
 
   it('uses .keymap.template when listed and commits the user keymap path plus keymap.json', async () => {

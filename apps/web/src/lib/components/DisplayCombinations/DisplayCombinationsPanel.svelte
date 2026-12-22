@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isDisplayPresetAvailable } from '@keymap-editor/keymap-core'
   import {
     DEFAULT_DISPLAY_DURATION_MS,
     DISPLAY_FILTER_TABS,
@@ -34,6 +35,12 @@
     launcherLabel?: string
     initialCentralPresetId?: string | null
     initialPeripheralPresetId?: string | null
+    previewOnly?: boolean
+    unavailableReason?: string
+    stageBlocker?: string | null
+    saving?: boolean
+    staged?: StagedDisplayConfig | null
+    onCancel?: () => void
     onStage?: (staged: StagedDisplayConfig) => void
     onClose?: () => void
   }
@@ -46,6 +53,12 @@
     launcherLabel = 'Displays',
     initialCentralPresetId = null,
     initialPeripheralPresetId = null,
+    previewOnly = false,
+    unavailableReason,
+    stageBlocker,
+    saving = false,
+    staged = null,
+    onCancel,
     onStage,
     onClose
   }: Props = $props()
@@ -147,10 +160,12 @@
     let invertedVal: boolean | undefined
     let rotateVal: boolean | undefined
     let durationVal: number | undefined
-    for (const raw of currentKconfigLines) {
+    const active = new Set<string>()
+    for (const raw of staged?.lines ?? currentKconfigLines) {
       const trimmed = raw.trim()
       const notSet = /^#\s*(CONFIG_[A-Z0-9_]+)\s+is not set$/.exec(trimmed)
       if (notSet) {
+        active.delete(notSet[1])
         if (notSet[1] === invSym) invertedVal = false
         if (notSet[1] === rotSym) rotateVal = false
         continue
@@ -159,7 +174,9 @@
       const eq = trimmed.indexOf('=')
       if (eq === -1) continue
       const key = trimmed.slice(0, eq).trim()
-      const val = trimmed.slice(eq + 1).trim()
+      const val = trimmed.slice(eq + 1).split('#')[0].trim()
+      if (val === 'y') active.add(key)
+      else active.delete(key)
       if (key === invSym) {
         if (val === 'y') invertedVal = true
         else if (val === 'n') invertedVal = false
@@ -177,7 +194,7 @@
         }
       }
     }
-    return { invertedVal, rotateVal, durationVal }
+    return { invertedVal, rotateVal, durationVal, active }
   })
 
   let touchedInverted = $state(false)
@@ -212,19 +229,35 @@
     supportsDuration && durationMsText.trim().length > 0 && parsedDurationMs === undefined
   )
   const canStage = $derived(
-    match.eligible && previewConfig !== null && !durationInputInvalid
+    !previewOnly && !stageBlocker && !saving && match.eligible && previewConfig !== null && !durationInputInvalid
   )
 
+  function effectiveDurationMs(cfg: StagedDisplayConfig): number | undefined {
+    if (cfg.options.durationMs !== undefined) return cfg.options.durationMs
+    const peripheral = match.compatiblePresets.find(p => p.id === cfg.peripheralPresetId)
+    const central = match.compatiblePresets.find(p => p.id === cfg.centralPresetId)
+    return peripheral?.defaultDurationMs ?? central?.defaultDurationMs
+  }
+
+  const unstagedChanges = $derived(stagedResult && (
+    durationInputInvalid || !previewConfig ||
+    previewConfig.centralPresetId !== stagedResult.centralPresetId ||
+    previewConfig.peripheralPresetId !== stagedResult.peripheralPresetId ||
+    previewConfig.options.inverted !== stagedResult.options.inverted ||
+    previewConfig.options.rotate180 !== stagedResult.options.rotate180 ||
+    effectiveDurationMs(previewConfig) !== effectiveDurationMs(stagedResult)
+  ))
+
   function seedDefaults() {
-    const compatible = match.compatiblePresets
-    const defaultCentral =
-      initialCentralPresetId && compatible.some(p => p.id === initialCentralPresetId)
-        ? initialCentralPresetId
-        : null
-    const defaultPeripheral =
-      initialPeripheralPresetId && compatible.some(p => p.id === initialPeripheralPresetId)
-        ? initialPeripheralPresetId
-        : compatible.find(p => p.role === 'peripheral' && p.license.cleared)?.id ?? null
+    const compatible = match.compatiblePresets.filter(isDisplayPresetAvailable)
+    function initial(role: 'central' | 'peripheral', id: string | null) {
+      const presets = compatible.filter(p => p.role === role)
+      return presets.find(p => p.id === id)?.id ??
+        presets.find(p => seededKconfigState.active.has(p.kconfigSymbol))?.id ??
+        (role === 'peripheral' ? presets[0]?.id ?? null : null)
+    }
+    const defaultCentral = initial('central', initialCentralPresetId)
+    const defaultPeripheral = initial('peripheral', initialPeripheralPresetId)
 
     centralPresetId = defaultCentral
     peripheralPresetId = defaultPeripheral
@@ -245,7 +278,7 @@
     const reduce = getReducedMotionPreference()
     reducedMotion = reduce
     playing = !reduce
-    stagedResult = null
+    stagedResult = staged
     stageError = ''
   }
 
@@ -270,10 +303,14 @@
     onClose?.()
   }
 
+  function cancelDialog() {
+    onCancel?.()
+    closeDialog()
+  }
+
   function clearRole(role: 'central' | 'peripheral') {
     if (role === 'central') centralPresetId = null
     else peripheralPresetId = null
-    stagedResult = null
     stageError = ''
   }
 
@@ -293,6 +330,7 @@
   }
 
   function selectPreset(preset: DisplayPreset) {
+    if (!isDisplayPresetAvailable(preset)) return
     if (preset.role === 'central') {
       centralPresetId = preset.id
     } else {
@@ -301,30 +339,15 @@
     if (preset.defaultDurationMs !== undefined && presetSupportsDuration(preset)) {
       durationMsText = String(preset.defaultDurationMs)
     }
-    stagedResult = null
     stageError = ''
   }
 
   function handleStage() {
-    if (!catalog || !match.eligible) return
+    if (!canStage || !previewConfig) return
     try {
-      const staged = stageDisplayCombination(catalog, {
-        centralPresetId: selectedCentral?.id ?? null,
-        peripheralPresetId: selectedPeripheral?.id ?? null,
-        inverted:
-          canInvert && (touchedInverted || seededKconfigState.invertedVal !== undefined)
-            ? inverted
-            : undefined,
-        rotate180:
-          canRotate180 && (touchedRotate180 || seededKconfigState.rotateVal !== undefined)
-            ? rotate180
-            : undefined,
-        durationMs: supportsDuration ? parsedDurationMs : undefined,
-        previousLines: currentKconfigLines
-      })
-      stagedResult = staged
+      onStage?.(previewConfig)
+      stagedResult = previewConfig
       stageError = ''
-      onStage?.(staged)
     } catch (cause) {
       stageError = cause instanceof Error ? cause.message : String(cause)
     }
@@ -344,12 +367,12 @@
 <Button
   variant="outline"
   class="display-launcher"
-  aria-label={launcherLabel}
+  aria-label={staged ? launcherLabel + ' · Staged' : launcherLabel}
   aria-haspopup="dialog"
   aria-expanded={isOpen}
   onclick={openDialog}
 >
-  {launcherLabel}
+  {launcherLabel}{staged ? ' · Staged' : ''}
 </Button>
 
 {#if isOpen}
@@ -375,7 +398,7 @@
         <div class="display-unavailable" role="alert" aria-label="Display presets unavailable">
           <p><strong>Display presets are unavailable for this layout.</strong></p>
           <ul>
-            {#each match.reasons as reason}
+            {#each unavailableReason ? [unavailableReason] : match.reasons as reason}
               <li>{reason}</li>
             {/each}
           </ul>
@@ -432,6 +455,7 @@
                       type="button"
                       class="display-preset-card"
                       aria-pressed={centralPresetId === preset.id}
+                      disabled={!isDisplayPresetAvailable(preset)}
                       onclick={() => selectPreset(preset)}
                     >
                       <div class="display-preset-title-row">
@@ -441,6 +465,9 @@
                           <span class="display-chip" class:is-warn={preset.flashWarning}>
                             {formatFlashBytes(preset.estimatedFlashBytes)}{preset.flashWarning ? ' · High flash' : ''}
                           </span>
+                          {#if !isDisplayPresetAvailable(preset)}
+                            <span class="display-chip is-warn">{preset.implemented === false ? 'Not implemented' : 'License pending'}</span>
+                          {/if}
                           {#if preset.reflashRequired}
                             <span class="display-chip is-warn">Reflash required</span>
                           {/if}
@@ -478,6 +505,7 @@
                       type="button"
                       class="display-preset-card"
                       aria-pressed={peripheralPresetId === preset.id}
+                      disabled={!isDisplayPresetAvailable(preset)}
                       onclick={() => selectPreset(preset)}
                     >
                       <div class="display-preset-title-row">
@@ -487,6 +515,9 @@
                           <span class="display-chip" class:is-warn={preset.flashWarning}>
                             {formatFlashBytes(preset.estimatedFlashBytes)}{preset.flashWarning ? ' · High flash' : ''}
                           </span>
+                          {#if !isDisplayPresetAvailable(preset)}
+                            <span class="display-chip is-warn">{preset.implemented === false ? 'Not implemented' : 'License pending'}</span>
+                          {/if}
                           {#if preset.reflashRequired}
                             <span class="display-chip is-warn">Reflash required</span>
                           {/if}
@@ -537,7 +568,7 @@
                 variant="outline"
                 aria-pressed={canInvert ? inverted : false}
                 disabled={!canInvert}
-                onclick={() => { inverted = !inverted; touchedInverted = true; stagedResult = null }}
+                onclick={() => { inverted = !inverted; touchedInverted = true }}
               >
                 Dark background
               </Button>
@@ -546,7 +577,7 @@
                 aria-label="Rotate 180°"
                 aria-pressed={rotate180}
                 disabled={!canRotate180}
-                onclick={() => { rotate180 = !rotate180; touchedRotate180 = true; stagedResult = null }}
+                onclick={() => { rotate180 = !rotate180; touchedRotate180 = true }}
               >
                 180°
               </Button>
@@ -558,7 +589,6 @@
                     inputmode="numeric"
                     aria-label="Total duration (ms)"
                     bind:value={durationMsText}
-                    oninput={() => { stagedResult = null }}
                   />
                 </label>
               {/if}
@@ -583,16 +613,20 @@
                       class:is-add={line.kind === 'add'}
                       class:is-remove={line.kind === 'remove'}
                     >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}{:else}Select a preset to preview Kconfig changes.{/if}</pre>
-              <p class="display-reflash-notice">{DISPLAY_REFLASH_NOTICE}</p>
+              <p class="display-reflash-notice">{previewOnly
+                ? 'Preview only. Staging requires a GitHub keymap with a matching .conf file.'
+                : DISPLAY_REFLASH_NOTICE}</p>
             </div>
           </div>
         </div>
       {/if}
 
-      {#if stageError}
-        <p role="alert">{stageError}</p>
+      {#if stageBlocker || stageError}
+        <p role="alert">{stageBlocker || stageError}</p>
       {/if}
-      {#if stagedResult}
+      {#if unstagedChanges}
+        <p role="status">Unstaged changes. Stage again to update the display config.</p>
+      {:else if stagedResult}
         <div role="status" aria-label="Display config staged">
           <p>Display config staged ({stagedResult.lines.length} Kconfig entries). {stagedResult.notice}</p>
         </div>
@@ -600,12 +634,15 @@
 
       <div class="display-footer">
         <div class="display-header-meta">
-          {#if stagedResult}
+          {#if stagedResult && !unstagedChanges}
             <span class="display-chip is-ok">Staged</span>
           {/if}
         </div>
         <div class="display-footer-actions">
-          <Button variant="outline" onclick={closeDialog}>Cancel</Button>
+          <Button variant="outline" onclick={cancelDialog}>Cancel</Button>
+          {#if stagedResult && !unstagedChanges}
+            <Button variant="outline" onclick={closeDialog}>Done</Button>
+          {/if}
           <Button variant="accent" disabled={!canStage} onclick={handleStage}>
             Stage display config
           </Button>

@@ -101,7 +101,7 @@
 
   async function changeSource(next: KeyboardSelectionSource) {
     const request = ++sourceRequest
-    if (next !== source && editor.draftKeymap && !await editor.retainWorkForTransition()) return
+    if (next !== source && editor.draftKeymap && !await editor.retainWorkForTransition({ browsingSources: true })) return
     if (request !== sourceRequest) return
     source = next
   }
@@ -213,6 +213,7 @@
       if (demo?.name) demoName = demo.name
       return {
         source: 'demo',
+        info: event.info,
         layout,
         keymap,
         warnings,
@@ -233,6 +234,7 @@
       clipboardKeyboard = inferred ? `${base} (inferred)` : base
       return {
         source: 'clipboard',
+        info: event.info,
         layout,
         keymap,
         warnings,
@@ -249,6 +251,7 @@
       return {
         source: 'github',
         github: event.github,
+        displayConfig: event.displayConfig,
         layoutDiscoveryInput: event.layoutDiscoveryInput,
         layout,
         keymap,
@@ -273,7 +276,7 @@
       }
     }
 
-    return { source: 'local', layout, keymap, warnings }
+    return { source: 'local', layout, keymap, warnings, info: event.info }
   }
 
   async function handleKeyboardSelected(event: KeymapPickerPayload): Promise<boolean> {
@@ -315,7 +318,7 @@
       const [layout, keymap] = await Promise.all([loadLayout(), loadKeymap()])
       if (cancelled) return
       handleKeyboardSelected({
-        layout,
+        ...(Array.isArray(layout) ? { layout } : layout),
         keymap: keymap as ParsedKeymap
       })
     })()

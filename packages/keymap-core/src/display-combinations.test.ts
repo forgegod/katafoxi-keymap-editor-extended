@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   DisplayCatalogValidationError,
   emitDisplayPresetKconfig,
+  getSharpMipDisplayCatalog,
+  isDisplayPresetAvailable,
   InfoValidationError,
   matchDisplayCatalog,
   parseDisplaySlotsFromInfoJson,
@@ -9,6 +11,31 @@ import {
   type DeclaredDisplayState,
   type DisplayCatalog
 } from './index.js'
+
+describe('Sharp MiP catalog', () => {
+  it('caches the validated catalog without importing board geometry', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    expect(getSharpMipDisplayCatalog()).toBe(catalog)
+    expect(catalog).not.toHaveProperty('x_displays_layouts')
+    expect(catalog.presets.filter(isDisplayPresetAvailable).map(p => p.id)).toEqual([
+      'random_boot_balloon_mountain', 'static_mountain', 'static_balloon', 'anim_urchin_loop'
+    ])
+    expect(catalog.presets.slice(4)).toMatchObject([
+      { implemented: false, license: { cleared: false } },
+      { implemented: false, license: { cleared: false } }
+    ])
+  })
+
+  it('validates implementation status independently of clearance', () => {
+    const input = makeCatalogInput()
+    const first = (input.presets as Record<string, unknown>[])[0]!
+    expect(isDisplayPresetAvailable(validateDisplayCatalog(input).presets[0]!)).toBe(true)
+    first.implemented = false
+    expect(isDisplayPresetAvailable(validateDisplayCatalog(input).presets[0]!)).toBe(false)
+    first.implemented = 'yes'
+    expect(() => validateDisplayCatalog(input)).toThrow(/implemented/)
+  })
+})
 
 function makeCatalogInput(): Record<string, unknown> {
   return {

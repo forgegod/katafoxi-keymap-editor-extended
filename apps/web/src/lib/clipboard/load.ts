@@ -16,6 +16,7 @@ import {
 } from '@keymap-editor/keymap-core'
 
 export type ClipboardBundle = {
+  info?: unknown
   layout: LayoutKey[]
   layoutName: string
   keyboard: string
@@ -146,6 +147,7 @@ export function loadClipboardBundle(
   const encoded = encodeKeymap(bundle.keymap)
   assertLayerKeyCounts(bundle.layout, encoded.layers as string[][])
   return {
+    info: infoJson,
     layout: bundle.layout,
     layoutName: bundle.layoutName,
     keyboard: bundle.keyboard,

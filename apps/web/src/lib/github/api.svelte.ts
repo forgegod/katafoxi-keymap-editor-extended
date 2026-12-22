@@ -2,6 +2,7 @@ import {
   loadKeyboardBundle,
   isRepositoryKeymapPath,
   isOwnedHostSnapshotCompatible,
+  type DisplayConfigPatch,
   type RepositoryKeymapMode,
   type RepositoryKeymapSelection,
   parseHostKeymapSnapshot,
@@ -13,6 +14,7 @@ import * as config from '../config'
 import type { HostSnapshotLoadError } from '../editor/types.js'
 
 export interface KeyboardFilesResult {
+  displayConfig?: import('../display-combinations').DisplayConfigReport
   layoutDiscoveryInput?: import('../layout-discovery').LayoutDiscoveryInput
   keymapPath?: string
   ownershipMode?: RepositoryKeymapMode
@@ -329,6 +331,7 @@ export class API extends EventEmitter {
         data: {
           info: { layouts: Record<string, { layout: LayoutKey[] }> } | null
           keymap: ParsedKeymap
+          displayConfig?: KeyboardFilesResult['displayConfig']
           hostSnapshot?: unknown
           hostSnapshotError?: unknown
           keymapPath?: string
@@ -356,6 +359,7 @@ export class API extends EventEmitter {
           ...(data.ownershipMode ? { ownershipMode: data.ownershipMode } : {}),
           ...(data.jsonSource ? { jsonSource: data.jsonSource } : {}),
           ...(data.jsonChoiceRequired !== undefined ? { jsonChoiceRequired: data.jsonChoiceRequired } : {}),
+          ...(data.displayConfig ? { displayConfig: data.displayConfig } : {}),
           layout: bundle.layout,
           layoutDiscoveryInput: { explicit: data.info != null, code: typeof data.layoutSource === 'string' ? data.layoutSource : null,
             sourceId: JSON.stringify([repo, branch, data.keymapPath]), sourceRevision: headSha },
@@ -426,7 +430,7 @@ export class API extends EventEmitter {
     hostSnapshot?: unknown,
     hostDeliverables?: unknown,
     baseSha?: string | null,
-    selection: RepositoryKeymapSelection = {}
+    selection: RepositoryKeymapSelection & { displayConfig?: DisplayConfigPatch } = {}
   ) {
     const installation = encodeURIComponent(this.repoInstallationMap![repo])
     const repository = encodeURIComponent(repo)

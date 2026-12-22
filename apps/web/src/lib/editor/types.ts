@@ -61,6 +61,8 @@ export type GithubMeta = {
 
 /** Shared board payload present on every keymap-selection source. */
 type KeyboardSelectionBase = {
+  displayConfig?: import('../display-combinations').DisplayConfigReport | null
+  info?: unknown
   layoutDiscoveryInput?: import('../layout-discovery').LayoutDiscoveryInput
   layout?: LayoutKey[] | null
   keymap?: ParsedKeymap | null

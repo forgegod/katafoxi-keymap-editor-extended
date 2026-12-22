@@ -1,5 +1,6 @@
 import { assertLayerKeyCounts, buildFilesystemKeymap, isUserKeymapFilename, parseDtsKeymap, parseKeymap } from '@keymap-editor/keymap-core'
 import { buildDraftIdentity, loadStoredDraft, saveStoredDraft, type FilesystemAttempt, type FilesystemBaseline, type FilesystemRecovery, type StoredDraft } from '../draft-storage'
+import { displayConfigFromInfo } from '../display-combinations'
 import { validateGeometryJson } from '../filesystem-access'
 import { formatKeymapSaveWarnings } from '../keymap-save-warnings'
 import { dismissLegendDecode } from '../legend-decode-active'
@@ -25,12 +26,14 @@ function validateBaseline(base: FilesystemBaseline) {
   const parsed = parseKeymap(parseDtsKeymap(base.source, base.keymap))
   // Adapter metadata is not firmware, but every source-derived model field is.
   if (!equal(parsed, { ...base.keymap, keyboard: parsed.keyboard, keymap: parsed.keymap, layout: parsed.layout })) throw new Error('Filesystem baseline model does not match original source')
+  let info: unknown
   if (base.geometry !== undefined) {
     if (!base.geometry || !Array.isArray(base.geometry.bytes) || !base.geometry.bytes.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) throw new Error('Invalid filesystem geometry bytes')
-    validateGeometryJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(new Uint8Array(base.geometry.bytes)))
+    info = validateGeometryJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(new Uint8Array(base.geometry.bytes)))
   }
   assertLayerKeyCounts(base.layout, parsed.layers.map(layer => layer.map(() => '')))
   assertLayerKeyCounts(base.layout, base.keymap.layers.map(layer => layer.map(() => '')))
+  return info
 }
 
 function presentedBaseline(recovery: FilesystemRecovery) {
@@ -84,8 +87,9 @@ export async function selectFilesystemKeyboard(this: EditorState, event: Filesys
   if (token !== this._transitionGeneration || this.draftKeymap !== draft) return false
   const recovery = copy(stored?.filesystem ?? { version: 1 as const, baseline: event.filesystem.baseline })
   if (stored && (!stored.filesystem || stored.filesystem.version !== 1)) throw new Error('Invalid filesystem baseline recovery; row retained')
+  let info: unknown
   try {
-    validateBaseline(recovery.baseline)
+    info = validateBaseline(recovery.baseline)
   } catch (error) {
     // Candidate-version migration only: names are the sole repairable field.
     // The unchanged bytes, every other firmware field and geometry still pass
@@ -94,7 +98,7 @@ export async function selectFilesystemKeyboard(this: EditorState, event: Filesys
     const names = recovery.baseline.keymap.layer_names
     const parsed = parseKeymap(parseDtsKeymap(recovery.baseline.source, recovery.baseline.keymap))
     const repaired = { ...copy(recovery.baseline), keymap: { ...copy(recovery.baseline.keymap), layer_names: parsed.layer_names } }
-    validateBaseline(repaired)
+    info = validateBaseline(repaired)
     recovery.display = { version: 1, layerNames: names && [...names],
       layerIds: [...(stored.layerOperation?.baselineIds ?? initialLayerSnapshot(repaired.keymap, repaired.source).ids)] }
     recovery.baseline = repaired
@@ -117,6 +121,7 @@ export async function selectFilesystemKeyboard(this: EditorState, event: Filesys
   this._publishGeneration += 1
   this._cancelPersistTimer()
   this.source = 'filesystem'
+  this.loadDisplayConfig(displayConfigFromInfo(info))
   this.filesystemDocumentId = event.filesystem.documentId
   this.filesystemRecovery = recovery
   this._filesystemRow = row
@@ -585,7 +590,8 @@ export async function reloadFilesystemKeyboard(this: EditorState, input: Filesys
   const identity = this.currentDraftIdentity()
   const current = () => filesystemReloadIsCurrent.call(this, context)
   if (!identity || !current()) return false
-  try { validateBaseline(baseline) } catch { return false }
+  let info: unknown
+  try { info = validateBaseline(baseline) } catch { return false }
   const recoveryCurrent = this.filesystemRecovery!
   const unchanged = equal(baseline, recoveryCurrent.baseline)
   const { dirty, pending } = context
@@ -624,6 +630,7 @@ export async function reloadFilesystemKeyboard(this: EditorState, input: Filesys
           this.clearHistory()
           this.draftKeymap = cloneParsedKeymap(presentation)
           this.layout = cloneLayout(baseline.layout)
+          this.loadDisplayConfig(displayConfigFromInfo(info))
         } else {
           // Commit is authoritative, but newer work owns its snapshot/history.
           // Never replace that metadata with the disk model's layer identities.

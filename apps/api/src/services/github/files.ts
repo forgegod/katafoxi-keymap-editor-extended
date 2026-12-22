@@ -1,6 +1,7 @@
 import path from 'node:path'
 import {
   buildKeymapCode,
+  getSharpMipDisplayCatalog,
   encodeHostKeymapSnapshot,
   HOST_KEYMAP_SNAPSHOT_PATH,
   isRepositoryKeymapPath,
@@ -17,6 +18,7 @@ import {
   matchingInfoJsonFilename,
   parseDtsKeymap,
   parseHostKeymapSnapshot,
+  type DisplayConfigPatch,
   type HostKeymapDeliverableFile,
   type HostKeymapSnapshot,
   type LayoutKey,
@@ -24,6 +26,7 @@ import {
 } from '@keymap-editor/keymap-core'
 import * as api from './api.js'
 import * as auth from './auth.js'
+import { applyKconfigDisplayPatch, detectDisplayCapabilityState, validateDisplayPatch } from './display-config.js'
 import { RepositorySelectionError, repositoryInventory, ownershipMode, requireRegularPath, regularBlob, type Inventory } from './repository-ownership.js'
 export { RepositorySelectionError } from './repository-ownership.js'
 
@@ -401,6 +404,40 @@ async function fetchInfoJson(
   }
 }
 
+async function readDisplayConfig(
+  token: string, repository: string, ref: string, inventory: Inventory, keymapPath: string, info: unknown
+) {
+  async function optionalText(filePath: string) {
+    if (!inventory.entries.has(filePath)) return null
+    try {
+      requireRegularPath(inventory, filePath)
+      const { data } = await fetchFile(token, repository, filePath, { raw: true, ref })
+      return typeof data === 'string' && !/[\0\ufffd]/.test(data) ? data : null
+    } catch {
+      return null
+    }
+  }
+
+  const companion = keymapPath.replace(/\.keymap$/i, '.conf')
+  const [buildYaml, confText] = await Promise.all([optionalText('build.yaml'), optionalText(companion)])
+  const report = detectDisplayCapabilityState({
+    multipleKeymaps: inventory.candidates.length > 1,
+    buildYaml, confText, infoJson: info, layoutName: info ? pickInfoLayout(info).layoutName : undefined
+  })
+  // Keep unrelated repository settings out of the browser and the preview.
+  const confLines = confText?.split(/\r\n?|\n/)
+    .filter(line => /^\s*(?:#\s*)?CONFIG_SHARP_MIP_/.test(line)) ?? null
+  const displayConfig = {
+    ...report,
+    supported: report.supported && report.driver === getSharpMipDisplayCatalog().capability.driver,
+    driver: report.supported ? report.driver : null,
+    rotate180Declared: report.kconfig.rotate180 !== null,
+    confPath: confText === null ? null : companion,
+    confLines
+  }
+  return { displayConfig, confText }
+}
+
 export async function fetchKeyboardFiles(
   installationId: string,
   repository: string,
@@ -439,7 +476,8 @@ export async function fetchKeyboardFiles(
       if (typeof raw.data === 'string') layoutSource = raw.data
     } catch { /* The browser reports source-unavailable; no discovery on missing proof. */ }
   }
-  return { info, keymap, layoutSource, ...host, headSha: head.sha, keymapPath: originalCodeKeymap.path, ownershipMode: mode, jsonSource: useLegacy || (json && mode === 'legacy') ? 'legacy' : json ? 'owned' : 'dts', jsonChoiceRequired }
+  const { displayConfig } = await readDisplayConfig(installationToken, repository, ref, inventory, originalCodeKeymap.path, info)
+  return { info, keymap, layoutSource, displayConfig, ...host, headSha: head.sha, keymapPath: originalCodeKeymap.path, ownershipMode: mode, jsonSource: useLegacy || (json && mode === 'legacy') ? 'legacy' : json ? 'owned' : 'dts', jsonChoiceRequired }
 }
 
 async function readFirmwareJson(token: string, repository: string, filePath: string, ref: string) {
@@ -489,7 +527,7 @@ export async function commitChanges(
   hostSnapshot?: HostKeymapSnapshot | null,
   hostDeliverables?: HostKeymapDeliverableFile[] | null,
   baseSha?: string | null,
-  selection: RepositoryKeymapSelection = {}
+  selection: RepositoryKeymapSelection & { displayConfig?: DisplayConfigPatch } = {}
 ) {
   const { data } = await auth.createInstallationToken(installationId, { repository })
   const installationToken = (data as { token: string }).token
@@ -551,6 +589,30 @@ export async function commitChanges(
       content: built.json
     }
   ]
+  if (selection.displayConfig !== undefined) {
+    const patch = validateDisplayPatch(selection.displayConfig)
+    const { displayConfig, confText } = await readDisplayConfig(installationToken, repository, ref, inventory, originalCodeKeymap.path, info)
+    if (!displayConfig.supported || confText === null || patch.confPath !== displayConfig.confPath) {
+      throw new RepositorySelectionError('Display support and a matching companion .conf are required')
+    }
+    const catalog = getSharpMipDisplayCatalog()
+    const preset = catalog.presets.find(p => p.id === patch.presetId)!
+    const slots = displayConfig.slots ? Object.values(displayConfig.slots) : []
+    if (slots.length && (!slots.some(slot => slot.role === preset.role) ||
+        slots.some(slot => slot.width_px !== catalog.capability.width_px || slot.height_px !== catalog.capability.height_px ||
+          slot.orientation !== catalog.capability.orientation || !catalog.capability.rotation_supported.includes(slot.rotation_deg)))) {
+      throw new RepositorySelectionError('Display preset does not match the declared slots')
+    }
+    const result = applyKconfigDisplayPatch(confText, {
+      enablePresetSymbol: preset.kconfigSymbol,
+      inverted: patch.inverted, rotate180: patch.rotate180,
+      durationMs: patch.durationMs ?? preset.defaultDurationMs
+    })
+    if (result.changed) {
+      const { mode } = inventory.entries.get(displayConfig.confPath)!
+      tree.push({ path: displayConfig.confPath, mode, type: 'blob', content: result.content })
+    }
+  }
   if (mode === 'scoped-new') tree.push({ path: REPOSITORY_KEYMAP_MODE_PATH, mode: MODE_FILE, type: 'blob', content: REPOSITORY_KEYMAP_MODE_CONTENT })
   const deliverable = collectHostDeliverables(hostDeliverables)
   if (hostSnapshot && !remoteHost.hostSnapshotError) {

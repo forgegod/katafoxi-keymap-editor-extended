@@ -1,9 +1,15 @@
 import {
+  emitDisplayPresetKconfig,
+  getSharpMipDisplayCatalog,
+  isDisplayPresetAvailable,
+  isRepositoryKeymapPath,
+  type DisplayConfigPatch,
   MAX_DISPLAY_DURATION_MS,
   MIN_DISPLAY_DURATION_MS,
   parseDisplaySlotsFromInfoJson,
   type DisplaySlot as CoreDisplaySlot
 } from '@keymap-editor/keymap-core'
+import { RepositorySelectionError } from './repository-ownership.js'
 
 export const DEFAULT_DISPLAY_SHIELD = 'sharp_mip'
 
@@ -15,6 +21,7 @@ const KCONFIG_DURATION_MS_SYMBOL = 'CONFIG_SHARP_MIP_ART_DURATION_MS'
 
 export interface BuildYamlDetectionResult {
   declared: boolean
+  mixedTargets?: boolean
   targets: string[]
   reason: string
 }
@@ -26,7 +33,7 @@ export interface KconfigDisplayState {
   activePresets: string[]
 }
 
-export type DisplaySlot = Record<string, unknown>
+export type DisplaySlot = CoreDisplaySlot
 export type DisplaySlots = DisplaySlot[] | Record<string, DisplaySlot>
 
 export interface DetectDisplayCapabilityInput {
@@ -37,6 +44,7 @@ export interface DetectDisplayCapabilityInput {
   layoutName?: string
   sidecarJson?: unknown
   boardId?: string
+  multipleKeymaps?: boolean
   shieldName?: string
 }
 
@@ -321,6 +329,7 @@ export function detectDisplayShieldInBuildYaml(
 
   const entries = parseBuildYamlEntries(buildYaml)
   const targets: string[] = []
+  let hasOtherTarget = false
 
   for (const entry of entries) {
     if (entry.shields.includes('settings_reset') || entry.artifactName === 'settings_reset') {
@@ -331,6 +340,8 @@ export function detectDisplayShieldInBuildYaml(
     }
     if (entry.shields.includes(targetShield)) {
       targets.push(formatBuildTarget(entry))
+    } else {
+      hasOtherTarget = true
     }
   }
 
@@ -345,6 +356,7 @@ export function detectDisplayShieldInBuildYaml(
 
   return {
     declared: true,
+    mixedTargets: hasOtherTarget,
     targets,
     reason: `Explicit shield "${targetShield}" declared in build.yaml${boardSuffix} (${targets.length} target${targets.length === 1 ? '' : 's'}).`
   }
@@ -459,18 +471,16 @@ function validateXDisplays(value: unknown): DisplaySlots | null {
   if (Array.isArray(value)) {
     if (value.length === 0) return null
     if (!value.every(item => isValidatedCoreSlot(item))) return null
-    return value.map(item => ({ ...(item as unknown as DisplaySlot) }))
+    return value.map(item => ({ ...item }))
   }
 
   if (isPlainRecord(value)) {
     const entries = Object.entries(value)
     if (entries.length === 0) return null
-    if (!entries.every(([key, slot]) => !UNSAFE_KEYS.has(key) && isValidatedCoreSlot(slot))) {
-      return null
-    }
     const copy = Object.create(null) as Record<string, DisplaySlot>
     for (const [key, slot] of entries) {
-      copy[key] = { ...(slot as unknown as DisplaySlot) }
+      if (UNSAFE_KEYS.has(key) || !isValidatedCoreSlot(slot)) return null
+      copy[key] = { ...slot }
     }
     return copy
   }
@@ -525,7 +535,7 @@ function extractSlotsFromInfoJson(
     }
   }
 
-  let invalidDeclared = false
+  let invalidDeclared = hasOwn(infoJson, 'x_displays')
   for (const container of candidateContainers) {
     if (!hasOwn(container, 'x_displays')) continue
     const validated = validateXDisplays(container.x_displays)
@@ -594,16 +604,24 @@ export function detectDisplayCapabilityState(
     }
   }
 
-  if (!buildDetection.declared && (!slots || !slotDriver)) {
-    const reasons: string[] = [buildDetection.reason]
-    if (infoResult.invalidDeclared || sidecarResult.invalidDeclared) {
-      reasons.push('Declared x_displays metadata is invalid or empty.')
-    } else {
-      reasons.push('No valid x_displays metadata declared.')
-    }
+  if (infoResult.invalidDeclared || sidecarResult.invalidDeclared) {
+    return { supported: false, reason: 'Declared x_displays metadata is invalid or empty for the selected layout.', slots: null, kconfig }
+  }
+
+  if (!slots && (input.multipleKeymaps || buildDetection.mixedTargets)) {
+    const ambiguity = input.multipleKeymaps ? 'multiple keymaps' : 'mixed display targets in build.yaml'
     return {
       supported: false,
-      reason: reasons.join(' '),
+      reason: `Repositories with ${ambiguity} require valid x_displays metadata for the selected layout.`,
+      slots: null,
+      kconfig
+    }
+  }
+
+  if (!buildDetection.declared && (!slots || !slotDriver)) {
+    return {
+      supported: false,
+      reason: `${buildDetection.reason} No valid x_displays metadata declared.`,
       slots: null,
       kconfig
     }
@@ -625,8 +643,6 @@ export function detectDisplayCapabilityState(
   if (slots) {
     const source = infoResult.slots ? 'infoJson' : 'sidecarJson'
     reasons.push(`Valid x_displays metadata found in ${source}.`)
-  } else if (infoResult.invalidDeclared || sidecarResult.invalidDeclared) {
-    reasons.push('Declared x_displays metadata is invalid or empty.')
   }
 
   return {
@@ -637,6 +653,34 @@ export function detectDisplayCapabilityState(
     rotate180Declared: kconfig.rotate180 !== null,
     reason: reasons.join(' ')
   }
+}
+
+// Accept options only. Symbols and defaults always come from the bundled catalog.
+export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
+  if (!isPlainRecord(value) ||
+      Object.keys(value).some(key => !['confPath', 'presetId', 'inverted', 'rotate180', 'durationMs'].includes(key)) ||
+      typeof value.confPath !== 'string' || !value.confPath.endsWith('.conf') ||
+      !isRepositoryKeymapPath(value.confPath.slice(0, -5) + '.keymap') ||
+      (value.inverted !== undefined && typeof value.inverted !== 'boolean') ||
+      (value.rotate180 !== undefined && typeof value.rotate180 !== 'boolean') ||
+      (value.durationMs !== undefined && typeof value.durationMs !== 'number')) {
+    throw new RepositorySelectionError('Invalid display config')
+  }
+  const catalog = getSharpMipDisplayCatalog()
+  const preset = catalog.presets.find(p => p.id === value.presetId)
+  if (!preset || !isDisplayPresetAvailable(preset)) {
+    throw new RepositorySelectionError('Unavailable display preset')
+  }
+  const patch: DisplayConfigPatch = {
+    confPath: value.confPath, presetId: preset.id,
+    inverted: value.inverted, rotate180: value.rotate180, durationMs: value.durationMs
+  }
+  try {
+    emitDisplayPresetKconfig(catalog, preset.id, patch)
+  } catch {
+    throw new RepositorySelectionError('Invalid display preset options')
+  }
+  return patch
 }
 
 function splitLinesPreservingEol(text: string): LineRecord[] {

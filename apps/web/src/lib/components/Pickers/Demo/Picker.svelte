@@ -69,6 +69,7 @@
       if (already && !userInitiated) return
       onSelect({
         source: 'demo',
+        info: bundle.info,
         layout: bundle.layout,
         keymap: bundle.keymap,
         demo: { id: bundle.entry.id, name: bundle.entry.name },

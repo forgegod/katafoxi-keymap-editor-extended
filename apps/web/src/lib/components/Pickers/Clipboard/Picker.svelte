@@ -36,6 +36,7 @@
       : bundle.keyboard
     onSelect({
       source: 'clipboard',
+      info: bundle.info,
       layout: bundle.layout,
       keymap: bundle.keymap,
       clipboardOriginalSource: bundle.originalSource,

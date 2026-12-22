@@ -12,6 +12,7 @@ import {
   encodeHostKeymapSnapshot,
   getBehaviorCatalog,
   getKeycodeCatalog,
+  getSharpMipDisplayCatalog,
   resetHostLayoutRegistry,
   standardHostLegendView,
   standardLayerView,
@@ -24,6 +25,7 @@ import {
   type SymbolAlign,
   type ZmkHoldTap
 } from '@keymap-editor/keymap-core'
+import { deriveDisplayStateFromReport, type DisplayConfigReport, type StagedDisplayConfig } from '../display-combinations'
 import type { Definitions } from '../context'
 import type { FilesystemRecovery, StoredDraft } from '../draft-storage'
 import * as filesystemDocument from './filesystem-document'
@@ -83,6 +85,31 @@ export class EditorState {
   usbSelection = $state.raw<import('./types').UsbKeyboardSelection | null>(null)
   usbStatus = $state<import('../usb-studio').UsbStudioStatus | null>(null)
   githubMeta = $state<GithubMeta | null>(null)
+  displayConfig = $state.raw<DisplayConfigReport | null>(null)
+  stagedDisplayConfig = $state.raw<StagedDisplayConfig | null>(null)
+  private displayState = $derived(deriveDisplayStateFromReport(this.displayConfig, getSharpMipDisplayCatalog()))
+  declaredDisplay = $derived(this.displayState.declared)
+  displayUnavailableReason = $derived(this.source === 'github' && !this.displayConfig
+    ? 'The display capability report is unavailable for this revision.'
+    : this.displayState.unavailableReason)
+  displaySlots = $derived(this.displayState.slots)
+  displayConfLines = $derived(this.displayState.currentKconfigLines)
+
+  loadDisplayConfig(report?: DisplayConfigReport | null) {
+    this.displayConfig = report ?? null
+    this.stagedDisplayConfig = null
+  }
+
+  stageDisplayConfig(staged: StagedDisplayConfig | null) {
+    if (this.saving) return
+    const blocker = this.firmwareEditBlocker()
+    if (staged && blocker) throw new Error(blocker)
+    if (staged && (this.source !== 'github' || !this.declaredDisplay || !this.displayConfig?.confPath)) {
+      throw new Error('Display staging requires a supported GitHub companion .conf file.')
+    }
+    this.stagedDisplayConfig = staged
+  }
+
   filesystemDocumentId = $state<string | null>(null)
   filesystemRecovery = $state.raw<FilesystemRecovery | null>(null)
   _filesystemRow: StoredDraft | null = null
@@ -204,7 +231,7 @@ export class EditorState {
   /** Selected GitHub recovery consent belongs to its identity, not the live source. */
   _githubDraftRecoveryDecisions = new Map<string, boolean>()
   hasPendingFirmwareRecovery = $state(false)
-  _firmwareRecoveryLoading = false
+  _firmwareRecoveryLoading = $state(false)
   _githubDraftRows = new Map<string, StoredDraft | null>()
   _draftWrites: Promise<void> = Promise.resolve()
   /**
@@ -326,6 +353,7 @@ export class EditorState {
     this.endHostEditSession()
     this.legendHover = null
     this.source = null
+    this.loadDisplayConfig()
     this.usbSelection = null
     this.usbStatus = null
     this.layoutDiscoveryInput = null

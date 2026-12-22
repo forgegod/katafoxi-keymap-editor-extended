@@ -18,6 +18,7 @@ export type DemoCatalogEntry = {
 }
 
 export type DemoBundle = {
+  info?: unknown
   entry: DemoCatalogEntry
   layout: LayoutKey[]
   keymap: ParsedKeymap
@@ -177,6 +178,7 @@ async function loadDemoUncached(id: string): Promise<DemoBundle> {
   })
   return {
     entry,
+    info: files.info,
     layout: bundle.layout,
     keymap: bundle.keymap,
     hostSeeds: demoHostSeeds(id)

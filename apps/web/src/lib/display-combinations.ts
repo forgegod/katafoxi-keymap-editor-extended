@@ -4,7 +4,10 @@ import {
   DEFAULT_PRESET_PREFIX,
   DEFAULT_ROTATE_180_SYMBOL,
   emitDisplayPresetKconfig,
+  isDisplayPresetAvailable,
   matchDisplayCatalog,
+  parseDisplaySlotsFromInfoJson,
+  pickInfoLayout,
   MAX_DISPLAY_DURATION_MS,
   MIN_DISPLAY_DURATION_MS,
   type DeclaredDisplayState,
@@ -78,7 +81,68 @@ export interface DisplaySelectionInput {
   previousLines?: readonly string[]
 }
 
+export interface DisplayConfigReport {
+  supported: boolean
+  driver?: string | null
+  slots?: unknown
+  confPath?: string | null
+  confLines?: string[] | null
+  reason?: string
+  rotate180Declared?: boolean
+  kconfig?: {
+    inverted: boolean | null
+    rotate180: boolean | null
+    durationMs: number | null
+    activePresets: string[]
+  }
+}
+
+export function displayConfigFromInfo(info: unknown): DisplayConfigReport | null {
+  if (!info || typeof info !== 'object' || !('x_displays' in info)) return null
+  try {
+    const slots = parseDisplaySlotsFromInfoJson(info, pickInfoLayout(info).layoutName)
+    return slots?.length ? { supported: true, driver: slots[0].driver, slots } : null
+  } catch {
+    return null
+  }
+}
+
+export function deriveDisplayStateFromReport(
+  report: DisplayConfigReport | null | undefined, catalog: DisplayCatalog
+): { declared: DeclaredDisplayState | null; slots: DisplaySlot[] | null; currentKconfigLines: string[]; unavailableReason?: string } {
+  const empty = { declared: null, slots: null, currentKconfigLines: [] }
+  const cap = catalog.capability
+  if (report?.supported !== true || report.driver !== cap.driver) {
+    const unavailableReason = report?.driver && report.driver !== cap.driver
+      ? `Unsupported display driver "${report.driver}".`
+      : report?.reason
+    return { ...empty, unavailableReason }
+  }
+  const currentKconfigLines = Array.isArray(report.confLines)
+    ? report.confLines.filter(line => typeof line === 'string') : []
+  if (report.slots == null) {
+    // The explicit shield identifies the catalog hardware, never its position.
+    const { driver, width_px, height_px, orientation, split } = cap
+    return {
+      declared: { driver, width_px, height_px, orientation, split, source: 'explicit_metadata' },
+      slots: null, currentKconfigLines
+    }
+  }
+  try {
+    const raw = Array.isArray(report.slots) ? report.slots : Object.values(report.slots)
+    const slots = parseDisplaySlotsFromInfoJson({ x_displays: { selected: raw } }, 'selected')
+    const unsupported = slots?.find(slot => !cap.rotation_supported.includes(slot.rotation_deg))
+    if (unsupported) return { ...empty, unavailableReason: `Unsupported display rotation of ${unsupported.rotation_deg}°.` }
+    const declared = deriveDeclaredDisplayStateFromSlots(slots, { split: cap.split })
+    if (declared?.driver === cap.driver) return { declared, slots, currentKconfigLines }
+    return { ...empty, unavailableReason: 'The declared display slots have incompatible hardware settings.' }
+  } catch {
+    return { ...empty, unavailableReason: 'The declared display slots are invalid.' }
+  }
+}
+
 export interface StagedDisplayConfig {
+  options: EmitDisplayPresetKconfigOptions
   centralPresetId: string | null
   peripheralPresetId: string | null
   inverted: boolean
@@ -274,6 +338,9 @@ export function stageDisplayCombination(
     throw new Error(`Unknown display preset "${selection.peripheralPresetId}".`)
   }
 
+  if ((centralPreset && centralPreset.role !== 'central') || (peripheralPreset && peripheralPreset.role !== 'peripheral')) {
+    throw new Error('Display preset does not match the selected role.')
+  }
   if (centralPreset) selectedPresets.push(centralPreset)
   if (peripheralPreset && peripheralPreset.id !== centralPreset?.id) {
     selectedPresets.push(peripheralPreset)
@@ -300,6 +367,7 @@ export function stageDisplayCombination(
   const merged = new Map<string, string>()
 
   for (const preset of selectedPresets) {
+    if (!isDisplayPresetAvailable(preset)) throw new Error('Display preset is unavailable.')
     const opts: EmitDisplayPresetKconfigOptions = {}
     if (preset.supportsInvert && selection.inverted !== undefined) {
       opts.inverted = inverted
@@ -351,6 +419,11 @@ export function stageDisplayCombination(
   const reflashRequired = selectedPresets.some(p => p.reflashRequired)
 
   return {
+    options: {
+      ...(merged.has(invSym) ? { inverted } : {}),
+      ...(merged.has(rotSym) ? { rotate180 } : {}),
+      ...(validDuration !== null ? { durationMs: validDuration } : {})
+    },
     centralPresetId: centralPreset?.id ?? null,
     peripheralPresetId: peripheralPreset?.id ?? null,
     inverted,
@@ -379,8 +452,7 @@ export function deriveDeclaredDisplayStateFromSlots(
         slot.driver !== primary.driver ||
         slot.width_px !== primary.width_px ||
         slot.height_px !== primary.height_px ||
-        slot.orientation !== primary.orientation ||
-        slot.rotation_deg !== primary.rotation_deg
+        slot.orientation !== primary.orientation
     )
   ) {
     return null
@@ -392,7 +464,7 @@ export function deriveDeclaredDisplayStateFromSlots(
     height_px: primary.height_px,
     orientation: primary.orientation,
     split: extras.split ?? false,
-    rotation_deg: primary.rotation_deg,
+    rotation_deg: slots.every(slot => slot.rotation_deg === primary.rotation_deg) ? primary.rotation_deg : undefined,
     roles,
     source: 'x_displays'
   }

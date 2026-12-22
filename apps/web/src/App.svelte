@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { getSharpMipDisplayCatalog } from '@keymap-editor/keymap-core'
   import { onMount } from 'svelte'
   import * as config from './lib/config'
   import { setDefinitionsContext } from './lib/context'
@@ -155,7 +156,7 @@
     const gh = editor.githubMeta
     if (!gh || !editor.layout || !editor.draftKeymap) return
     const ok = await publishKeymap(editor, {
-      write: async sentDraft => {
+      write: async (sentDraft, displayConfig) => {
         const result = await github.commitChanges(
           gh.repository,
           gh.branch,
@@ -164,7 +165,10 @@
           editor.buildCurrentHostKeymapSnapshot(),
           editor.buildCurrentHostKeymapDeliverables(),
           gh.headSha,
-          ...(gh.keymapPath ? [{ keymapPath: gh.keymapPath, expectedMode: gh.ownershipMode, jsonChoice: gh.jsonChoice }] : [])
+          ...(gh.keymapPath || displayConfig ? [{
+            ...(gh.keymapPath ? { keymapPath: gh.keymapPath, expectedMode: gh.ownershipMode, jsonChoice: gh.jsonChoice } : {}),
+            ...(displayConfig ? { displayConfig } : {})
+          }] : [])
         )
         return result.data
       },
@@ -325,7 +329,20 @@
               <MacroPanel />
               <BehaviorPanel />
               <LayoutDiscovery />
-              <DisplayCombinationsPanel catalog={null} declared={null} />
+              {#key editor.displayConfig}
+                <DisplayCombinationsPanel
+                  catalog={getSharpMipDisplayCatalog()}
+                  declared={editor.declaredDisplay}
+                  unavailableReason={editor.displayUnavailableReason}
+                  currentKconfigLines={editor.displayConfLines}
+                  staged={editor.stagedDisplayConfig}
+                  stageBlocker={editor.firmwareEditBlocker()}
+                  previewOnly={editor.source !== 'github' || !editor.displayConfig?.confPath}
+                  saving={editor.saving}
+                  onStage={staged => editor.stageDisplayConfig(staged)}
+                  onCancel={() => editor.stageDisplayConfig(null)}
+                />
+              {/key}
               <Button
                 variant="icon"
                 class="history"
@@ -531,7 +548,7 @@
         hostView={editor.hostLegend}
         layerView={editor.layerView}
         legendHover={editor.legendHover}
-        displaySlots={null}
+        displaySlots={editor.displaySlots}
         schemeMode={editor.schemeMode}
       />
     {/if}

@@ -90,7 +90,7 @@ export async function _flushPersist(this: EditorState, token: number) {
   if (this.source === 'filesystem') return this.flushFilesystemDraft()
   if (this._firmwareRecoveryLoading) return false
   if (this.hasPendingFirmwareRecovery) {
-    if (this.isDirty) this.saveNotice = { kind: 'error', messages: [this.statusText] }
+    if (this.isFirmwareDirty()) this.saveNotice = { kind: 'error', messages: [this.statusText] }
     return false
   }
   const identity = this.currentDraftIdentity()
@@ -99,7 +99,7 @@ export async function _flushPersist(this: EditorState, token: number) {
     const key = draftIdentityKey(identity)
     const draft = cloneParsedKeymap(this.draftKeymap)
     const layer = this._storedLayerOperation()
-    const dirty = this.isDirty
+    const dirty = this.isFirmwareDirty()
     const baseline = this.baselineKeymap && this.baselineLayout && this.githubMeta?.headSha
       ? { headSha: this.githubMeta.headSha, keymap: cloneParsedKeymap(this.baselineKeymap), layout: cloneLayout(this.baselineLayout)! }
       : undefined
@@ -120,7 +120,7 @@ export async function _flushPersist(this: EditorState, token: number) {
     await this._draftWrites
     return
   }
-  const dirty = this.isDirty
+  const dirty = this.isFirmwareDirty()
   const draft = cloneParsedKeymap(this.draftKeymap)
   const layer = this._storedLayerOperation()
   // A transition flush must follow any older debounce/pagehide write, not
@@ -180,7 +180,7 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
   if (selectToken !== this._selectGeneration) return
   if (!this._draftIdentityMatches(identityKey)) return
   if (identity.keymapPath) this._githubDraftRows.set(identityKey, stored)
-  if (identity.keymapPath && stored && this.isDirty) {
+  if (identity.keymapPath && stored && this.isFirmwareDirty()) {
     this.hasPendingFirmwareRecovery = true
     this.saveNotice = { kind: 'error', messages: [this.statusText] }
     return
@@ -201,6 +201,10 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
     }
     const fetchedHeadSha = this.githubMeta?.headSha
     restoredFromStaleGithubHead = Boolean(fetchedHeadSha && fetchedHeadSha !== base.headSha)
+    if (restoredFromStaleGithubHead) this.loadDisplayConfig({
+      supported: false,
+      reason: 'Display capabilities are unavailable for a draft based on an older GitHub commit.'
+    })
     this.baselineKeymap = cloneParsedKeymap(base.keymap)
     this.baselineLayout = cloneLayout(base.layout)
     this.layout = cloneLayout(base.layout)

@@ -1,10 +1,12 @@
 import {
   cloneParsedKeymap,
   encodeHostKeymapSnapshot,
+  type DisplayConfigPatch,
   type HostKeymapSnapshot,
   type LayoutKey,
   type ParsedKeymap
 } from '@keymap-editor/keymap-core'
+import type { DisplayConfigReport, StagedDisplayConfig } from './display-combinations'
 import type { GithubMeta } from './editor.svelte.js'
 import type { HostSnapshotLoadError } from './editor/types.js'
 import type { KeyboardFilesResult } from './github/api.svelte.js'
@@ -16,6 +18,8 @@ export type PublishKeymapEditor = {
   readonly isDirty: boolean
   readonly isPublishDirty?: boolean
   readonly draftKeymap: unknown
+  readonly stagedDisplayConfig?: StagedDisplayConfig | null
+  displayConfig?: DisplayConfigReport | null
   readonly source: string | null
   githubMeta: GithubMeta | null
   layout: LayoutKey[] | null
@@ -43,10 +47,10 @@ export type PublishKeymapEditor = {
 export async function publishKeymap(
   editor: PublishKeymapEditor,
   handlers: {
-    write: (sentDraft: ParsedKeymap) => Promise<unknown>
+    write: (sentDraft: ParsedKeymap, displayConfig?: DisplayConfigPatch) => Promise<unknown>
     reload: () => Promise<
       Pick<KeyboardFilesResult, 'keymap'> &
-        Partial<Pick<KeyboardFilesResult, 'layout' | 'headSha' | 'keymapPath' | 'ownershipMode' | 'jsonChoiceRequired'>>
+        Partial<Pick<KeyboardFilesResult, 'layout' | 'headSha' | 'keymapPath' | 'ownershipMode' | 'jsonChoiceRequired' | 'displayConfig'>>
     >
   }
 ): Promise<boolean> {
@@ -64,7 +68,17 @@ export async function publishKeymap(
   const sentDraft = cloneParsedKeymap(editor.draftKeymap as ParsedKeymap)
   editor.captureLayerOperationSnapshot?.(sentDraft)
   try {
-    const saveMeta = await handlers.write(sentDraft)
+    const staged = editor.stagedDisplayConfig
+    let patch: DisplayConfigPatch | undefined
+    if (staged) {
+      const report = editor.displayConfig
+      if (sourceAtStart !== 'github' || !report?.supported || !report.confPath ||
+          !staged.peripheralPresetId || staged.centralPresetId) {
+        throw new Error('Cannot publish this staged display configuration.')
+      }
+      patch = { confPath: report.confPath, presetId: staged.peripheralPresetId, ...staged.options }
+    }
+    const saveMeta = patch ? await handlers.write(sentDraft, patch) : await handlers.write(sentDraft)
     try {
       const reloaded = await handlers.reload()
       if (!editor.isPublishCurrent(token, sourceAtStart, githubAtStart)) {
@@ -85,6 +99,7 @@ export async function publishKeymap(
           jsonChoice: undefined
         }
       }
+      editor.displayConfig = reloaded.displayConfig ?? null
       editor.applyPublished(reloaded.keymap, saveMeta, sentDraft)
       if (committedHostBaseline !== undefined && !receipt?.hostWritesOmitted) {
         editor.acceptHostRepoBaseline?.(committedHostBaseline)

@@ -28,20 +28,20 @@ import { dismissLegendDecode } from '../legend-decode-active'
 import type { EditorState } from './state.svelte'
 import { cloneLayerSnapshot, initialLayerSnapshot, remapLayerIdentityView, type LayerOperationSnapshot } from './layer-operation-state'
 
-function firmwareEditBlocker(state: EditorState): string | null {
-  if (state.source === 'usb') return 'USB board is read-only. Use the USB source controls for metadata-validated keyboard settings writes.'
-  if (state.source === 'filesystem' && state.hasPendingFirmwareRecovery) return state.filesystemRecovery?.attempt
+export function firmwareEditBlocker(this: EditorState): string | null {
+  if (this.source === 'usb') return 'USB board is read-only. Use the USB source controls for metadata-validated keyboard settings writes.'
+  if (this.source === 'filesystem' && this.hasPendingFirmwareRecovery) return this.filesystemRecovery?.attempt
     ? 'Firmware editing is blocked by an unresolved save attempt. Reconcile save requires fresh file identity and byte checks. Restore only restores the draft; it does not resolve the attempt.'
     : 'Firmware editing is blocked while stored recovery is pending. Restore it explicitly or keep it stored.'
-  if (state.source !== 'github' || !state.githubMeta?.keymapPath) return null
-  if (state._firmwareRecoveryLoading) return 'Firmware editing is blocked while recovery is being checked. Wait for loading to finish.'
-  return state.hasPendingFirmwareRecovery
+  if (this.source !== 'github' || !this.githubMeta?.keymapPath) return null
+  if (this._firmwareRecoveryLoading) return 'Firmware editing is blocked while recovery is being checked. Wait for loading to finish.'
+  return this.hasPendingFirmwareRecovery
     ? 'Firmware editing is blocked while stored firmware recovery is pending. The stored draft was kept unchanged.'
     : null
 }
 
 function refuseFirmwareEdit(state: EditorState): boolean {
-  const message = firmwareEditBlocker(state)
+  const message = state.firmwareEditBlocker()
   if (!message) return false
   state.saveNotice = { kind: 'warning', messages: [message] }
   return true
@@ -60,6 +60,10 @@ export function promoteAbsentKey(this: EditorState, keyIndex: number, binding: K
 }
 
 export function isDirty(this: EditorState): boolean {
+  return this.stagedDisplayConfig !== null || this.isFirmwareDirty()
+}
+
+export function isFirmwareDirty(this: EditorState): boolean {
   return this._changes.length > 0 || Boolean(this.layerOperationSnapshot?.identityAware &&
     JSON.stringify(this.layerOperationSnapshot.ids) !== JSON.stringify(this._baselineLayerIds))
 }
@@ -143,7 +147,7 @@ function applyLayerOperation(this: EditorState, operation: LayerOperation): Laye
     this.saveNotice = { kind: 'warning', messages: [error] }
     return { ok: false, error }
   }
-  const recoveryBlocker = firmwareEditBlocker(this)
+  const recoveryBlocker = this.firmwareEditBlocker()
   if (recoveryBlocker) return refuse(recoveryBlocker)
   if (!keymap || !this.layout || !snapshot) return refuse('Load a document with verified layer identity first.')
   if (operation.kind === 'reorder' && operation.order.length === keymap.layers.length && Array.from(operation.order).every((old, i) => old === i)) {
@@ -468,6 +472,8 @@ export async function discardDraft(this: EditorState): Promise<boolean> {
   if (this.source === 'usb') return false
   if (this.source === 'filesystem') return this.discardFilesystemDraft()
   if (!this.baselineKeymap || !this.draftKeymap || !this.isDirty) return false
+  this.stagedDisplayConfig = null
+  if (!this.isFirmwareDirty()) return true
   restoreLayerSnapshot.call(this, {
     ...initialLayerSnapshot(this.baselineKeymap, this._baselineClipboardSource),
     ids: [...this._baselineLayerIds]

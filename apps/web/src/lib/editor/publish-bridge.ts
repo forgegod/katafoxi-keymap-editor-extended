@@ -65,6 +65,7 @@ export function applyPublished(
   saveMeta?: unknown,
   sentDraft?: ParsedKeymap | null
 ) {
+  this.stagedDisplayConfig = null
   const liveLayer = this.layerOperationSnapshot
   const publishedLayer = (sentDraft ? this._layerHistory.get(sentDraft) : liveLayer) ?? initialLayerSnapshot(reloaded, this.clipboardOriginalSource)
   this._baselineLayerIds = [...publishedLayer.ids]

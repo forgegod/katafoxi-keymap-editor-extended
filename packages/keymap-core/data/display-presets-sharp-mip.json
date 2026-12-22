@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 1,
+  "capability": {
+    "driver": "sharp_mip",
+    "width_px": 160,
+    "height_px": 68,
+    "orientation": "portrait",
+    "split": true,
+    "rotation_supported": [0, 180],
+    "zmk_version": "v0.3",
+    "lvgl_version": 8
+  },
+  "kconfig": {
+    "invert": "CONFIG_SHARP_MIP_WIDGET_INVERTED",
+    "rotate180": "CONFIG_SHARP_MIP_ROTATE_180",
+    "durationMs": "CONFIG_SHARP_MIP_ART_DURATION_MS"
+  },
+  "x_displays_layouts": {
+    "corne_choc_pro": {
+      "verified": true,
+      "default_layout": {
+        "central": { "x": 6.12, "y": 0.78, "w": 0.74, "h": 1.76 },
+        "peripheral": { "x": 8.12, "y": 0.78, "w": 0.74, "h": 1.76 },
+        "replaces_positions": [6, 7, 20, 21],
+        "rotation_deg": 0
+      },
+      "five_col_layout": {
+        "central": { "x": 5.12, "y": 0.78, "w": 0.74, "h": 1.76 },
+        "peripheral": { "x": 7.12, "y": 0.78, "w": 0.74, "h": 1.76 },
+        "replaces_positions": [5, 6, 17, 18],
+        "rotation_deg": 0
+      }
+    },
+    "sofle_choc_pro": {
+      "verified": true,
+      "default_layout": {
+        "central": { "x": 6.12, "y": 0.78, "w": 0.74, "h": 1.76 },
+        "peripheral": { "x": 8.12, "y": 0.78, "w": 0.74, "h": 1.76 },
+        "replaces_positions": [],
+        "rotation_deg": 180
+      }
+    },
+    "piantor_pro_bt": {
+      "verified": false,
+      "note": "Pending live photo verification of display slot coordinates and orientation."
+    }
+  },
+  "presets": [
+    {
+      "id": "random_boot_balloon_mountain",
+      "label": "Balloon / Mountain (Random boot)",
+      "role": "peripheral",
+      "mode": "random_boot",
+      "implemented": true,
+      "assets": ["balloon", "mountain"],
+      "frameCount": 2,
+      "kconfigSymbol": "CONFIG_SHARP_MIP_DISPLAY_PRESET_RANDOM_BOOT",
+      "estimatedFlashBytes": 2464,
+      "supportsInvert": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT / existing baseline",
+        "cleared": true
+      }
+    },
+    {
+      "id": "static_mountain",
+      "label": "Mountain (Static)",
+      "role": "peripheral",
+      "mode": "static",
+      "implemented": true,
+      "assets": ["mountain"],
+      "frameCount": 1,
+      "kconfigSymbol": "CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN",
+      "estimatedFlashBytes": 1232,
+      "supportsInvert": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT / existing baseline",
+        "cleared": true
+      }
+    },
+    {
+      "id": "static_balloon",
+      "label": "Balloon (Static)",
+      "role": "peripheral",
+      "mode": "static",
+      "implemented": true,
+      "assets": ["balloon"],
+      "frameCount": 1,
+      "kconfigSymbol": "CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON",
+      "estimatedFlashBytes": 1232,
+      "supportsInvert": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT / existing baseline",
+        "cleared": true
+      }
+    },
+    {
+      "id": "anim_urchin_loop",
+      "label": "Urchin Loop (12 frames)",
+      "role": "peripheral",
+      "mode": "animation",
+      "implemented": true,
+      "assets": [
+        "corro01",
+        "corro02",
+        "corro03",
+        "corro04",
+        "corro05",
+        "corro06",
+        "corro07",
+        "corro08",
+        "corro09",
+        "corro10",
+        "corro11",
+        "corro12"
+      ],
+      "kconfigSymbol": "CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP",
+      "frameCount": 12,
+      "defaultDurationMs": 9600,
+      "estimatedFlashBytes": 14784,
+      "sourceFork": "forgegod/GPeye-urchin-peripheral-animation",
+      "pinnedRef": "8b79464acfa8bb4c668e53049ad28b57889f2fe1",
+      "supportsInvert": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT (Copyright 2023 Collin Hodge, 2023 The ZMK Contributors, 2024 GPeye; see THIRD_PARTY_NOTICES.md)",
+        "cleared": true
+      }
+    },
+    {
+      "id": "slideshow_hammerbeam",
+      "label": "Hammerbeam Slideshow (30 images)",
+      "role": "peripheral",
+      "mode": "slideshow",
+      "implemented": false,
+      "kconfigSymbol": "CONFIG_SHARP_MIP_DISPLAY_PRESET_HAMMERBEAM_SLIDESHOW",
+      "frameCount": 30,
+      "defaultDurationMs": 300000,
+      "estimatedFlashBytes": 36960,
+      "flashWarning": true,
+      "sourceFork": "forgegod/GPeye-hammerbeam-slideshow",
+      "pinnedRef": "9c16436efa4c87d19e2e4558927969c7ddd5851d",
+      "supportsInvert": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "license": {
+        "code": "MIT",
+        "artwork": "consent-granted-to-upstream-author-only (use west module)",
+        "cleared": false
+      }
+    },
+    {
+      "id": "central_bongo_cat",
+      "label": "Bongo Cat (WPM Reactive)",
+      "role": "central",
+      "mode": "reactive_wpm",
+      "implemented": false,
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT",
+      "frameCount": 6,
+      "estimatedFlashBytes": 2400,
+      "sourceFork": "forgegod/dsifry-nice-view-mod",
+      "pinnedRef": "5f328cce749b2760cb61dcac30db29432685af69",
+      "supportsInvert": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "license": {
+        "code": "MIT",
+        "artwork": "audit-required-before-copy",
+        "cleared": false
+      }
+    }
+  ]
+}

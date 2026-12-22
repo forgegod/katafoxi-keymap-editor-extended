@@ -21,6 +21,7 @@ import {
   saveGithubHostCache,
   type GithubHostCache
 } from '../host-layout-store'
+import { displayConfigFromInfo } from '../display-combinations'
 import { formatKeymapSaveWarningNotices } from '../keymap-save-warnings.js'
 import { adoptHoldTaps, adoptSensorBindings, cloneLayout, cloneParsedKeymap } from './keymap-clone'
 import type { EditorState } from './state.svelte'
@@ -32,7 +33,7 @@ function captureSourceRevision(state: EditorState): () => boolean {
   const document = state.draftKeymap
   const encode = () => JSON.stringify({
     identity: state.currentDraftIdentity(), source: state.source, github: state.githubMeta,
-    document: state.draftKeymap, layout: state.layout,
+    document: state.draftKeymap, layout: state.layout, display: state.stagedDisplayConfig,
     baseline: state.baselineKeymap, baselineLayout: state.baselineLayout,
     sourceText: state.clipboardOriginalSource, baselineSource: state._baselineClipboardSource,
     layer: state.layerOperationSnapshot, baselineIds: state._baselineLayerIds, view: state.layerView,
@@ -74,7 +75,7 @@ function refuseHostRecoveryTransition(state: EditorState): boolean {
 }
 
 /** Verify retention before releasing an identity. Storage is not publication. */
-export async function retainWorkForTransition(this: EditorState): Promise<boolean> {
+export async function retainWorkForTransition(this: EditorState, options: { browsingSources?: boolean } = {}): Promise<boolean> {
   if (this.source === 'usb') {
     if (this.usbStatus?.busy) return false
     return !this.usbStatus?.dirty || window.confirm('Leave unsaved or unverified USB settings? They are not retained as a browser draft and may not survive disconnect. This does not save keyboard settings or any file.')
@@ -97,6 +98,8 @@ export async function retainWorkForTransition(this: EditorState): Promise<boolea
       return false
     }
   }
+  if (!options.browsingSources && this.stagedDisplayConfig &&
+      !window.confirm('Discard the staged display config and switch keyboards? Display changes are not saved in browser drafts.')) return false
   // Legacy unselected GitHub sessions keep their existing contract.
   if (!this.githubMeta?.keymapPath) return true
   if (refuseHostRecoveryTransition(this)) return false
@@ -107,7 +110,7 @@ export async function retainWorkForTransition(this: EditorState): Promise<boolea
   const draft = this.draftKeymap && cloneParsedKeymap(this.draftKeymap)
   const layer = this._storedLayerOperation()
   const host = this._encodeLiveHostSnapshot()
-  const dirty = this.isDirty
+  const dirty = this.isFirmwareDirty()
   const pending = this.hasPendingFirmwareRecovery
   const baseline = () => this.baselineKeymap && this.baselineLayout && this.githubMeta?.headSha
     ? { headSha: this.githubMeta.headSha, keymap: cloneParsedKeymap(this.baselineKeymap), layout: cloneLayout(this.baselineLayout)! }
@@ -251,13 +254,14 @@ export async function selectKeyboard(this: EditorState, event: KeyboardSelection
     this.saveNotice = { kind: 'error', messages: ['Work changed while reading destination recovery. The current selection and unpublished work were retained; retry the switch.'] }
     return
   }
-  if (this.source === 'github' && this.githubMeta?.keymapPath && this.hasPendingFirmwareRecovery && this.isDirty) {
+  if (this.source === 'github' && this.githubMeta?.keymapPath && this.hasPendingFirmwareRecovery && this.isFirmwareDirty()) {
     this.saveNotice = { kind: 'error', messages: ['Could not verify local recovery. The current selection and unpublished work were retained.'] }
     return
   }
   if (event.source === 'usb' && !event.usb.isCurrent()) return
   this.hasPendingFirmwareRecovery = false
   this.source = event.source
+  this.loadDisplayConfig(event.source === 'github' ? event.displayConfig : displayConfigFromInfo(event.info))
   this.usbSelection = event.source === 'usb' ? event : null
   this.usbStatus = null
   this.layoutDiscoveryInput = event.source === 'clipboard'
@@ -393,6 +397,7 @@ export async function _preserveGithubSession(this: EditorState,
   const previousIdentity = this.currentDraftIdentity()
   this.source = 'github'
   this.githubMeta = github
+  this.saveNotice = loadBranchDisplayConfig(this, event.displayConfig)
   this._dropUnavailableHostLayouts()
   if (event.layout) {
     this.layout = event.layout
@@ -408,7 +413,6 @@ export async function _preserveGithubSession(this: EditorState,
   this.comboMode = false
   this.activeComboId = null
   this.comboNotice = null
-  this.saveNotice = null
   this.clipboardOriginalSource = null
   if (upcomingKey) this._handledDraftIdentityKey = upcomingKey
 
@@ -416,6 +420,21 @@ export async function _preserveGithubSession(this: EditorState,
   if (selectToken !== this._selectGeneration) return true
   this.schedulePersist()
   return true
+}
+
+function loadBranchDisplayConfig(state: EditorState, report: GithubKeyboardSelection['displayConfig']) {
+  const staged = state.stagedDisplayConfig
+  const path = state.displayConfig?.confPath
+  state.loadDisplayConfig(report)
+  if (!staged) return null
+  if (report?.supported && path && report.confPath === path) {
+    state.stagedDisplayConfig = staged
+    return null
+  }
+  return {
+    kind: 'warning' as const,
+    messages: ['The staged display config was cleared because the new branch lacks display support or has a different .conf path.']
+  }
 }
 
 /** Selected-file branch carry copies and verifies; it never retires the source. */
@@ -447,7 +466,7 @@ async function preserveSelectedGithubSession(this: EditorState, event: GithubKey
     const destination = await loadStoredDraft(next)
     if (destination) throw new Error('Destination already has firmware recovery')
     if (!current()) return fail('Work changed while preparing branch carry; retry with the current revision.')
-    if (this.isDirty) {
+    if (this.isFirmwareDirty()) {
       const previousRow = await loadStoredDraft(previous)
       if (!previousRow || diffKeymaps(previousRow.draftKeymap, draft).length || JSON.stringify(previousRow.layerOperation) !== JSON.stringify(layer)) {
         // Never replace a different stored revision on behalf of branch carry.
@@ -472,6 +491,7 @@ async function preserveSelectedGithubSession(this: EditorState, event: GithubKey
     if (!current()) return fail('Work changed while preparing branch carry; retry with the current revision.')
   } catch (error) { return fail(error instanceof Error ? error.message : 'Could not retain branch recovery') }
   this.githubMeta = event.github
+  this.saveNotice = loadBranchDisplayConfig(this, event.displayConfig)
   this._dropUnavailableHostLayouts()
   this.baselineKeymap = cloneParsedKeymap(event.keymap)
   this.layout = cloneLayout(event.layout)
@@ -480,7 +500,6 @@ async function preserveSelectedGithubSession(this: EditorState, event: GithubKey
   this._githubDraftRows.set(nextKey, copiedDraft)
   await this._loadGithubHostCache(event, token, { cached: destinationHost })
   if (token !== this._selectGeneration) return true
-  this.saveNotice = null
   this.schedulePersist()
   return true
 }
@@ -500,7 +519,7 @@ export async function _migrateSessionIdentity(this: EditorState,
   }
 
   try {
-    if (this.draftKeymap && this.isDirty) {
+    if (this.draftKeymap && this.isFirmwareDirty()) {
       await saveStoredDraft(next, cloneParsedKeymap(this.draftKeymap))
     }
     if (previous) await deleteStoredDraft(previous)

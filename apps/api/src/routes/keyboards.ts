@@ -93,6 +93,7 @@ function localLoadError(c: { json: (body: unknown, status: 400 | 404 | 500) => R
 keyboardsRoutes.get('/layout', c => {
   if (!config.ENABLE_LOCAL) return c.body(null, 404)
   try {
+    if (c.req.query('includeInfo') === '1') return c.json(zmk.loadLayoutWithInfo())
     return c.json(zmk.loadLayout())
   } catch (err) {
     return localLoadError(c, err)

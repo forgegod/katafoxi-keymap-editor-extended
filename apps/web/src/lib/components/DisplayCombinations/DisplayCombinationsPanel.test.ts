@@ -263,6 +263,28 @@ describe('DisplayCombinationsPanel', () => {
     expect(findButton('Stage display config').disabled).toBe(true)
   })
 
+  it('skips unavailable initial presets and disables their cards for both roles', () => {
+    const catalog = makeCatalog()
+    catalog.presets[0].implemented = false
+    catalog.presets.find(p => p.id === 'boot-random')!.license.cleared = false
+    const onStage = vi.fn()
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog, declared: makeDeclared(), open: true, onStage,
+        initialCentralPresetId: catalog.presets[0].id, initialPeripheralPresetId: 'boot-random'
+      }
+    })
+    flushSync()
+    const disabled = modalRoot.querySelectorAll('.display-preset-card:disabled')
+    expect(disabled).toHaveLength(2)
+    expect(disabled[0].textContent).toContain('Not implemented')
+    expect(disabled[1].textContent).toContain('License pending')
+    findButton('Stage display config').click()
+    expect(onStage.mock.calls[0][0].centralPresetId).toBeNull()
+    expect(onStage.mock.calls[0][0].peripheralPresetId).not.toBe('boot-random')
+  })
+
   it('filters presets across all tabs and highlights flash warnings and provenance', async () => {
     view = mount(DisplayCombinationsPanel, {
       target,
@@ -461,6 +483,54 @@ describe('DisplayCombinationsPanel', () => {
 
     expect(modalRoot.querySelector('[role="alert"]')?.textContent).toContain('300 and 600000 ms')
     expect(findButton('Stage display config').disabled).toBe(true)
+  })
+
+  it('does not flag false unstaged changes when reopening after staging blank default duration', async () => {
+    const onStage = vi.fn()
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog: makeCatalog(),
+        declared: makeDeclared(),
+        open: true,
+        initialPeripheralPresetId: 'urchin-wave',
+        onStage
+      }
+    })
+    flushSync()
+    await tick()
+
+    const durationInput = modalRoot.querySelector<HTMLInputElement>(
+      '[aria-label="Total duration (ms)"]'
+    )!
+    durationInput.value = ''
+    durationInput.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+
+    findButton('Stage display config').click()
+    flushSync()
+    expect(onStage).toHaveBeenCalledTimes(1)
+    const stagedCfg = onStage.mock.calls[0][0]
+    expect(stagedCfg.options.durationMs).toBeUndefined()
+
+    // Simulate closing and reopening with the staged config retained.
+    unmount(view)
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog: makeCatalog(),
+        declared: makeDeclared(),
+        open: true,
+        staged: stagedCfg,
+        initialPeripheralPresetId: 'urchin-wave',
+        onStage
+      }
+    })
+    flushSync()
+    await tick()
+
+    expect(modalRoot.textContent).not.toContain('Unstaged changes')
+    expect(findButton('Done')).toBeTruthy()
   })
 })
 
