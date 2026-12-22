@@ -1,4 +1,5 @@
 import sharpMipPresets from '../data/display-presets-sharp-mip.json' with { type: 'json' }
+import sharpMipArtwork from '../data/display-preview-frames-sharp-mip.json' with { type: 'json' }
 import { InfoValidationError } from './errors.js'
 
 export type DisplayRole = 'central' | 'peripheral'
@@ -116,6 +117,62 @@ export function getSharpMipDisplayCatalog(): DisplayCatalog {
 
 export function isDisplayPresetAvailable(preset: DisplayPreset): boolean {
   return preset.implemented !== false && preset.license.cleared
+}
+
+export type SharpMipPreviewFrame = Readonly<typeof sharpMipArtwork.frames[number]>
+
+export function getSharpMipPreviewFrame(assetId: string): SharpMipPreviewFrame | null {
+  return sharpMipArtwork.frames.find(frame => frame.id === assetId) ?? null
+}
+
+export function getSharpMipPresetPreviewFrames(
+  preset: DisplayPreset | null | undefined
+): SharpMipPreviewFrame[] {
+  if (!preset || !isDisplayPresetAvailable(preset)) return []
+  // Only the bundled catalog can associate a preset with local artwork.
+  const assets = sharpMipPresets.presets.find(entry => entry.id === preset.id)?.assets
+  if (!assets || assets.length !== preset.frameCount) return []
+  const frames: SharpMipPreviewFrame[] = []
+  for (const id of assets) {
+    const frame = getSharpMipPreviewFrame(id)
+    if (!frame) return []
+    frames.push(frame)
+  }
+  return frames
+}
+
+export function decodePreviewFramePath(
+  frame: SharpMipPreviewFrame,
+  orientation: DisplayOrientation
+): { width: number; height: number; path: string } {
+  const bytes = Uint8Array.from(atob(frame.dataBase64), char => char.charCodeAt(0))
+  const portrait = orientation === 'portrait'
+  const width = portrait ? frame.height : frame.width
+  const height = portrait ? frame.width : frame.height
+  const runs: string[] = []
+
+  // Scan output rows, reversing the portrait turn to read MSB-first source pixels.
+  function isInk(col: number, row: number): boolean {
+    const x = portrait ? frame.width - 1 - row : col
+    const y = portrait ? col : row
+    const byte = bytes[y * frame.stride + (x >> 3)]
+    return ((byte >> (7 - (x & 7))) & 1) === frame.inkBit
+  }
+
+  for (let row = 0; row < height; row++) {
+    let col = 0
+    while (col < width) {
+      if (!isInk(col, row)) {
+        col++
+        continue
+      }
+      const start = col++
+      while (col < width && isInk(col, row)) col++
+      const length = col - start
+      runs.push(`M${start} ${row}h${length}v1h-${length}z`)
+    }
+  }
+  return { width, height, path: runs.join('') }
 }
 
 export class DisplayCatalogValidationError extends Error {

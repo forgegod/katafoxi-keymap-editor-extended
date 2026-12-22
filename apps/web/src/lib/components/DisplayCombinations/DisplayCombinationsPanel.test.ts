@@ -2,6 +2,9 @@ import { flushSync, mount, tick, unmount } from 'svelte'
 import { fromStore, writable } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  decodePreviewFramePath,
+  getSharpMipDisplayCatalog,
+  getSharpMipPreviewFrame,
   validateDisplayCatalog,
   type DeclaredDisplayState,
   type DisplayCatalog,
@@ -13,6 +16,7 @@ import {
   type StagedDisplayConfig
 } from '../../display-combinations'
 import KeyboardLayout from '../Keyboard/KeyboardLayout.svelte'
+import SharpMipPreview from './SharpMipPreview.svelte'
 import panelCss from './DisplayCombinationsPanel.css?raw'
 import DisplayCombinationsPanel from './DisplayCombinationsPanel.svelte'
 
@@ -322,92 +326,145 @@ describe('DisplayCombinationsPanel', () => {
     expect(modalRoot.textContent).toContain('Slideshow Loop')
   })
 
-  it('animates urchin wave, slideshow, random boot, and bongo cat previews and supports Play/Pause', async () => {
+  function openBundledPreview(initialPeripheralPresetId: string) {
+    const catalog = getSharpMipDisplayCatalog()
     view = mount(DisplayCombinationsPanel, {
       target,
       props: {
-        catalog: makeCatalog(),
-        declared: makeDeclared(),
+        catalog,
+        declared: makeDeclared({ width_px: 160, height_px: 68 }),
         open: true,
-        initialCentralPresetId: 'bongo-cat',
-        initialPeripheralPresetId: 'urchin-wave'
+        initialPeripheralPresetId
       }
     })
     flushSync()
-    await tick()
+    return modalRoot.querySelector<HTMLElement>('.mip-preview[data-role="peripheral"]')!
+  }
 
-    const centralPreview = () => modalRoot.querySelector('.mip-preview[data-role="central"]')!
-    const peripheralPreview = () => modalRoot.querySelector('.mip-preview[data-role="peripheral"]')!
+  function advance(ms: number) {
+    vi.advanceTimersByTime(ms)
+    flushSync()
+  }
 
-    expect(centralPreview().getAttribute('data-preview-kind')).toBe('bongo_cat')
-    expect(peripheralPreview().getAttribute('data-preview-kind')).toBe('urchin')
-    expect(centralPreview().getAttribute('data-frame')).toBe('0')
+  function expectFrame(preview: HTMLElement, id: string, count: number) {
+    expect(preview.dataset.previewSource).toBe('extracted')
+    expect(preview.dataset.frameCount).toBe(String(count))
+    const path = preview.querySelector('path')!
+    expect(path.getAttribute('data-frame-asset')).toBe(id)
+    expect(path.getAttribute('shape-rendering')).toBe('crispEdges')
+    expect(path.parentElement?.getAttribute('transform')).toBe('translate(0, 20)')
+    expect(path.getAttribute('d')).toBe(decodePreviewFramePath(getSharpMipPreviewFrame(id)!, 'portrait').path)
+  }
 
-    // Change total duration to 1600ms (4 frames -> 400ms/frame on both animated previews).
-    const durationInput = modalRoot.querySelector<HTMLInputElement>(
-      '[aria-label="Total duration (ms)"]'
-    )!
-    durationInput.value = '1600'
-    durationInput.dispatchEvent(new Event('input', { bubbles: true }))
-    flushSync()
+  it('cycles boot art, switches to static pixels and applies polarity and rotation', () => {
+    const preview = openBundledPreview('random_boot_balloon_mountain')
+    const idle = modalRoot.querySelector('.mip-preview[data-role="central"]')!
+    expect(idle.getAttribute('data-preview-source')).toBe('idle')
+    expect(idle.textContent).toContain('CENTRAL')
+    expect(idle.textContent).toContain('L0')
+    expectFrame(preview, 'balloon', 2)
+    advance(600)
+    expectFrame(preview, 'mountain', 2)
+    advance(600)
+    expectFrame(preview, 'balloon', 2)
 
-    vi.advanceTimersByTime(400)
+    clickPreset('Mountain (Static)')
+    expectFrame(preview, 'mountain', 1)
+    findButton('Dark background').click()
     flushSync()
-    expect(centralPreview().getAttribute('data-frame')).toBe('1')
-    expect(centralPreview().getAttribute('aria-label')).toContain('TAP L')
-    expect(peripheralPreview().getAttribute('data-frame')).toBe('1')
-
-    // Pause stops playback.
-    findButton('Pause preview').click()
-    flushSync()
-    vi.advanceTimersByTime(2000)
-    flushSync()
-    expect(centralPreview().getAttribute('data-frame')).toBe('1')
-    expect(peripheralPreview().getAttribute('data-frame')).toBe('1')
-
-    // Slideshow (500ms total / 4 frames = 125ms/frame) and random boot (400ms / 3 = 133ms/frame).
-    clickPreset('Slideshow Loop')
-    expect(peripheralPreview().getAttribute('data-preview-kind')).toBe('slideshow')
-    expect(peripheralPreview().textContent).toContain('1/4')
-    findButton('Play preview').click()
-    flushSync()
-    vi.advanceTimersByTime(125)
-    flushSync()
-    expect(peripheralPreview().textContent).toContain('2/4')
-
-    clickPreset('Random Boot Set')
-    expect(peripheralPreview().getAttribute('data-preview-kind')).toBe('random_boot')
-    expect(peripheralPreview().textContent).toContain('BOOT')
-    vi.advanceTimersByTime(135)
-    flushSync()
-    expect(peripheralPreview().getAttribute('data-frame')).toBe('1')
+    expect(preview.dataset.inverted).toBe('true')
+    toggleRotation()
+    expect(preview.dataset.rotation).toBe('180')
+    expect(preview.querySelector('.is-rotated-180 path[data-frame-asset="mountain"]')).not.toBeNull()
+    clickPreset('Balloon (Static)')
+    advance(1200)
+    expectFrame(preview, 'balloon', 1)
+    expect(preview.dataset.playing).toBe('false')
   })
 
-  it('respects prefers-reduced-motion: reduce by starting paused', async () => {
-    stubMatchMedia(true)
-    view = mount(DisplayCombinationsPanel, {
-      target,
-      props: {
-        catalog: makeCatalog(),
-        declared: makeDeclared(),
-        open: true,
-        initialPeripheralPresetId: 'urchin-wave'
-      }
-    })
-    flushSync()
-    await tick()
+  it('plays all twelve Corro frames at 800 ms each, pauses and resumes', () => {
+    const preview = openBundledPreview('anim_urchin_loop')
+    expectFrame(preview, 'corro01', 12)
+    advance(799)
+    expectFrame(preview, 'corro01', 12)
+    advance(1)
+    expectFrame(preview, 'corro02', 12)
 
-    expect(modalRoot.textContent).toContain('Reduced motion is active')
-    const peripheral = modalRoot.querySelector('.mip-preview[data-role="peripheral"]')!
-    expect(peripheral.getAttribute('data-playing')).toBe('false')
-    vi.advanceTimersByTime(2000)
+    findButton('Pause preview').click()
     flushSync()
-    expect(peripheral.getAttribute('data-frame')).toBe('0')
-
-    // User can still explicitly press Play.
+    advance(1600)
+    expectFrame(preview, 'corro02', 12)
     findButton('Play preview').click()
     flushSync()
-    expect(peripheral.getAttribute('data-playing')).toBe('true')
+    for (let i = 3; i <= 12; i++) {
+      advance(800)
+      expectFrame(preview, `corro${String(i).padStart(2, '0')}`, 12)
+    }
+    advance(800)
+    expectFrame(preview, 'corro01', 12)
+    const duration = modalRoot.querySelector<HTMLInputElement>('[aria-label="Total duration (ms)"]')!
+    duration.value = '1200'
+    duration.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+    advance(100)
+    expectFrame(preview, 'corro02', 12)
+  })
+
+  it('starts paused for reduced motion and permits explicit playback', () => {
+    stubMatchMedia(true)
+    const preview = openBundledPreview('anim_urchin_loop')
+    expect(modalRoot.textContent).toContain('Reduced motion is active')
+    expect(preview.dataset.playing).toBe('false')
+    advance(2000)
+    expectFrame(preview, 'corro01', 12)
+    findButton('Play preview').click()
+    flushSync()
+    expect(preview.dataset.playing).toBe('true')
+    advance(800)
+    expectFrame(preview, 'corro02', 12)
+  })
+
+  it.each(['slideshow_hammerbeam', 'central_bongo_cat', 'urchin-wave'])(
+    'shows a static notice for %s without starting playback', id => {
+      const catalog = id === 'urchin-wave' ? makeCatalog() : getSharpMipDisplayCatalog()
+      const preset = catalog.presets.find(entry => entry.id === id)!
+      const notice = id === 'urchin-wave'
+        ? 'Preview unavailable'
+        : 'Preview unavailable — artwork clearance pending'
+      // The panel disables blocked cards. Exercise the renderer directly.
+      view = mount(SharpMipPreview, { target, props: { role: preset.role, preset, playing: true } })
+      flushSync()
+      const preview = target.querySelector<HTMLElement>('.mip-preview')!
+      expect(preview.dataset.previewSource).toBe('unavailable')
+      expect(preview.dataset.frameCount).toBe('1')
+      expect(preview.dataset.playing).toBe('false')
+      expect(preview.getAttribute('aria-label')).toContain(notice)
+      expect(preview.querySelector('.mip-caption-notice')?.textContent).toBe(notice)
+      expect(preview.querySelector('svg')?.textContent).toMatch(/Preview\s*unavailable/)
+      expect(preview.querySelector('svg')?.textContent).not.toMatch(/#1|RND|WPM|SLIDE/)
+      expect(preview.querySelector('path, circle, polygon, rect')).toBeNull()
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  )
+
+  it('does not imply pending clearance for an unimplemented cleared preset', () => {
+    const preset = { ...getSharpMipDisplayCatalog().presets[0], implemented: false }
+    view = mount(SharpMipPreview, { target, props: { role: preset.role, preset } })
+    flushSync()
+    expect(target.querySelector('.mip-caption-notice')?.textContent).toBe('Preview unavailable')
+    expect(target.querySelector('.mip-caption a')).toBeNull()
+  })
+
+  it('keeps the landscape bitmap at the native origin', () => {
+    const preset = getSharpMipDisplayCatalog().presets.find(entry => entry.id === 'static_balloon')!
+    view = mount(SharpMipPreview, {
+      target, props: { role: 'peripheral', preset, orientation: 'landscape' }
+    })
+    flushSync()
+    expect(target.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 160 68')
+    expect(target.querySelector('g')?.getAttribute('transform')).toBe('translate(0, 0)')
+    expect(target.querySelector('path')?.getAttribute('d'))
+      .toBe(decodePreviewFramePath(getSharpMipPreviewFrame('balloon')!, 'landscape').path)
   })
 
   function expectRotation(degrees: 0 | 180) {

@@ -1,6 +1,14 @@
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import artwork from '../data/display-preview-frames-sharp-mip.json' with { type: 'json' }
 import { describe, expect, it } from 'vitest'
 import {
+  decodePreviewFramePath,
   DisplayCatalogValidationError,
+  getSharpMipPresetPreviewFrames,
+  getSharpMipPreviewFrame,
   emitDisplayPresetKconfig,
   getSharpMipDisplayCatalog,
   isDisplayPresetAvailable,
@@ -34,6 +42,128 @@ describe('Sharp MiP catalog', () => {
     expect(isDisplayPresetAvailable(validateDisplayCatalog(input).presets[0]!)).toBe(false)
     first.implemented = 'yes'
     expect(() => validateDisplayCatalog(input)).toThrow(/implemented/)
+  })
+})
+
+describe('Sharp MIP preview artwork', () => {
+  const urchin = Array.from({ length: 12 }, (_, i) => `corro${String(i + 1).padStart(2, '0')}`)
+  const ids = ['balloon', 'mountain', ...urchin]
+  const catalog = getSharpMipDisplayCatalog()
+
+  it('ships the same MIT notice with the artwork and the web app', () => {
+    const notice = readFileSync(new URL('../data/sharp-mip-artwork-LICENSE.txt', import.meta.url))
+    const published = readFileSync(new URL('../../../apps/web/public/licenses/sharp-mip-artwork-LICENSE.txt', import.meta.url))
+    expect(published).toEqual(notice)
+    expect(notice.toString()).toContain('Permission is hereby granted')
+  })
+
+  it('bundles only reviewed frames with verifiable source and bitmap hashes', () => {
+    expect(artwork).toMatchObject({
+      sourceRepo: 'forgegod/keebart-zmk-config',
+      sourceCommit: 'bea2b8fc2b05ce69a01dcd34aa5df9fd9413a256',
+      spdx: 'MIT',
+      files: [
+        {
+          path: 'boards/shields/sharp_mip/widgets/art.c',
+          sha256: 'fc6e51c980e2e9bebcff61f492f67291a8abac49ebcb9b07b8e14922cfd97e97',
+          frameIds: ['balloon', 'mountain']
+        },
+        {
+          path: 'boards/shields/sharp_mip/widgets/art_urchin.c',
+          sha256: '428c841ae5a8e548bb51e6f843089031da7ae6d6a908c33dfe5ed2c645531a4b',
+          sourceFork: 'forgegod/GPeye-urchin-peripheral-animation',
+          pinnedRef: '8b79464acfa8bb4c668e53049ad28b57889f2fe1',
+          frameIds: urchin
+        }
+      ]
+    })
+    expect(artwork.frames.map(frame => frame.id)).toEqual(ids)
+    const hashes = artwork.frames.map(({ id, sha256 }) => `${id}:${sha256}`).sort().join('\n')
+    expect(createHash('sha256').update(hashes).digest('hex'))
+      .toBe('d1c8ed9ceacf0b285ec6b7ed36285b8c7b2d008e1a3807e37790aa969a2d62cd')
+    expect(JSON.stringify(artwork)).not.toMatch(/(?:https?|file|data|blob):/i)
+    for (const id of ids) {
+      const frame = getSharpMipPreviewFrame(id)!
+      expect(frame).toMatchObject({
+        id, width: 140, height: 68, stride: 18, format: 'lv_img_cf_indexed_1bit_msb',
+        inkBit: 0, portraitRotate: '90ccw'
+      })
+      const bytes = Buffer.from(frame.dataBase64, 'base64')
+      expect(bytes).toHaveLength(1224)
+      expect(createHash('sha256').update(bytes).digest('hex')).toBe(frame.sha256)
+    }
+    expect(getSharpMipPreviewFrame('corro13')).toBeNull()
+  })
+
+  it('resolves validated presets in firmware order and enforces both availability guards', () => {
+    expect(Object.fromEntries(catalog.presets.map(preset => [
+      preset.id, getSharpMipPresetPreviewFrames(preset).map(frame => frame.id)
+    ]))).toEqual({
+      random_boot_balloon_mountain: ['balloon', 'mountain'],
+      static_mountain: ['mountain'],
+      static_balloon: ['balloon'],
+      anim_urchin_loop: urchin,
+      slideshow_hammerbeam: [],
+      central_bongo_cat: []
+    })
+    const preset = catalog.presets[0]
+    for (const input of [
+      null, undefined, { ...preset, implemented: false },
+      { ...preset, license: { ...preset.license, cleared: false } },
+      { ...preset, id: 'unknown', previewFrames: ['balloon', 'mountain'] }
+    ]) expect(getSharpMipPresetPreviewFrames(input)).toEqual([])
+  })
+
+  it.each(['portrait', 'landscape'] as const)('maps every ink pixel into %s SVG runs', orientation => {
+    for (const frame of artwork.frames) {
+      const { width, height, path } = decodePreviewFramePath(frame, orientation)
+      const portrait = orientation === 'portrait'
+      expect([width, height]).toEqual(portrait ? [68, 140] : [140, 68])
+      const expected = new Uint8Array(width * height)
+      const bytes = Buffer.from(frame.dataBase64, 'base64')
+      for (let y = 0; y < 68; y++) {
+        for (let x = 0; x < 140; x++) {
+          const index = portrait ? (139 - x) * width + y : y * width + x
+          if (!(bytes[y * 18 + Math.floor(x / 8)] & (128 >> (x % 8)))) expected[index] = 1
+        }
+      }
+      const rendered = new Uint8Array(width * height)
+      expect(path).not.toBe('')
+      const remainder = path.replace(/M(\d+) (\d+)h([1-9]\d*)v1h-\3z/g, (_, x, y, length) => {
+        const start = Number(y) * width + Number(x)
+        rendered.fill(1, start, start + Number(length))
+        return ''
+      })
+      expect(remainder).toBe('')
+      expect(rendered).toEqual(expected)
+    }
+  })
+
+  it('preserves all four corners, a full row and blank rows through the 90° CCW turn', () => {
+    const bytes = Buffer.alloc(68 * 18, 0xff)
+    for (const y of [0, 67]) {
+      bytes[y * 18] = 0x7f // x = 0
+      bytes[y * 18 + 17] = 0xef // x = 139, before four padding bits
+    }
+    bytes.fill(0, 10 * 18, 11 * 18)
+    const frame = { ...artwork.frames[0], dataBase64: bytes.toString('base64') }
+    expect(decodePreviewFramePath(frame, 'landscape')).toEqual({
+      width: 140, height: 68,
+      path: 'M0 0h1v1h-1zM139 0h1v1h-1zM0 10h140v1h-140zM0 67h1v1h-1zM139 67h1v1h-1z'
+    })
+    // The full row becomes column 10. Only the first and last rows also contain corners.
+    expect(decodePreviewFramePath(frame, 'portrait')).toEqual({
+      width: 68, height: 140,
+      path: Array.from({ length: 140 }, (_, y) => {
+        const pixel = `M10 ${y}h1v1h-1z`
+        return y === 0 || y === 139 ? `M0 ${y}h1v1h-1z${pixel}M67 ${y}h1v1h-1z` : pixel
+      }).join('')
+    })
+  })
+
+  it.runIf(process.env.SHARP_MIP_SOURCE_DIR)('reproduces all files from the reviewed checkout', () => {
+    const script = fileURLToPath(new URL('../../../scripts/extract-sharp-mip-previews.mjs', import.meta.url))
+    execFileSync(process.execPath, [script, '--check'], { stdio: 'inherit' })
   })
 })
 

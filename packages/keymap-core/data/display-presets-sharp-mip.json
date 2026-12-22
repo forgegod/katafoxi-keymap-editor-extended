@@ -134,7 +134,7 @@
       "requiresLvgl": 8,
       "license": {
         "code": "MIT",
-        "artwork": "MIT (Copyright 2023 Collin Hodge, 2023 The ZMK Contributors, 2024 GPeye; see THIRD_PARTY_NOTICES.md)",
+        "artwork": "MIT (Copyright 2023 Collin Hodge, 2023 The ZMK Contributors, 2024 GPeye; see licenses/sharp-mip-artwork-LICENSE.txt)",
         "cleared": true
       }
     },

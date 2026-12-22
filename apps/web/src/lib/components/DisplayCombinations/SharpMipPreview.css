@@ -26,12 +26,13 @@
 }
 
 .mip-bezel {
-  box-sizing: border-box;
+  /* Keep the native pixel grid inside the padding and border. */
+  box-sizing: content-box;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 92px;
+  width: 68px;
   aspect-ratio: 68 / 160;
   padding: 6px;
   border-radius: 6px;
@@ -46,6 +47,7 @@
 }
 
 .mip-preview[data-compact='true'] .mip-bezel {
+  box-sizing: border-box;
   width: 100%;
   height: 100%;
   aspect-ratio: auto;
@@ -67,6 +69,11 @@
   background-size: 4px 4px;
   color: var(--mip-fg);
   transition: background-color 140ms ease, color 140ms ease;
+}
+
+.mip-preview[data-preview-source='extracted'] .mip-screen {
+  background-image: none;
+  border-radius: 0;
 }
 
 .mip-screen-inner {
@@ -127,6 +134,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 100%;
+}
+
+.mip-caption-notice,
+.mip-caption a {
+  font-size: var(--font-xs);
+  color: var(--text);
 }
 
 .mip-caption-meta {
