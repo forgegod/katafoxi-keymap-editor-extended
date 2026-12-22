@@ -127,6 +127,7 @@
   const canRotate180 = $derived(
     Boolean(catalog?.capability.rotation_supported.includes(180))
   )
+  const previewRotation = $derived(canRotate180 && rotate180 ? 180 : 0)
   const supportsDuration = $derived(
     selectedList.some(preset => presetSupportsDuration(preset))
   )
@@ -153,15 +154,22 @@
     selectedPeripheral && presetSupportsDuration(selectedPeripheral) ? previewDurationMs : undefined
   )
 
-  const seededKconfigState = $derived.by(() => {
+  interface KconfigState {
+    invertedVal?: boolean
+    rotateVal?: boolean
+    durationVal?: number
+    active: Set<string>
+  }
+
+  function readKconfig(lines: readonly string[], base?: KconfigState): KconfigState {
     const invSym = catalog?.kconfig.invertedSymbol ?? 'CONFIG_SHARP_MIP_WIDGET_INVERTED'
     const rotSym = catalog?.kconfig.rotate180Symbol ?? 'CONFIG_SHARP_MIP_ROTATE_180'
     const durSym = catalog?.kconfig.durationMsSymbol ?? 'CONFIG_SHARP_MIP_ART_DURATION_MS'
-    let invertedVal: boolean | undefined
-    let rotateVal: boolean | undefined
-    let durationVal: number | undefined
-    const active = new Set<string>()
-    for (const raw of staged?.lines ?? currentKconfigLines) {
+    let invertedVal = base?.invertedVal
+    let rotateVal = base?.rotateVal
+    let durationVal = base?.durationVal
+    const active = new Set(base?.active)
+    for (const raw of lines) {
       const trimmed = raw.trim()
       const notSet = /^#\s*(CONFIG_[A-Z0-9_]+)\s+is not set$/.exec(trimmed)
       if (notSet) {
@@ -195,10 +203,17 @@
       }
     }
     return { invertedVal, rotateVal, durationVal, active }
-  })
+  }
+
+  const baseKconfigState = $derived(readKconfig(currentKconfigLines))
+  const seededKconfigState = $derived(
+    stagedResult ? readKconfig(stagedResult.lines, baseKconfigState) : baseKconfigState
+  )
+  const effectiveDefaultRotate180 = $derived(
+    canRotate180 && (baseKconfigState.rotateVal ?? (declared?.rotation_deg === 180))
+  )
 
   let touchedInverted = $state(false)
-  let touchedRotate180 = $state(false)
 
   const previewConfig = $derived.by((): StagedDisplayConfig | null => {
     if (!catalog || !match.eligible || selectedList.length === 0) return null
@@ -211,7 +226,7 @@
             ? inverted
             : undefined,
         rotate180:
-          canRotate180 && (touchedRotate180 || seededKconfigState.rotateVal !== undefined)
+          canRotate180 && (baseKconfigState.rotateVal !== undefined || rotate180 !== effectiveDefaultRotate180)
             ? rotate180
             : undefined,
         durationMs: supportsDuration ? parsedDurationMs : undefined,
@@ -232,26 +247,29 @@
     !previewOnly && !stageBlocker && !saving && match.eligible && previewConfig !== null && !durationInputInvalid
   )
 
-  function effectiveDurationMs(cfg: StagedDisplayConfig): number | undefined {
-    if (cfg.options.durationMs !== undefined) return cfg.options.durationMs
-    const peripheral = match.compatiblePresets.find(p => p.id === cfg.peripheralPresetId)
-    const central = match.compatiblePresets.find(p => p.id === cfg.centralPresetId)
-    return peripheral?.defaultDurationMs ?? central?.defaultDurationMs
-  }
-
-  const unstagedChanges = $derived(stagedResult && (
-    durationInputInvalid || !previewConfig ||
-    previewConfig.centralPresetId !== stagedResult.centralPresetId ||
-    previewConfig.peripheralPresetId !== stagedResult.peripheralPresetId ||
-    previewConfig.options.inverted !== stagedResult.options.inverted ||
-    previewConfig.options.rotate180 !== stagedResult.options.rotate180 ||
-    effectiveDurationMs(previewConfig) !== effectiveDurationMs(stagedResult)
-  ))
+  const unstagedChanges = $derived.by(() => {
+    if (!stagedResult) return false
+    if (durationInputInvalid || !previewConfig) return true
+    // Compare emitted settings over the same .conf. A blank duration can emit a preset default.
+    const preview = readKconfig(previewConfig.lines, baseKconfigState)
+    return previewConfig.centralPresetId !== stagedResult.centralPresetId ||
+      previewConfig.peripheralPresetId !== stagedResult.peripheralPresetId ||
+      preview.invertedVal !== seededKconfigState.invertedVal ||
+      (preview.rotateVal ?? effectiveDefaultRotate180) !==
+        (seededKconfigState.rotateVal ?? effectiveDefaultRotate180) ||
+      preview.durationVal !== seededKconfigState.durationVal
+  })
 
   function seedDefaults() {
+    stagedResult = staged
     const compatible = match.compatiblePresets.filter(isDisplayPresetAvailable)
     function initial(role: 'central' | 'peripheral', id: string | null) {
       const presets = compatible.filter(p => p.role === role)
+      if (staged) {
+        // A staged role replaces the base choice. Null means "No change".
+        const stagedId = role === 'central' ? staged.centralPresetId : staged.peripheralPresetId
+        return presets.find(p => p.id === stagedId)?.id ?? null
+      }
       return presets.find(p => p.id === id)?.id ??
         presets.find(p => seededKconfigState.active.has(p.kconfigSymbol))?.id ??
         (role === 'peripheral' ? presets[0]?.id ?? null : null)
@@ -262,10 +280,7 @@
     centralPresetId = defaultCentral
     peripheralPresetId = defaultPeripheral
     touchedInverted = false
-    touchedRotate180 = false
-    rotate180 =
-      canRotate180 &&
-      (seededKconfigState.rotateVal ?? (declared?.rotation_deg === 180))
+    rotate180 = canRotate180 && (seededKconfigState.rotateVal ?? effectiveDefaultRotate180)
     inverted = seededKconfigState.invertedVal ?? false
     const presetWithDuration =
       compatible.find(p => p.id === defaultPeripheral && p.defaultDurationMs !== undefined) ??
@@ -273,12 +288,11 @@
     durationMsText = String(
       seededKconfigState.durationVal ??
         presetWithDuration?.defaultDurationMs ??
-        DEFAULT_DISPLAY_DURATION_MS
+        (staged ? '' : DEFAULT_DISPLAY_DURATION_MS)
     )
     const reduce = getReducedMotionPreference()
     reducedMotion = reduce
     playing = !reduce
-    stagedResult = staged
     stageError = ''
   }
 
@@ -385,8 +399,10 @@
             <span class="display-chip">
               {declared.width_px}x{declared.height_px} · {declared.driver} · {declared.orientation}
             </span>
-            {#if declared.rotation_deg !== undefined}
-              <span class="display-chip">{declared.rotation_deg}°</span>
+            {#if match.eligible || declared.rotation_deg !== undefined}
+              {@const usePreview = match.eligible &&
+                (declared.rotation_deg === undefined || declared.rotation_deg === 0 || declared.rotation_deg === 180)}
+              <span class="display-chip">{usePreview ? previewRotation : declared.rotation_deg}°</span>
             {/if}
           {:else}
             <span class="display-chip is-warn">No declared display</span>
@@ -541,7 +557,7 @@
                 preset={selectedCentral}
                 orientation="portrait"
                 inverted={Boolean(selectedCentral?.supportsInvert && inverted)}
-                rotationDeg={canRotate180 && rotate180 ? 180 : 0}
+                rotationDeg={previewRotation}
                 durationMs={centralPreviewDurationMs}
                 {playing}
               />
@@ -550,7 +566,7 @@
                 preset={selectedPeripheral}
                 orientation="portrait"
                 inverted={Boolean(selectedPeripheral?.supportsInvert && inverted)}
-                rotationDeg={canRotate180 && rotate180 ? 180 : 0}
+                rotationDeg={previewRotation}
                 durationMs={peripheralPreviewDurationMs}
                 {playing}
               />
@@ -575,9 +591,9 @@
               <Button
                 variant="outline"
                 aria-label="Rotate 180°"
-                aria-pressed={rotate180}
+                aria-pressed={canRotate180 ? rotate180 : false}
                 disabled={!canRotate180}
-                onclick={() => { rotate180 = !rotate180; touchedRotate180 = true }}
+                onclick={() => { rotate180 = !rotate180 }}
               >
                 180°
               </Button>

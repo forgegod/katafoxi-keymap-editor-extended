@@ -1,4 +1,5 @@
 import { flushSync, mount, tick, unmount } from 'svelte'
+import { fromStore, writable } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   validateDisplayCatalog,
@@ -6,8 +7,13 @@ import {
   type DisplayCatalog,
   type DisplaySlot
 } from '@keymap-editor/keymap-core'
-import { DISPLAY_REFLASH_NOTICE, type StagedDisplayConfig } from '../../display-combinations'
+import {
+  DISPLAY_REFLASH_NOTICE,
+  stageDisplayCombination,
+  type StagedDisplayConfig
+} from '../../display-combinations'
 import KeyboardLayout from '../Keyboard/KeyboardLayout.svelte'
+import panelCss from './DisplayCombinationsPanel.css?raw'
 import DisplayCombinationsPanel from './DisplayCombinationsPanel.svelte'
 
 vi.mock('../../context', async importOriginal => {
@@ -404,6 +410,226 @@ describe('DisplayCombinationsPanel', () => {
     expect(peripheral.getAttribute('data-playing')).toBe('true')
   })
 
+  function expectRotation(degrees: 0 | 180) {
+    expect(findButton('Rotate 180°').getAttribute('aria-pressed')).toBe(String(degrees === 180))
+    const previews = modalRoot.querySelectorAll('.mip-preview')
+    expect(previews).toHaveLength(2)
+    for (const preview of previews) {
+      expect(preview.getAttribute('data-rotation')).toBe(String(degrees))
+      expect(preview.querySelector('.mip-caption-meta')?.textContent?.trim().split(' ')[0])
+        .toBe(`${degrees}°`)
+    }
+    expect(modalRoot.querySelector('.display-header .display-chip:last-child')?.textContent)
+      .toBe(`${degrees}°`)
+  }
+
+  function rotationDiff() {
+    return [...modalRoot.querySelectorAll('.display-diff-line')]
+      .map(line => line.textContent)
+      .filter(line => line?.includes('CONFIG_SHARP_MIP_ROTATE_180'))
+  }
+
+  function toggleRotation() {
+    findButton('Rotate 180°').click()
+    flushSync()
+  }
+
+  it.each([180, 0] as const)('only stages an override while rotation differs from %i°', degrees => {
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog: makeCatalog(), declared: makeDeclared({ rotation_deg: degrees }), open: true,
+        currentKconfigLines: ['CONFIG_SHARP_MIP_RUNTIME_ART_SWITCH=y']
+      }
+    })
+    flushSync()
+    expectRotation(degrees)
+    expect(rotationDiff()).toEqual([])
+
+    toggleRotation()
+    expectRotation(degrees === 180 ? 0 : 180)
+    expect(rotationDiff()).toEqual([degrees === 180
+      ? '+ CONFIG_SHARP_MIP_ROTATE_180=n'
+      : '+ CONFIG_SHARP_MIP_ROTATE_180=y'])
+
+    toggleRotation()
+    expect(rotationDiff()).toEqual([])
+    expectRotation(degrees)
+  })
+
+  it.each([90, 270])('keeps the declared %i° badge for an eligible display', degrees => {
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog: makeCatalog({ rotation_supported: [0, 90, 180, 270] }),
+        declared: makeDeclared({ rotation_deg: degrees }), open: true
+      }
+    })
+    flushSync()
+    expect(modalRoot.querySelector('.display-header .display-chip:last-child')?.textContent)
+      .toBe(`${degrees}°`)
+  })
+
+  it('restores staged rotation on the same mount without a declared rotation', () => {
+    const staged = fromStore(writable<StagedDisplayConfig | null>(null))
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog: makeCatalog(), declared: makeDeclared({ rotation_deg: undefined }),
+        get staged() { return staged.current },
+        onStage: config => { staged.current = config }
+      }
+    })
+    flushSync()
+    findButton('Displays').click()
+    flushSync()
+    expectRotation(0)
+    toggleRotation()
+    findButton('Stage display config').click()
+    flushSync()
+    expectRotation(180)
+    toggleRotation()
+    expectRotation(0)
+    expect(modalRoot.textContent).toContain('Unstaged changes')
+
+    findButton('Cancel').click()
+    flushSync()
+    expect(modalRoot.querySelector('[role="dialog"]')).toBeNull()
+    findButton('Displays · Staged').click()
+    flushSync()
+    expectRotation(180)
+    expect(modalRoot.textContent).not.toContain('Unstaged changes')
+    expect(findButton('Done')).toBeTruthy()
+    toggleRotation()
+    expect(modalRoot.textContent).toContain('Unstaged changes')
+  })
+
+  it('reopens with staged No change despite an active central preset in the base .conf', () => {
+    const catalog = makeCatalog()
+    const currentKconfigLines = ['CONFIG_SHARP_MIP_PRESET_STATUS_STATIC=y']
+    const staged = stageDisplayCombination(catalog, {
+      centralPresetId: null, peripheralPresetId: 'urchin-wave', previousLines: currentKconfigLines
+    })
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: { catalog, declared: makeDeclared(), open: true, currentKconfigLines, staged }
+    })
+    flushSync()
+    expect(modalRoot.querySelector('[data-role-none="central"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(modalRoot.textContent).not.toContain('Unstaged changes')
+  })
+
+  it('uses explicit base settings omitted from a partial stage without reporting edits', () => {
+    const catalog = makeCatalog()
+    // An animation without a preset duration leaves the existing .conf duration alone.
+    delete catalog.presets.find(p => p.id === 'urchin-wave')!.defaultDurationMs
+    const currentKconfigLines = [
+      'CONFIG_SHARP_MIP_ROTATE_180=n',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=900',
+      'CONFIG_SHARP_MIP_PRESET_BOOT_RANDOM=y'
+    ]
+    const staged = stageDisplayCombination(catalog, {
+      peripheralPresetId: 'urchin-wave', previousLines: currentKconfigLines
+    })
+    expect(staged.lines).toEqual(['CONFIG_SHARP_MIP_PRESET_URCHIN_WAVE=y'])
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog, declared: makeDeclared({ rotation_deg: 180 }), open: true,
+        currentKconfigLines, staged
+      }
+    })
+    flushSync()
+    expectRotation(0)
+    expect(rotationDiff()).toEqual(['  CONFIG_SHARP_MIP_ROTATE_180=n'])
+    expect(findButton('Dark background').getAttribute('aria-pressed')).toBe('true')
+    expect(modalRoot.querySelector<HTMLInputElement>('.display-duration-field input')?.value).toBe('900')
+    expect(modalRoot.querySelector('.mip-preview[data-role="peripheral"]')?.getAttribute('data-preview-kind'))
+      .toBe('urchin')
+    expect(modalRoot.textContent).not.toContain('Unstaged changes')
+    expect(findButton('Done')).toBeTruthy()
+
+    toggleRotation()
+    expectRotation(180)
+    expect(rotationDiff()).toEqual(['- CONFIG_SHARP_MIP_ROTATE_180=n', '+ CONFIG_SHARP_MIP_ROTATE_180=y'])
+    expect(modalRoot.textContent).toContain('Unstaged changes')
+    toggleRotation()
+    expectRotation(0)
+    expect(rotationDiff()).toEqual(['  CONFIG_SHARP_MIP_ROTATE_180=n'])
+    expect(modalRoot.textContent).not.toContain('Unstaged changes')
+  })
+
+  it.each([
+    { base: undefined, override: false, expected: 180 },
+    { base: undefined, override: true, expected: 0 },
+    { base: 'CONFIG_SHARP_MIP_ROTATE_180=n', override: true, expected: 180 }
+  ] as const)('reopens a staged rotation of $expected° with base $base', ({ base, override, expected }) => {
+    const onStage = vi.fn<(staged: StagedDisplayConfig) => void>()
+    const props = {
+      catalog: makeCatalog(), declared: makeDeclared({ rotation_deg: 180 }), open: true,
+      currentKconfigLines: base ? [base] : [], onStage
+    }
+    view = mount(DisplayCombinationsPanel, { target, props })
+    flushSync()
+    if (override) toggleRotation()
+    findButton('Stage display config').click()
+    flushSync()
+    const staged = onStage.mock.calls[0][0]
+    expect(staged.options.rotate180).toBe(override ? expected === 180 : undefined)
+    if (!override) expect(staged.lines.join('\n')).not.toContain('CONFIG_SHARP_MIP_ROTATE_180')
+
+    unmount(view)
+    view = mount(DisplayCombinationsPanel, { target, props: { ...props, staged } })
+    flushSync()
+    expectRotation(expected)
+    expect(modalRoot.textContent).not.toContain('Unstaged changes')
+    expect(findButton('Done')).toBeTruthy()
+    toggleRotation()
+    expect(modalRoot.textContent).toContain('Unstaged changes')
+    toggleRotation()
+    expect(modalRoot.textContent).not.toContain('Unstaged changes')
+  })
+
+  it('treats a Kconfig unset comment as off and shows the emitted assignment in the diff', () => {
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog: makeCatalog(), declared: makeDeclared({ rotation_deg: 180 }), open: true,
+        currentKconfigLines: ['# CONFIG_SHARP_MIP_ROTATE_180 is not set']
+      }
+    })
+    flushSync()
+    expectRotation(0)
+    expect(rotationDiff()).toEqual(['+ CONFIG_SHARP_MIP_ROTATE_180=n'])
+    toggleRotation()
+    expectRotation(180)
+    expect(rotationDiff()).toEqual(['+ CONFIG_SHARP_MIP_ROTATE_180=y'])
+  })
+
+  it('disables rotation and ignores an explicit y when the catalog only supports 0°', () => {
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog: makeCatalog({ rotation_supported: [0] }), declared: makeDeclared(), open: true,
+        currentKconfigLines: ['CONFIG_SHARP_MIP_ROTATE_180=y']
+      }
+    })
+    flushSync()
+    expect(findButton('Rotate 180°').disabled).toBe(true)
+    expectRotation(0)
+    expect(rotationDiff()).toEqual([])
+  })
+
+  it('highlights pressed preview controls, including on hover', () => {
+    const selector = ".display-controls .ui-btn[aria-pressed='true']:not(:disabled)"
+    const css = panelCss.replace(/\s+/g, ' ')
+    const rule = css.split(selector + ' {')[1]?.split('}')[0] ?? ''
+    expect(rule).toContain('border-color: var(--accent)')
+    expect(rule).toContain('background: color-mix')
+    expect(css).toContain(selector + ':hover')
+  })
+
   it('toggles polarity and 180-degree rotation live and stages deterministic Kconfig diff', async () => {
     const onStage = vi.fn<(staged: StagedDisplayConfig) => void>()
     const onClose = vi.fn()
@@ -425,12 +651,13 @@ describe('DisplayCombinationsPanel', () => {
 
     const central = modalRoot.querySelector('.mip-preview[data-role="central"]')!
     // Explicit Kconfig =n wins over declared rotation_deg: 180.
-    expect(central.getAttribute('data-rotation')).toBe('0')
+    expectRotation(0)
+    expect(rotationDiff()).toEqual(['  CONFIG_SHARP_MIP_ROTATE_180=n'])
 
     // Toggle 180° rotation and dark background (invert) live.
-    findButton('Rotate 180°').click()
-    flushSync()
-    expect(central.getAttribute('data-rotation')).toBe('180')
+    toggleRotation()
+    expectRotation(180)
+    expect(rotationDiff()).toEqual(['- CONFIG_SHARP_MIP_ROTATE_180=n', '+ CONFIG_SHARP_MIP_ROTATE_180=y'])
     expect(central.querySelector('.is-rotated-180')).not.toBeNull()
 
     findButton('Dark background').click()
@@ -485,12 +712,38 @@ describe('DisplayCombinationsPanel', () => {
     expect(findButton('Stage display config').disabled).toBe(true)
   })
 
+  it('distinguishes a cleared duration from an explicit 1200 ms when no default exists', () => {
+    const catalog = makeCatalog()
+    delete catalog.presets.find(p => p.id === 'urchin-wave')!.defaultDurationMs
+    const staged = stageDisplayCombination(catalog, { peripheralPresetId: 'urchin-wave' })
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: { catalog, declared: makeDeclared(), open: true, staged }
+    })
+    flushSync()
+    const input = modalRoot.querySelector<HTMLInputElement>('[aria-label="Total duration (ms)"]')!
+    expect(input.value).toBe('')
+    expect(modalRoot.textContent).not.toContain('Unstaged changes')
+    input.value = '1200'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+    findButton('Stage display config').click()
+    flushSync()
+    expect(findButton('Done')).toBeTruthy()
+    input.value = ''
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+    expect(modalRoot.textContent).toContain('Unstaged changes')
+  })
+
   it('does not flag false unstaged changes when reopening after staging blank default duration', async () => {
     const onStage = vi.fn()
+    const currentKconfigLines = ['CONFIG_SHARP_MIP_ART_DURATION_MS=900']
     view = mount(DisplayCombinationsPanel, {
       target,
       props: {
         catalog: makeCatalog(),
+        currentKconfigLines,
         declared: makeDeclared(),
         open: true,
         initialPeripheralPresetId: 'urchin-wave',
@@ -512,6 +765,7 @@ describe('DisplayCombinationsPanel', () => {
     expect(onStage).toHaveBeenCalledTimes(1)
     const stagedCfg = onStage.mock.calls[0][0]
     expect(stagedCfg.options.durationMs).toBeUndefined()
+    expect(stagedCfg.lines).toContain('CONFIG_SHARP_MIP_ART_DURATION_MS=300')
 
     // Simulate closing and reopening with the staged config retained.
     unmount(view)
@@ -522,6 +776,7 @@ describe('DisplayCombinationsPanel', () => {
         declared: makeDeclared(),
         open: true,
         staged: stagedCfg,
+        currentKconfigLines,
         initialPeripheralPresetId: 'urchin-wave',
         onStage
       }
