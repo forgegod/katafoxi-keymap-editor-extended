@@ -80,13 +80,34 @@ describe('Sharp MiP central catalog', () => {
     expect(catalog.schemaVersion).toBe(1)
     expect(catalog.centralStyles).toEqual(sharpMipPresets.centralStyles)
     expect(catalog.centralAddons).toEqual(sharpMipPresets.centralAddons)
-    expect(catalog.centralStyles?.map(({ id, usesWpm, implemented }) => [id, usesWpm, implemented])).toEqual([
-      ['default', true, true], ['strata', false, false], ['gem', true, false],
-      ['battery', false, false], ['elemental', false, false], ['compact', true, false]
+    expect(catalog.centralStyles?.map(({ id, usesWpm, implemented, license }) =>
+      [id, usesWpm, implemented, license.cleared]
+    )).toEqual([
+      ['default', true, true, true],
+      ['strata', false, true, true],
+      ['gem', true, false, false],
+      ['battery', false, false, false],
+      ['elemental', false, false, false],
+      ['compact', true, true, true]
     ])
-    expect(catalog.centralAddons?.map(({ id, implemented, defaultEnabled }) => [id, implemented, defaultEnabled])).toEqual([
-      ['modifiers', false, false], ['hid_indicators', false, false], ['raw_hid_telemetry', false, false]
+    expect(catalog.centralAddons?.map(({ id, implemented, defaultEnabled, license }) =>
+      [id, implemented, defaultEnabled, license.cleared]
+    )).toEqual([
+      ['modifiers', true, false, true],
+      ['hid_indicators', true, false, true],
+      ['raw_hid_telemetry', false, false, true]
     ])
+    expect(strataStyle.options[0]).toMatchObject({
+      kconfigSymbol: 'CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND',
+      default: false
+    })
+    const elemental = catalog.centralStyles?.find(style => style.id === 'elemental')
+    expect(elemental?.options.find(option => option.id === 'capitalization')?.default).toBe(false)
+    expect(telemetry).toMatchObject({
+      sourceFork: 'forgegod/zzeneg-qmk-hid-host',
+      pinnedRef: 'fceaea1c81887fcb869662c7a62b065083166273',
+      license: { code: 'MIT (clean-room against MIT qmk-hid-host protocol)' }
+    })
     expect(telemetry.subOptions.map(option => option.kconfigSymbol)).toEqual(expect.arrayContaining([
       'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME',
       'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_VOLUME',
@@ -124,9 +145,9 @@ describe('Sharp MiP central catalog', () => {
     expect(isCentralStyleAvailable(defaultStyle)).toBe(true)
     expect(isCentralStyleAvailable({ ...defaultStyle, implemented: false })).toBe(false)
     expect(isCentralStyleAvailable({ ...defaultStyle, license: { ...defaultStyle.license, cleared: false } })).toBe(false)
-    expect(isCentralAddonAvailable(modifiers)).toBe(false)
-    expect(isCentralAddonAvailable({ ...modifiers, implemented: true })).toBe(true)
-    expect(isCentralAddonAvailable({ ...telemetry, implemented: true })).toBe(false)
+    expect(isCentralAddonAvailable(modifiers)).toBe(true)
+    expect(isCentralAddonAvailable(telemetry)).toBe(false)
+    expect(isCentralAddonAvailable({ ...modifiers, license: { ...modifiers.license, cleared: false } })).toBe(false)
     expect(isCentralAddonCompatible(defaultStyle, modifiers)).toBe(true)
     expect(isCentralAddonCompatible(strataStyle, modifiers)).toBe(false)
     expect(isCentralAddonCompatible(defaultStyle, { ...modifiers, compatibleStyles: [] })).toBe(false)
@@ -324,12 +345,13 @@ describe('Sharp MiP central catalog', () => {
   })
 
   it('rejects unavailable styles, unsupported transforms and unknown, incompatible, or unavailable add-ons', () => {
-    expect(() => emitCentralStyleKconfig(strataStyle)).toThrow(/style "strata" is unavailable/)
+    const gem = catalog.centralStyles!.find(style => style.id === 'gem')!
+    expect(() => emitCentralStyleKconfig(gem)).toThrow(/style "gem" is unavailable/)
     expect(() => emitCentralStyleKconfig({ ...defaultStyle, supportsInvert: false }, { inverted: true })).toThrow(/inversion/)
     expect(() => emitCentralStyleKconfig({ ...defaultStyle, supportsRotate180: false }, { rotate180: true })).toThrow(/rotation/)
     expect(() => emitCentralStyleKconfig(defaultStyle, { addonIds: ['missing'] })).toThrow(/Unknown central add-on/)
-    expect(() => emitCentralStyleKconfig({ ...strataStyle, implemented: true }, { addonIds: ['modifiers'] })).toThrow(/incompatible/)
-    expect(() => emitCentralStyleKconfig(defaultStyle, { addonIds: ['modifiers'] })).toThrow(/add-on "modifiers" is unavailable/)
+    expect(() => emitCentralStyleKconfig(strataStyle, { addonIds: ['modifiers'] })).toThrow(/incompatible/)
+    expect(() => emitCentralStyleKconfig(defaultStyle, { addonIds: [telemetry.id] })).toThrow(/add-on "raw_hid_telemetry" is unavailable/)
     expect(() => emitCentralStyleKconfig(defaultStyle, { addonOptions: { time: true } })).toThrow(/Unknown central add-on option/)
   })
 

@@ -35,13 +35,7 @@ describe('central status settings', () => {
   const initial = DEFAULT_CENTRAL_STYLE_SELECTION
 
   it('seeds an active central style from the .conf as an implicit selection', () => {
-    const bundled = getSharpMipDisplayCatalog()
-    const catalog = {
-      ...bundled,
-      centralStyles: bundled.centralStyles!.map(style =>
-        style.id === 'strata' ? { ...style, implemented: true } : style
-      )
-    }
+    const catalog = getSharpMipDisplayCatalog()
     const readSelection = (lines: string[]) =>
       seedCentralStyleSelection(catalog, readDisplayKconfigState(catalog, lines).active)
 
@@ -59,16 +53,24 @@ describe('central status settings', () => {
     const defaultStyle = styles.find(style => style.id === 'default')!
     expect(previewCentralStyleConfig(catalog, initial)).toBeNull()
     for (const style of styles) {
-      expect(centralStyleAvailability(style)).toBe(
-        style.id === 'default' ? 'Available' : style.id === 'strata' ? 'Pending firmware' : 'License pending'
-      )
-      if (style.id !== 'default') expect(selectCentralStyle(catalog, initial, style.id)).toBe(initial)
+      const available = ['default', 'strata', 'compact'].includes(style.id)
+      expect(centralStyleAvailability(style)).toBe(available ? 'Available' : 'License pending')
+      const selection = selectCentralStyle(catalog, initial, style.id)
+      if (available) {
+        expect(selection).toEqual({ ...initial, styleId: style.id, explicit: true })
+      } else {
+        expect(selection).toBe(initial)
+      }
     }
     for (const addon of catalog.centralAddons!) {
-      expect(centralAddonAvailability(defaultStyle, addon)).toBe(
-        addon.id === 'raw_hid_telemetry' ? 'License pending' : 'Pending firmware'
-      )
-      expect(toggleCentralAddon(catalog, initial, addon.id)).toBe(initial)
+      const pending = addon.id === 'raw_hid_telemetry'
+      expect(centralAddonAvailability(defaultStyle, addon)).toBe(pending ? 'Pending firmware' : 'Available')
+      const selection = toggleCentralAddon(catalog, initial, addon.id)
+      if (pending) {
+        expect(selection).toBe(initial)
+      } else {
+        expect(selection).toEqual({ ...initial, addonIds: [addon.id], explicit: true })
+      }
     }
     expect(previewCentralStyleConfig(catalog, selectCentralStyle(catalog, initial, 'default'))?.lines)
       .toEqual(['CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y'])
@@ -80,13 +82,13 @@ describe('central status settings', () => {
     const bundled = getSharpMipDisplayCatalog()
     const catalog = validateDisplayCatalog({
       ...bundled,
-      centralStyles: bundled.centralStyles!.map(style => ({
-        ...style, implemented: true, license: { ...style.license, cleared: true }
-      }))
+      centralStyles: bundled.centralStyles!.map(style =>
+        style.id === 'gem' ? { ...style, implemented: true, license: { ...style.license, cleared: true } } : style
+      )
     })
     const strata = catalog.centralStyles!.find(style => style.id === 'strata')!
     const gem = catalog.centralStyles!.find(style => style.id === 'gem')!
-    const strataSelection = setCentralOption(selectCentralStyle(catalog, initial, strata.id), strata.options[0], false)
+    const strataSelection = selectCentralStyle(catalog, initial, strata.id)
     const previous = ['CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y', 'CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y']
     expect(previewCentralStyleConfig(catalog, strataSelection, previous)?.diffLines).toEqual([
       { kind: 'remove', text: 'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y' },

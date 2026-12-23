@@ -279,23 +279,24 @@ describe('DisplayCombinationsPanel', () => {
     expect(centralStyleButton('Default').getAttribute('aria-pressed')).toBe('true')
     expect(centralStyleButton('Default').disabled).toBe(false)
     for (const [label, status] of [
-      ['Strata', 'Pending firmware'],
+      ['Strata', 'Available'],
       ['Gem', 'License pending'],
       ['Battery', 'License pending'],
       ['Elemental', 'License pending'],
-      ['Compact', 'License pending']
+      ['Compact', 'Available']
     ]) {
-      expect(centralStyleButton(label).disabled).toBe(true)
+      expect(centralStyleButton(label).disabled).toBe(status !== 'Available')
       expect(centralStyleButton(label).textContent).toContain(status)
-      selectStyle(label)
+      if (status !== 'Available') selectStyle(label)
     }
     for (const [label, status] of [
-      ['Modifiers', 'Pending firmware'],
-      ['HID locks', 'Pending firmware'],
-      ['Raw HID host telemetry', 'License pending']
+      ['Modifiers', 'Available'],
+      ['HID locks', 'Available'],
+      ['Raw HID host telemetry', 'Pending firmware']
     ]) {
       const input = centralInput(label)
-      expect(input.disabled).toBe(true)
+      expect(input.disabled).toBe(status !== 'Available')
+      expect(input.checked).toBe(false)
       expect(input.closest('label')?.textContent).toContain(status)
     }
     expect(modalRoot.textContent).toContain('docs/qmk-hid-host.md')
@@ -372,10 +373,13 @@ describe('DisplayCombinationsPanel', () => {
       expect(centralInput('Modifiers').disabled).toBe(true)
       expect(centralInput('Modifiers').closest('label')?.textContent).toContain('Incompatible with Strata')
       expect(centralInput('Raw HID host telemetry').checked).toBe(false)
-      centralInput('Base layer second from bottom').click()
+      const baseLayerSecond = centralInput('Base layer second from bottom')
+      expect(baseLayerSecond.checked).toBe(false)
+      expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND=n')
+      baseLayerSecond.click()
       flushSync()
       expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=y')
-      expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND=n')
+      expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND=y')
       expect(centralDiff()).not.toMatch(/STYLE_COMPACT|MODIFIERS|RAW_HID/)
 
       selectStyle('Gem')
