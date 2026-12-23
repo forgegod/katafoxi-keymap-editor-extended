@@ -8,6 +8,12 @@
       "default": true
     },
     {
+      "id": "corne_choc_pro",
+      "name": "Corne Choc Pro BT",
+      "blurb": "Split · displays replace four inner keys",
+      "repoUrl": "https://github.com/forgegod/keebart-zmk-config"
+    },
+    {
       "id": "glove80",
       "name": "Glove80",
       "blurb": "80-key split · contoured · commercial ZMK",
@@ -44,6 +50,13 @@
       "repoUrl": "https://github.com/Nicell/nice60"
     },
     {
+      "id": "piantor_pro_bt",
+      "name": "Piantor Pro BT",
+      "blurb": "42-key split · display sandbox",
+      "repoUrl": "https://github.com/forgegod/keebart-zmk-config",
+      "display": "pending_coords"
+    },
+    {
       "id": "planck",
       "name": "Planck",
       "blurb": "48-key unibody · ortholinear 4×12",
@@ -60,6 +73,12 @@
       "name": "Sofle",
       "blurb": "60-key split · dual encoders · 3×6 + numbers",
       "repoUrl": "https://github.com/josefadamcik/SofleKeyboard"
+    },
+    {
+      "id": "sofle_choc_pro",
+      "name": "Sofle Choc Pro BT",
+      "blurb": "60-key split · dual encoders",
+      "repoUrl": "https://github.com/forgegod/keebart-zmk-config"
     },
     {
       "id": "cradio",
