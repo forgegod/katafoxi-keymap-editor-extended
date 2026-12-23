@@ -84,11 +84,79 @@ export interface DisplayCatalogKconfig {
   rotate180Symbol?: string
 }
 
+export interface CentralAddonSubOption {
+  id: string
+  label: string
+  kconfigSymbol: string
+  type: 'bool' | 'int' | 'string'
+  default: boolean | number | string
+}
+
+export interface CentralStyleOption extends CentralAddonSubOption {
+  min?: number
+  max?: number
+}
+
+export interface CentralStylePreview {
+  assetPath: string
+  widthPx: number
+  heightPx: number
+  animated: boolean
+}
+
+export interface CentralStyleLicense extends DisplayPresetLicense {
+  fonts: string
+}
+
+export interface CentralStyle {
+  id: string
+  label: string
+  kconfigSymbol: string
+  implemented: boolean
+  usesWpm: boolean
+  compatibleAddons: string[]
+  options: CentralStyleOption[]
+  preview: CentralStylePreview
+  supportsInvert: boolean
+  supportsRotate180: boolean
+  reflashRequired: boolean
+  requiresLvgl: number
+  sourceFork: string | null
+  pinnedRef: string | null
+  license: CentralStyleLicense
+  notes?: string
+}
+
+export interface CentralAddonCompanionApp {
+  name: string
+  sourceFork: string
+  pinnedRef: string
+  license: string
+  docsPath: string
+}
+
+export interface CentralAddon {
+  id: string
+  label: string
+  kconfigSymbol: string
+  defaultEnabled: boolean
+  implemented: boolean
+  compatibleStyles: string[]
+  subOptions: CentralAddonSubOption[]
+  companionApp?: CentralAddonCompanionApp
+  sourceFork: string | null
+  pinnedRef: string | null
+  license: CentralStyleLicense
+  notes?: string
+}
+
 export interface DisplayCatalog {
   schemaVersion: 1
   capability: DisplayCapability
   kconfig: DisplayCatalogKconfig
   presets: DisplayPreset[]
+  centralStyles?: CentralStyle[]
+  centralAddons?: CentralAddon[]
 }
 
 export interface DisplayMatchResult {
@@ -117,6 +185,25 @@ export function getSharpMipDisplayCatalog(): DisplayCatalog {
 
 export function isDisplayPresetAvailable(preset: DisplayPreset): boolean {
   return preset.implemented !== false && preset.license.cleared
+}
+
+export function isCentralStyleAvailable(style: CentralStyle): boolean {
+  return style.implemented !== false && style.license.cleared
+}
+
+export function isCentralAddonAvailable(addon: CentralAddon): boolean {
+  return addon.implemented !== false && addon.license.cleared
+}
+
+export function isCentralAddonCompatible(style: CentralStyle, addon: CentralAddon): boolean {
+  return style.compatibleAddons.includes(addon.id) && addon.compatibleStyles.includes(style.id)
+}
+
+export function getCentralStylePreviewTransform(
+  rotationDeg: 0 | 180,
+  inverted: boolean
+): { transform: string; inverted: boolean } {
+  return { transform: `rotate(${rotationDeg} 34 80)`, inverted }
 }
 
 export type SharpMipPreviewFrame = Readonly<typeof sharpMipArtwork.frames[number]>
@@ -256,6 +343,184 @@ function isSafeRelativeAssetPath(value: string): boolean {
 
 function codeUnitSort(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
+}
+
+function requireCentral(condition: unknown, field: string, requirement: string): asserts condition {
+  if (!condition) throw new DisplayCatalogValidationError([`${field} ${requirement}`])
+}
+
+function readCentralString(value: unknown, field: string): string {
+  requireCentral(isNonEmptyString(value) && !containsRuntimeUrl(value), field, 'must be a non-empty local string')
+  return value
+}
+
+function readCentralPath(value: unknown, field: string): string {
+  const path = readCentralString(value, field)
+  requireCentral(isSafeRelativeAssetPath(path) && /^[a-z0-9._/-]+$/i.test(path), field, 'must be a safe relative asset path')
+  return path
+}
+
+function readCentralKconfigEntry(raw: Record<string, unknown>, path: string) {
+  const { id, label, kconfigSymbol } = raw
+  requireCentral(typeof id === 'string' && PRESET_ID_RE.test(id), `${path}.id`, 'must be a valid ID')
+  requireCentral(typeof kconfigSymbol === 'string' && KCONFIG_SYMBOL_RE.test(kconfigSymbol),
+    `${path}.kconfigSymbol`, 'must be a valid CONFIG_* symbol')
+  return { id, label: readCentralString(label, `${path}.label`), kconfigSymbol }
+}
+
+function readCentralMetadata(raw: Record<string, unknown>, path: string) {
+  const { implemented, license, sourceFork, pinnedRef, notes } = raw
+  requireCentral(typeof implemented === 'boolean', `${path}.implemented`, 'must be a boolean')
+  requireCentral(isPlainObject(license), `${path}.license`, 'must be an object')
+  requireCentral(typeof license.cleared === 'boolean', `${path}.license.cleared`, 'must be a boolean')
+  return {
+    ...readCentralKconfigEntry(raw, path),
+    implemented,
+    sourceFork: sourceFork === null ? null : readCentralString(sourceFork, `${path}.sourceFork`),
+    pinnedRef: pinnedRef === null ? null : readCentralString(pinnedRef, `${path}.pinnedRef`),
+    license: {
+      code: readCentralString(license.code, `${path}.license.code`),
+      fonts: readCentralString(license.fonts, `${path}.license.fonts`),
+      artwork: readCentralString(license.artwork, `${path}.license.artwork`),
+      cleared: license.cleared
+    },
+    ...(notes === undefined ? {} : { notes: readCentralString(notes, `${path}.notes`) })
+  }
+}
+
+function readCentralIds(value: unknown, path: string): string[] {
+  requireCentral(Array.isArray(value), path, 'must be an array of IDs')
+  const ids = Array.from(value, (id: unknown) => {
+    requireCentral(typeof id === 'string' && PRESET_ID_RE.test(id), path, 'must contain valid IDs')
+    return id
+  })
+  requireCentral(new Set(ids).size === ids.length, path, 'must contain unique IDs')
+  return ids
+}
+
+function readCentralEntries<T extends { id: string }>(
+  value: unknown,
+  path: string,
+  readEntry: (raw: Record<string, unknown>, path: string) => T
+): T[] {
+  requireCentral(Array.isArray(value), path, 'must be an array')
+  const seen = new Set<string>()
+  return Array.from(value, (raw: unknown, index) => {
+    const entryPath = `${path}[${index}]`
+    requireCentral(isPlainObject(raw), entryPath, 'must be an object')
+    const entry = readEntry(raw, entryPath)
+    requireCentral(!seen.has(entry.id), entryPath, `duplicates ID "${entry.id}"`)
+    seen.add(entry.id)
+    return entry
+  })
+}
+
+function isCentralOptionValue(
+  value: unknown,
+  type: CentralStyleOption['type'],
+  min?: number,
+  max?: number
+): value is CentralStyleOption['default'] {
+  switch (type) {
+    case 'bool': return typeof value === 'boolean'
+    case 'int':
+      return typeof value === 'number' && Number.isSafeInteger(value) &&
+        (min === undefined || value >= min) && (max === undefined || value <= max)
+    case 'string': return typeof value === 'string' && !/[\x00-\x1f\x7f]/.test(value)
+  }
+}
+
+function readCentralOption(raw: Record<string, unknown>, path: string, allowBounds: boolean): CentralStyleOption {
+  const { type, min, max } = raw
+  requireCentral(type === 'bool' || type === 'int' || type === 'string', `${path}.type`, 'must be bool, int, or string')
+  requireCentral(min === undefined || (allowBounds && type === 'int' && typeof min === 'number' && Number.isSafeInteger(min)),
+    `${path}.min`, 'requires a bounded integer option and an integer value')
+  requireCentral(max === undefined || (allowBounds && type === 'int' && typeof max === 'number' && Number.isSafeInteger(max)),
+    `${path}.max`, 'requires a bounded integer option and an integer value')
+  requireCentral(min === undefined || max === undefined || min <= max, `${path}.min`, 'must not exceed max')
+  requireCentral(isCentralOptionValue(raw.default, type, min, max),
+    `${path}.default`, 'must match the option type and bounds')
+  return {
+    ...readCentralKconfigEntry(raw, path),
+    type,
+    default: raw.default,
+    ...(min === undefined ? {} : { min }),
+    ...(max === undefined ? {} : { max })
+  }
+}
+
+function readCentralStyle(raw: Record<string, unknown>, path: string): CentralStyle {
+  const { usesWpm, supportsInvert, supportsRotate180, reflashRequired, requiresLvgl, preview } = raw
+  requireCentral(typeof usesWpm === 'boolean', `${path}.usesWpm`, 'must be a boolean')
+  requireCentral(typeof supportsInvert === 'boolean', `${path}.supportsInvert`, 'must be a boolean')
+  requireCentral(typeof supportsRotate180 === 'boolean', `${path}.supportsRotate180`, 'must be a boolean')
+  requireCentral(typeof reflashRequired === 'boolean', `${path}.reflashRequired`, 'must be a boolean')
+  requireCentral(typeof requiresLvgl === 'number' && isPositiveInt(requiresLvgl), `${path}.requiresLvgl`, 'must be a positive integer')
+  requireCentral(isPlainObject(preview), `${path}.preview`, 'must be an object')
+  const { widthPx, heightPx, animated } = preview
+  requireCentral(typeof widthPx === 'number' && isPositiveInt(widthPx), `${path}.preview.widthPx`, 'must be a positive integer')
+  requireCentral(typeof heightPx === 'number' && isPositiveInt(heightPx), `${path}.preview.heightPx`, 'must be a positive integer')
+  requireCentral(typeof animated === 'boolean', `${path}.preview.animated`, 'must be a boolean')
+  return {
+    ...readCentralMetadata(raw, path),
+    usesWpm,
+    compatibleAddons: readCentralIds(raw.compatibleAddons, `${path}.compatibleAddons`),
+    options: readCentralEntries(raw.options, `${path}.options`, (option, field) => readCentralOption(option, field, true)),
+    preview: {
+      assetPath: readCentralPath(preview.assetPath, `${path}.preview.assetPath`),
+      widthPx,
+      heightPx,
+      animated
+    },
+    supportsInvert,
+    supportsRotate180,
+    reflashRequired,
+    requiresLvgl
+  }
+}
+
+function readCentralAddon(raw: Record<string, unknown>, path: string): CentralAddon {
+  const { defaultEnabled, companionApp } = raw
+  requireCentral(typeof defaultEnabled === 'boolean', `${path}.defaultEnabled`, 'must be a boolean')
+  const addon: CentralAddon = {
+    ...readCentralMetadata(raw, path),
+    defaultEnabled,
+    compatibleStyles: readCentralIds(raw.compatibleStyles, `${path}.compatibleStyles`),
+    subOptions: readCentralEntries(raw.subOptions, `${path}.subOptions`, (option, field) => readCentralOption(option, field, false))
+  }
+  if (companionApp !== undefined) {
+    const field = `${path}.companionApp`
+    requireCentral(isPlainObject(companionApp), field, 'must be an object')
+    addon.companionApp = {
+      name: readCentralString(companionApp.name, `${field}.name`),
+      sourceFork: readCentralString(companionApp.sourceFork, `${field}.sourceFork`),
+      pinnedRef: readCentralString(companionApp.pinnedRef, `${field}.pinnedRef`),
+      license: readCentralString(companionApp.license, `${field}.license`),
+      docsPath: readCentralPath(companionApp.docsPath, `${field}.docsPath`)
+    }
+  }
+  return addon
+}
+
+function validateCentralCompatibility(styles: CentralStyle[], addons: CentralAddon[]): void {
+  const addonsById = new Map(addons.map(addon => [addon.id, addon]))
+  const stylesById = new Map(styles.map(style => [style.id, style]))
+  for (const style of styles) {
+    for (const id of style.compatibleAddons) {
+      const field = `centralStyles.${style.id}.compatibleAddons`
+      const addon = addonsById.get(id)
+      requireCentral(addon, field, `references unknown add-on "${id}"`)
+      requireCentral(isCentralAddonCompatible(style, addon), field, `has no reciprocal reference from "${id}"`)
+    }
+  }
+  for (const addon of addons) {
+    for (const id of addon.compatibleStyles) {
+      const field = `centralAddons.${addon.id}.compatibleStyles`
+      const style = stylesById.get(id)
+      requireCentral(style, field, `references unknown style "${id}"`)
+      requireCentral(isCentralAddonCompatible(style, addon), field, `has no reciprocal reference from "${id}"`)
+    }
+  }
 }
 
 /**
@@ -718,12 +983,22 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
     throw new DisplayCatalogValidationError(errors)
   }
 
-  return {
+  const catalog: DisplayCatalog = {
     schemaVersion: 1,
     capability: validatedCapability,
     kconfig: validatedKconfig,
     presets: validatedPresets
   }
+  if (input.centralStyles !== undefined) {
+    catalog.centralStyles = readCentralEntries(input.centralStyles, 'centralStyles', readCentralStyle)
+  }
+  if (input.centralAddons !== undefined) {
+    catalog.centralAddons = readCentralEntries(input.centralAddons, 'centralAddons', readCentralAddon)
+  }
+  if (catalog.centralStyles && catalog.centralAddons) {
+    validateCentralCompatibility(catalog.centralStyles, catalog.centralAddons)
+  }
+  return catalog
 }
 
 /**
@@ -905,5 +1180,77 @@ export function emitDisplayPresetKconfig(
     lines.push(`${rotate180Symbol}=n`)
   }
 
+  return lines.sort(codeUnitSort)
+}
+
+export interface EmitCentralStyleKconfigOptions {
+  addonIds?: string[]
+  styleOptions?: Record<string, boolean | number | string>
+  addonOptions?: Record<string, boolean | number | string>
+  inverted?: boolean
+  rotate180?: boolean
+}
+
+function emitCentralOptions(
+  definitions: CentralStyleOption[],
+  overrides: Record<string, CentralStyleOption['default']> = {},
+  context: string
+): string[] {
+  const byId = new Map(definitions.map(option => [option.id, option]))
+  if (byId.size !== definitions.length) throw new Error(`Ambiguous ${context} option IDs.`)
+  for (const id of Object.keys(overrides)) {
+    if (!byId.has(id)) throw new Error(`Unknown ${context} option "${id}".`)
+  }
+  return definitions.map(option => {
+    const value = hasOwn(overrides, option.id) ? overrides[option.id] : option.default
+    if (!isCentralOptionValue(value, option.type, option.min, option.max)) {
+      throw new Error(`Invalid value for ${context} option "${option.id}".`)
+    }
+    let encoded: string
+    if (typeof value === 'boolean') encoded = value ? 'y' : 'n'
+    else if (typeof value === 'number') encoded = String(value)
+    else encoded = `"${value.replace(/[\\"]/g, '\\$&')}"`
+    return `${option.kconfigSymbol}=${encoded}`
+  })
+}
+
+/**
+ * Emit the style choice explicitly, including the default style, and resolve
+ * selected add-ons against the bundled Sharp MiP catalog.
+ */
+export function emitCentralStyleKconfig(
+  style: CentralStyle,
+  options: EmitCentralStyleKconfigOptions = {}
+): string[] {
+  if (!isCentralStyleAvailable(style)) throw new Error(`Central style "${style.id}" is unavailable.`)
+
+  const catalog = getSharpMipDisplayCatalog()
+  const addons = [...new Set(options.addonIds)].map(id => {
+    const addon = catalog.centralAddons?.find(entry => entry.id === id)
+    if (!addon) throw new Error(`Unknown central add-on "${id}".`)
+    if (!isCentralAddonCompatible(style, addon)) {
+      throw new Error(`Central add-on "${id}" is incompatible with style "${style.id}".`)
+    }
+    if (!isCentralAddonAvailable(addon)) throw new Error(`Central add-on "${id}" is unavailable.`)
+    return addon
+  })
+  const lines = [
+    `${style.kconfigSymbol}=y`,
+    ...addons.map(addon => `${addon.kconfigSymbol}=y`),
+    ...emitCentralOptions(style.options, options.styleOptions, 'central style'),
+    ...emitCentralOptions(addons.flatMap(addon => addon.subOptions), options.addonOptions, 'central add-on')
+  ]
+
+  if (options.inverted !== undefined) {
+    if (!style.supportsInvert) throw new Error(`Central style "${style.id}" does not support inversion.`)
+    lines.push(`${catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL}=${options.inverted ? 'y' : 'n'}`)
+  }
+  if (options.rotate180 !== undefined) {
+    if (!style.supportsRotate180) throw new Error(`Central style "${style.id}" does not support 180-degree rotation.`)
+    lines.push(`${catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL}=${options.rotate180 ? 'y' : 'n'}`)
+  }
+
+  const symbols = new Set(lines.map(line => line.slice(0, line.indexOf('='))))
+  if (symbols.size !== lines.length) throw new Error('Central selection repeats a Kconfig symbol.')
   return lines.sort(codeUnitSort)
 }

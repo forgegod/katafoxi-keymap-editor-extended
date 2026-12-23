@@ -180,5 +180,364 @@
         "cleared": false
       }
     }
+  ],
+  "centralStyles": [
+    {
+      "id": "default",
+      "label": "Default",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT",
+      "implemented": true,
+      "usesWpm": true,
+      "compatibleAddons": [
+        "modifiers",
+        "hid_indicators",
+        "raw_hid_telemetry"
+      ],
+      "options": [],
+      "preview": {
+        "assetPath": "display-previews/central-default.svg",
+        "widthPx": 68,
+        "heightPx": 160,
+        "animated": false
+      },
+      "supportsInvert": true,
+      "supportsRotate180": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "sourceFork": null,
+      "pinnedRef": null,
+      "license": {
+        "code": "MIT (existing Sharp MIP widget)",
+        "fonts": "Existing LVGL Montserrat and Unscii",
+        "artwork": "Existing rendered shapes and LVGL symbol glyphs",
+        "cleared": true
+      },
+      "notes": "Current central screen with battery, output, layer, and WPM."
+    },
+    {
+      "id": "strata",
+      "label": "Strata",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA",
+      "implemented": false,
+      "usesWpm": false,
+      "compatibleAddons": [],
+      "options": [
+        {
+          "id": "base_layer_second",
+          "label": "Base layer second from bottom",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND",
+          "type": "bool",
+          "default": true
+        }
+      ],
+      "preview": {
+        "assetPath": "display-previews/central-strata.svg",
+        "widthPx": 68,
+        "heightPx": 160,
+        "animated": false
+      },
+      "supportsInvert": true,
+      "supportsRotate180": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "sourceFork": "forgegod/am-nice-view-strata",
+      "pinnedRef": "e7f18e2097600fa5d8226dd572cb869d703bf487",
+      "license": {
+        "code": "MIT",
+        "fonts": "None",
+        "artwork": "MIT (Strata originals and Pixelarticons USB icon)",
+        "cleared": true
+      },
+      "notes": "Pixel-drawn connection, profile, layer stack, and battery. Retain the Pixelarticons attribution."
+    },
+    {
+      "id": "gem",
+      "label": "Gem",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_GEM",
+      "implemented": false,
+      "usesWpm": true,
+      "compatibleAddons": [],
+      "options": [
+        {
+          "id": "wpm_fixed_range",
+          "label": "Fixed WPM range",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_GEM_WPM_FIXED_RANGE",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "id": "wpm_fixed_range_max",
+          "label": "Fixed WPM maximum",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_GEM_WPM_FIXED_RANGE_MAX",
+          "type": "int",
+          "default": 100
+        }
+      ],
+      "preview": {
+        "assetPath": "display-previews/central-gem.svg",
+        "widthPx": 68,
+        "heightPx": 160,
+        "animated": false
+      },
+      "supportsInvert": true,
+      "supportsRotate180": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "sourceFork": "forgegod/M165437-nice-view-gem",
+      "pinnedRef": "7794ebf7f75d7e16cb05240bcffe6c5a45ef5b44",
+      "license": {
+        "code": "MIT",
+        "fonts": "CC0-1.0 (Pixel Operator Mono conversion)",
+        "artwork": "TX-6-inspired bitmaps and Trixelized crystal lack verified redistribution grants",
+        "cleared": false
+      },
+      "notes": "Central WPM chart and gauge. Artwork requires clearance or original replacements."
+    },
+    {
+      "id": "battery",
+      "label": "Battery",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_BATTERY",
+      "implemented": false,
+      "usesWpm": false,
+      "compatibleAddons": [],
+      "options": [],
+      "preview": {
+        "assetPath": "display-previews/central-battery.svg",
+        "widthPx": 68,
+        "heightPx": 160,
+        "animated": false
+      },
+      "supportsInvert": true,
+      "supportsRotate180": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "sourceFork": "forgegod/infely-nice-view-battery",
+      "pinnedRef": "a9ebccd6309e21525577dc35fea4eb107bda7cd1",
+      "license": {
+        "code": "MIT",
+        "fonts": "CC0-1.0 (Pixel Operator Mono Bold conversion)",
+        "artwork": "Unverified battery and status bitmaps",
+        "cleared": false
+      },
+      "notes": "Large battery readout with layer and connection status. The fill and outline drawing code is MIT."
+    },
+    {
+      "id": "elemental",
+      "label": "Elemental",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_ELEMENTAL",
+      "implemented": false,
+      "usesWpm": false,
+      "compatibleAddons": [],
+      "options": [
+        {
+          "id": "background",
+          "label": "Show background",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_ELEMENTAL_BACKGROUND",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "id": "animation",
+          "label": "Animate background",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_ELEMENTAL_ANIMATION",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "id": "animation_frame_ms",
+          "label": "Background frame interval (ms)",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_ELEMENTAL_ANIMATION_FRAME_MS",
+          "type": "int",
+          "default": 250
+        },
+        {
+          "id": "capitalization",
+          "label": "Uppercase layer name",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_ELEMENTAL_CAPITALIZATION",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "id": "outline",
+          "label": "Outline layer name",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_ELEMENTAL_OUTLINE",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "id": "shadow",
+          "label": "Shadow behind layer name",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_ELEMENTAL_SHADOW",
+          "type": "bool",
+          "default": true
+        }
+      ],
+      "preview": {
+        "assetPath": "display-previews/central-elemental.svg",
+        "widthPx": 68,
+        "heightPx": 160,
+        "animated": true
+      },
+      "supportsInvert": true,
+      "supportsRotate180": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "sourceFork": "forgegod/kevinpastor-nice-view-elemental",
+      "pinnedRef": "69c2ecd56b0b870ddb94b79110ef5a2152ca4a3a",
+      "license": {
+        "code": "MIT",
+        "fonts": "Unverified custom PixelForge glyph tables and variants",
+        "artwork": "Unverified background frames and connectivity icons",
+        "cleared": false
+      },
+      "notes": "Large layer label and animated noise background. Custom fonts and images require clearance or replacements."
+    },
+    {
+      "id": "compact",
+      "label": "Compact",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT",
+      "implemented": false,
+      "usesWpm": true,
+      "compatibleAddons": [
+        "modifiers",
+        "hid_indicators",
+        "raw_hid_telemetry"
+      ],
+      "options": [],
+      "preview": {
+        "assetPath": "display-previews/central-compact.svg",
+        "widthPx": 68,
+        "heightPx": 160,
+        "animated": false
+      },
+      "supportsInvert": true,
+      "supportsRotate180": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "sourceFork": null,
+      "pinnedRef": null,
+      "license": {
+        "code": "Pending original implementation",
+        "fonts": "No third-party font selected",
+        "artwork": "Original artwork pending",
+        "cleared": false
+      },
+      "notes": "Keebart/display-presets is visual and UX inspiration only. Clearance awaits original Compact code and assets."
+    }
+  ],
+  "centralAddons": [
+    {
+      "id": "modifiers",
+      "label": "Modifiers",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_MODIFIERS",
+      "defaultEnabled": false,
+      "implemented": false,
+      "compatibleStyles": [
+        "default",
+        "compact"
+      ],
+      "subOptions": [],
+      "sourceFork": "forgegod/mctechnology17-zmk-nice-oled",
+      "pinnedRef": "84a98807fd97f8930859d1eb633966aaec17b72a",
+      "license": {
+        "code": "MIT (modifier state and event logic only)",
+        "fonts": "Existing LVGL 8 bundled fonts only",
+        "artwork": "None (text indicator scope)",
+        "cleared": true
+      },
+      "notes": "Use explicit modifier state. Excludes fork fonts, modifier bitmaps, Luna, and Bongo Cat."
+    },
+    {
+      "id": "hid_indicators",
+      "label": "HID Lock Indicators",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_HID_INDICATORS",
+      "defaultEnabled": false,
+      "implemented": false,
+      "compatibleStyles": [
+        "default",
+        "compact"
+      ],
+      "subOptions": [],
+      "sourceFork": "forgegod/mctechnology17-zmk-nice-oled",
+      "pinnedRef": "84a98807fd97f8930859d1eb633966aaec17b72a",
+      "license": {
+        "code": "MIT (lock state and event logic only)",
+        "fonts": "Existing LVGL 8 bundled fonts only",
+        "artwork": "None (text indicator scope)",
+        "cleared": true
+      },
+      "notes": "Uses Caps Lock, Num Lock, and Scroll Lock state. Requires an original text renderer."
+    },
+    {
+      "id": "raw_hid_telemetry",
+      "label": "Raw HID Telemetry",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_RAW_HID",
+      "defaultEnabled": false,
+      "implemented": false,
+      "compatibleStyles": [
+        "default",
+        "compact"
+      ],
+      "subOptions": [
+        {
+          "id": "time",
+          "label": "Show host time",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "id": "volume",
+          "label": "Show host volume",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_RAW_HID_VOLUME",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "id": "layout",
+          "label": "Show host input layout",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUT",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "id": "layouts",
+          "label": "Host input layout names",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS",
+          "type": "string",
+          "default": "DE,US,LA,AB"
+        },
+        {
+          "id": "weather",
+          "label": "Show host weather",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_RAW_HID_WEATHER",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "id": "media",
+          "label": "Show host media",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_RAW_HID_MEDIA",
+          "type": "bool",
+          "default": false
+        }
+      ],
+      "companionApp": {
+        "name": "qmk-hid-host",
+        "sourceFork": "forgegod/zzeneg-qmk-hid-host",
+        "pinnedRef": "fceaea1c81887fcb869662c7a62b065083166273",
+        "license": "MIT",
+        "docsPath": "docs/qmk-hid-host.md"
+      },
+      "sourceFork": "forgegod/mctechnology17-zmk-nice-oled",
+      "pinnedRef": "84a98807fd97f8930859d1eb633966aaec17b72a",
+      "license": {
+        "code": "Uncleared firmware port with missing file notices",
+        "fonts": "Existing LVGL 8 bundled fonts only",
+        "artwork": "None in planned text telemetry",
+        "cleared": false
+      },
+      "notes": "The host protocol is verified. Firmware reuse is blocked by cited upstream ports and missing license headers."
+    }
   ]
 }

@@ -1,0 +1,22 @@
+<svg xmlns="http:&#47;&#47;www.w3.org/2000/svg" width="68" height="160" viewBox="0 0 68 160" shape-rendering="crispEdges">
+  <title>Battery central status</title>
+  <desc>Connection first, a large graphic battery and percentage, then the active layer and Bluetooth profiles.</desc>
+  <rect x="0" y="0" width="68" height="160" fill="#000000"/>
+  <path fill="#ffffff" d="M22 7h2v2h-2zM26 7h2v2h-2zM22 9h2v2h-2zM26 9h2v2h-2zM22 11h2v2h-2zM26 11h2v2h-2zM22 13h2v2h-2zM26 13h2v2h-2zM22 15h2v2h-2zM24 15h2v2h-2zM26 15h2v2h-2zM30 7h2v2h-2zM32 7h2v2h-2zM34 7h2v2h-2zM30 9h2v2h-2zM30 11h2v2h-2zM32 11h2v2h-2zM34 11h2v2h-2zM34 13h2v2h-2zM30 15h2v2h-2zM32 15h2v2h-2zM34 15h2v2h-2zM38 7h2v2h-2zM40 7h2v2h-2zM38 9h2v2h-2zM42 9h2v2h-2zM38 11h2v2h-2zM40 11h2v2h-2zM38 13h2v2h-2zM42 13h2v2h-2zM38 15h2v2h-2zM40 15h2v2h-2z"/>
+  <rect x="0" y="29" width="68" height="1" fill="#ffffff"/>
+  <rect x="4" y="44" width="55" height="31" fill="#ffffff"/>
+  <rect x="5" y="45" width="53" height="29" fill="#000000"/>
+  <rect x="59" y="53" width="5" height="13" fill="#ffffff"/>
+  <rect x="7" y="47" width="38" height="25" fill="#ffffff"/>
+  <rect x="12" y="49" width="39" height="20" fill="#ffffff"/>
+  <rect x="13" y="50" width="37" height="18" fill="#000000"/>
+  <path fill="#ffffff" d="M16 52h3v3h-3zM19 52h3v3h-3zM22 52h3v3h-3zM22 55h3v3h-3zM22 58h3v3h-3zM22 61h3v3h-3zM22 64h3v3h-3zM28 52h3v3h-3zM31 52h3v3h-3zM34 52h3v3h-3zM28 55h3v3h-3zM28 58h3v3h-3zM31 58h3v3h-3zM34 58h3v3h-3zM28 61h3v3h-3zM34 61h3v3h-3zM28 64h3v3h-3zM31 64h3v3h-3zM34 64h3v3h-3zM40 52h3v3h-3zM46 52h3v3h-3zM46 55h3v3h-3zM43 58h3v3h-3zM40 61h3v3h-3zM40 64h3v3h-3zM46 64h3v3h-3z"/>
+  <path fill="#ffffff" d="M33 82h8v1h-8zM33 83h7v1h-7zM32 84h7v1h-7zM31 85h7v1h-7zM31 86h6v1h-6zM30 87h7v1h-7zM29 88h7v1h-7zM29 89h12v1h-12zM28 90h12v1h-12zM32 91h7v1h-7zM32 92h5v1h-5zM32 93h4v1h-4zM31 94h4v1h-4zM31 95h3v1h-3zM30 96h3v1h-3zM30 97h2v1h-2zM29 98h2v1h-2z"/>
+  <rect x="0" y="107" width="68" height="1" fill="#ffffff"/>
+  <path fill="#ffffff" d="M11 115h3v3h-3zM14 115h3v3h-3zM11 118h3v3h-3zM17 118h3v3h-3zM11 121h3v3h-3zM14 121h3v3h-3zM11 124h3v3h-3zM17 124h3v3h-3zM11 127h3v3h-3zM14 127h3v3h-3zM26 115h3v3h-3zM23 118h3v3h-3zM29 118h3v3h-3zM23 121h3v3h-3zM26 121h3v3h-3zM29 121h3v3h-3zM23 124h3v3h-3zM29 124h3v3h-3zM23 127h3v3h-3zM29 127h3v3h-3zM35 115h3v3h-3zM38 115h3v3h-3zM41 115h3v3h-3zM35 118h3v3h-3zM35 121h3v3h-3zM38 121h3v3h-3zM41 121h3v3h-3zM41 124h3v3h-3zM35 127h3v3h-3zM38 127h3v3h-3zM41 127h3v3h-3zM47 115h3v3h-3zM50 115h3v3h-3zM53 115h3v3h-3zM47 118h3v3h-3zM47 121h3v3h-3zM50 121h3v3h-3zM47 124h3v3h-3zM47 127h3v3h-3zM50 127h3v3h-3zM53 127h3v3h-3z"/>
+  <path fill="#ffffff" d="M8 141h4v1h-4zM7 142h6v1h-6zM6 143h8v1h-8zM6 144h8v1h-8zM6 145h8v1h-8zM6 146h8v1h-8zM7 147h7v1h-7zM8 148h5v1h-5z"/>
+  <path fill="#ffffff" d="M20 141h4v1h-4zM19 142h2v1h-2zM24 142h1v1h-1zM18 143h2v1h-2zM25 143h1v1h-1zM18 144h1v1h-1zM25 144h1v1h-1zM18 145h1v1h-1zM25 145h1v1h-1zM18 146h1v1h-1zM25 146h1v1h-1zM19 147h1v1h-1zM24 147h1v1h-1zM20 148h4v1h-4z"/>
+  <path fill="#ffffff" d="M32 141h4v1h-4zM31 142h2v1h-2zM36 142h1v1h-1zM30 143h2v1h-2zM37 143h1v1h-1zM30 144h1v1h-1zM37 144h1v1h-1zM30 145h1v1h-1zM37 145h1v1h-1zM30 146h1v1h-1zM37 146h1v1h-1zM31 147h1v1h-1zM36 147h1v1h-1zM32 148h4v1h-4z"/>
+  <path fill="#ffffff" d="M44 141h4v1h-4zM43 142h2v1h-2zM48 142h1v1h-1zM42 143h2v1h-2zM49 143h1v1h-1zM42 144h1v1h-1zM49 144h1v1h-1zM42 145h1v1h-1zM49 145h1v1h-1zM42 146h1v1h-1zM49 146h1v1h-1zM43 147h1v1h-1zM48 147h1v1h-1zM44 148h4v1h-4z"/>
+  <path fill="#ffffff" d="M56 141h4v1h-4zM55 142h2v1h-2zM60 142h1v1h-1zM54 143h2v1h-2zM61 143h1v1h-1zM54 144h1v1h-1zM61 144h1v1h-1zM54 145h1v1h-1zM61 145h1v1h-1zM54 146h1v1h-1zM61 146h1v1h-1zM55 147h1v1h-1zM60 147h1v1h-1zM56 148h4v1h-4z"/>
+</svg>

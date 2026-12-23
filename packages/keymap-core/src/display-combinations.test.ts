@@ -3,19 +3,26 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import artwork from '../data/display-preview-frames-sharp-mip.json' with { type: 'json' }
+import sharpMipPresets from '../data/display-presets-sharp-mip.json' with { type: 'json' }
 import { describe, expect, it } from 'vitest'
 import {
   decodePreviewFramePath,
   DisplayCatalogValidationError,
+  emitCentralStyleKconfig,
+  getCentralStylePreviewTransform,
   getSharpMipPresetPreviewFrames,
   getSharpMipPreviewFrame,
   emitDisplayPresetKconfig,
   getSharpMipDisplayCatalog,
+  isCentralAddonAvailable,
+  isCentralAddonCompatible,
+  isCentralStyleAvailable,
   isDisplayPresetAvailable,
   InfoValidationError,
   matchDisplayCatalog,
   parseDisplaySlotsFromInfoJson,
   validateDisplayCatalog,
+  type CentralStyle,
   type DeclaredDisplayState,
   type DisplayCatalog
 } from './index.js'
@@ -43,6 +50,247 @@ describe('Sharp MiP catalog', () => {
     first.implemented = 'yes'
     expect(() => validateDisplayCatalog(input)).toThrow(/implemented/)
   })
+})
+
+function makeCentralCatalogInput() {
+  const { centralStyles, centralAddons } = sharpMipPresets
+  return { ...makeCatalogInput(), centralStyles: structuredClone(centralStyles), centralAddons: structuredClone(centralAddons) }
+}
+
+describe('Sharp MiP central catalog', () => {
+  const catalog = getSharpMipDisplayCatalog()
+  const defaultStyle = catalog.centralStyles![0]!
+  const strataStyle = catalog.centralStyles![1]!
+  const modifiers = catalog.centralAddons![0]!
+  const telemetry = catalog.centralAddons![2]!
+
+  it('validates all bundled styles and add-ons and keeps Bongo Cat disabled', () => {
+    expect(catalog.schemaVersion).toBe(1)
+    expect(catalog.centralStyles).toEqual(sharpMipPresets.centralStyles)
+    expect(catalog.centralAddons).toEqual(sharpMipPresets.centralAddons)
+    expect(catalog.centralStyles?.map(({ id, usesWpm, implemented }) => [id, usesWpm, implemented])).toEqual([
+      ['default', true, true], ['strata', false, false], ['gem', true, false],
+      ['battery', false, false], ['elemental', false, false], ['compact', true, false]
+    ])
+    expect(catalog.centralAddons?.map(({ id, implemented, defaultEnabled }) => [id, implemented, defaultEnabled])).toEqual([
+      ['modifiers', false, false], ['hid_indicators', false, false], ['raw_hid_telemetry', false, false]
+    ])
+    expect(telemetry.subOptions.map(option => option.kconfigSymbol)).toEqual(expect.arrayContaining([
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME',
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_VOLUME',
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUT',
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS'
+    ]))
+    expect(telemetry.companionApp).toMatchObject({
+      sourceFork: 'forgegod/zzeneg-qmk-hid-host',
+      docsPath: 'docs/qmk-hid-host.md',
+      license: 'MIT'
+    })
+    const bongoCat = catalog.presets.find(preset => preset.id === 'central_bongo_cat')!
+    expect(bongoCat).toMatchObject({ implemented: false, license: { cleared: false } })
+    expect(isDisplayPresetAvailable(bongoCat)).toBe(false)
+  })
+
+  it('accepts either optional array on its own and preserves existing presets', () => {
+    const { centralStyles, centralAddons, ...legacy } = makeCentralCatalogInput()
+    const before = validateDisplayCatalog(legacy)
+    expect(before).not.toHaveProperty('centralStyles')
+    expect(before).not.toHaveProperty('centralAddons')
+    expect(validateDisplayCatalog({ ...legacy, centralStyles })).toEqual({ ...before, centralStyles })
+    expect(validateDisplayCatalog({ ...legacy, centralAddons })).toEqual({ ...before, centralAddons })
+  })
+
+  it('checks implementation and license separately from compatibility', () => {
+    expect(isCentralStyleAvailable(defaultStyle)).toBe(true)
+    expect(isCentralStyleAvailable({ ...defaultStyle, implemented: false })).toBe(false)
+    expect(isCentralStyleAvailable({ ...defaultStyle, license: { ...defaultStyle.license, cleared: false } })).toBe(false)
+    expect(isCentralAddonAvailable(modifiers)).toBe(false)
+    expect(isCentralAddonAvailable({ ...modifiers, implemented: true })).toBe(true)
+    expect(isCentralAddonAvailable({ ...telemetry, implemented: true })).toBe(false)
+    expect(isCentralAddonCompatible(defaultStyle, modifiers)).toBe(true)
+    expect(isCentralAddonCompatible(strataStyle, modifiers)).toBe(false)
+    expect(isCentralAddonCompatible(defaultStyle, { ...modifiers, compatibleStyles: [] })).toBe(false)
+    expect(isCentralAddonCompatible({ ...defaultStyle, compatibleAddons: [] }, modifiers)).toBe(false)
+  })
+
+  it.each(['centralStyles', 'centralAddons'] as const)('rejects duplicate IDs in %s', key => {
+    const input = makeCentralCatalogInput()
+    Object.assign(input[key][1]!, { id: input[key][0]!.id })
+    expect(() => validateDisplayCatalog(input)).toThrow(new RegExp(`${key}.*duplicates ID`))
+  })
+
+  it.each([
+    ['https://cdn.example.invalid/preview.svg'],
+    ['//cdn.example.invalid/preview.svg'],
+    ['file:preview.svg'],
+    ['/display-previews/central-default.svg'],
+    ['display-previews/../central-default.svg'],
+    ['display-previews/%2e%2e/central-default.svg'],
+    ['display-previews\\central-default.svg'],
+    [' display-previews/central-default.svg']
+  ])('rejects unsafe preview path %s', assetPath => {
+    const input = makeCentralCatalogInput()
+    input.centralStyles[0]!.preview.assetPath = assetPath
+    expect(() => validateDisplayCatalog(input)).toThrow(/preview\.assetPath/)
+  })
+
+  it.each([
+    ['style', input => input.centralStyles[0]!],
+    ['add-on', input => input.centralAddons[0]!],
+    ['style option', input => input.centralStyles[1]!.options[0]!],
+    ['add-on sub-option', input => input.centralAddons[2]!.subOptions[0]!]
+  ] satisfies [string, (input: ReturnType<typeof makeCentralCatalogInput>) => object][])(
+    'rejects invalid %s Kconfig symbols',
+    (_kind, select) => {
+      const input = makeCentralCatalogInput()
+      Object.assign(select(input), { kconfigSymbol: 'CONFIG_bad=1' })
+      expect(() => validateDisplayCatalog(input)).toThrow(/kconfigSymbol.*CONFIG_\*/)
+    }
+  )
+
+  it('rejects malformed entries, license details, preview metadata, and companion paths', () => {
+    const input = makeCentralCatalogInput()
+    expect(() => validateDisplayCatalog({ ...input, centralAddons: null })).toThrow(/centralAddons must be an array/)
+    const preview = input.centralStyles[0]!.preview
+    Object.assign(preview, { widthPx: 0 })
+    expect(() => validateDisplayCatalog(input)).toThrow(/preview\.widthPx/)
+    Object.assign(preview, { widthPx: 68, heightPx: 1.5 })
+    expect(() => validateDisplayCatalog(input)).toThrow(/preview\.heightPx/)
+    Object.assign(preview, { heightPx: 160, animated: 'yes' })
+    expect(() => validateDisplayCatalog(input)).toThrow(/preview\.animated/)
+    Object.assign(preview, { animated: false })
+    const license = input.centralStyles[0]!.license
+    Object.assign(license, { fonts: '' })
+    expect(() => validateDisplayCatalog(input)).toThrow(/license\.fonts/)
+    Object.assign(license, { fonts: 'None', cleared: 'yes' })
+    expect(() => validateDisplayCatalog(input)).toThrow(/license\.cleared/)
+    Object.assign(license, { cleared: true })
+    Object.assign(input.centralAddons[2]!.companionApp!, { docsPath: '../external.md' })
+    expect(() => validateDisplayCatalog(input)).toThrow(/companionApp\.docsPath/)
+  })
+
+  it('rejects unknown compatibility IDs in both directions and one-sided compatibility', () => {
+    const input = makeCentralCatalogInput()
+    const style = input.centralStyles[0]!
+    const addon = input.centralAddons[0]!
+    style.compatibleAddons.push('missing')
+    expect(() => validateDisplayCatalog(input)).toThrow(/compatibleAddons.*unknown add-on "missing"/)
+    style.compatibleAddons.pop()
+    addon.compatibleStyles.push('missing')
+    expect(() => validateDisplayCatalog(input)).toThrow(/compatibleStyles.*unknown style "missing"/)
+    addon.compatibleStyles.pop()
+    addon.compatibleStyles.shift()
+    expect(() => validateDisplayCatalog(input)).toThrow(/compatibleAddons.*no reciprocal reference/)
+  })
+
+  it.each([
+    [{ min: 101 }, /\.default/],
+    [{ max: 99 }, /\.default/],
+    [{ min: 110, max: 100 }, /\.min/],
+    [{ min: 1.5 }, /\.min/],
+    [{ max: '100' }, /\.max/],
+    [{ default: 10.5 }, /\.default/],
+    [{ default: '100' }, /\.default/],
+    [{ type: 'bool', default: true, min: 0 }, /\.min/]
+  ])('rejects invalid option bounds or defaults %j', (overrides, error) => {
+    const input = makeCentralCatalogInput()
+    Object.assign(input.centralStyles[2]!.options[1]!, overrides)
+    expect(() => validateDisplayCatalog(input)).toThrow(error)
+  })
+
+  it('accepts integer defaults at either bound and rejects duplicate option IDs', () => {
+    const input = makeCentralCatalogInput()
+    const options = input.centralStyles[2]!.options
+    Object.assign(options[1]!, { min: 100, max: 100 })
+    expect(validateDisplayCatalog(input).centralStyles![2]!.options[1]).toMatchObject({
+      min: 100, max: 100, default: 100
+    })
+    options.push({ ...options[1]! })
+    expect(() => validateDisplayCatalog(input)).toThrow(/options.*duplicates ID/)
+  })
+
+  it('ships self-contained monochrome SVGs at every catalog preview path', () => {
+    for (const style of sharpMipPresets.centralStyles) {
+      const { assetPath, animated, widthPx, heightPx } = style.preview
+      expect(assetPath).toBe(`display-previews/central-${style.id}.svg`)
+      expect([widthPx, heightPx]).toEqual([68, 160])
+      const svg = readFileSync(new URL(`../../../apps/web/static/${assetPath}`, import.meta.url), 'utf8')
+      expect(svg).toContain('viewBox="0 0 68 160"')
+      expect(svg).toContain('shape-rendering="crispEdges"')
+      expect(svg).not.toMatch(/https?:\/\/|<script|<foreignObject|<text|\bhref\s*=|\burl\s*\(/i)
+      expect(svg.match(/<animate\b/) !== null).toBe(animated)
+      const paints = Array.from(svg.matchAll(/\b(?:fill|stroke)="([^"]+)"/g), match => match[1])
+      expect(new Set(paints)).toEqual(new Set(['#000000', '#ffffff', ...(paints.includes('none') ? ['none'] : [])]))
+    }
+  })
+
+  it('emits the default explicitly and sorts rotation, inversion, and options deterministically', () => {
+    expect(emitCentralStyleKconfig(defaultStyle)).toEqual(['CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y'])
+    const style: CentralStyle = {
+      ...defaultStyle,
+      options: [
+        { id: 'value', label: 'Value', kconfigSymbol: 'CONFIG_TEST_VALUE', type: 'int', default: 4, min: 1, max: 8 },
+        { id: 'name', label: 'Name', kconfigSymbol: 'CONFIG_TEST_NAME', type: 'string', default: '' },
+        { id: 'flag', label: 'Flag', kconfigSymbol: 'CONFIG_TEST_FLAG', type: 'bool', default: true }
+      ]
+    }
+    const styleOptions = { name: 'a"b\\c', flag: false }
+    const expected = [
+      'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y',
+      'CONFIG_SHARP_MIP_ROTATE_180=y',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=n',
+      'CONFIG_TEST_FLAG=n',
+      String.raw`CONFIG_TEST_NAME="a\"b\\c"`,
+      'CONFIG_TEST_VALUE=4'
+    ]
+    expect(emitCentralStyleKconfig(style, { styleOptions, inverted: false, rotate180: true })).toEqual(expected)
+    expect(emitCentralStyleKconfig({ ...style, options: [...style.options].reverse() }, {
+      styleOptions: { flag: false, name: styleOptions.name }, rotate180: true, inverted: false
+    })).toEqual(expected)
+    expect(() => emitCentralStyleKconfig(style, { styleOptions: { value: 9 } })).toThrow(/Invalid value.*value/)
+    expect(() => emitCentralStyleKconfig(style, { styleOptions: { name: 'a\nb' } })).toThrow(/Invalid value.*name/)
+    expect(() => emitCentralStyleKconfig(style, { styleOptions: { missing: true } })).toThrow(/Unknown central style option/)
+  })
+
+  it('rejects unavailable styles, unsupported transforms and unknown, incompatible, or unavailable add-ons', () => {
+    expect(() => emitCentralStyleKconfig(strataStyle)).toThrow(/style "strata" is unavailable/)
+    expect(() => emitCentralStyleKconfig({ ...defaultStyle, supportsInvert: false }, { inverted: true })).toThrow(/inversion/)
+    expect(() => emitCentralStyleKconfig({ ...defaultStyle, supportsRotate180: false }, { rotate180: true })).toThrow(/rotation/)
+    expect(() => emitCentralStyleKconfig(defaultStyle, { addonIds: ['missing'] })).toThrow(/Unknown central add-on/)
+    expect(() => emitCentralStyleKconfig({ ...strataStyle, implemented: true }, { addonIds: ['modifiers'] })).toThrow(/incompatible/)
+    expect(() => emitCentralStyleKconfig(defaultStyle, { addonIds: ['modifiers'] })).toThrow(/add-on "modifiers" is unavailable/)
+    expect(() => emitCentralStyleKconfig(defaultStyle, { addonOptions: { time: true } })).toThrow(/Unknown central add-on option/)
+  })
+
+  it('emits enabled add-on symbols and their selected or default sub-options', () => {
+    const { implemented, license } = telemetry
+    Object.assign(telemetry, { implemented: true, license: { ...license, cleared: true } })
+    try {
+      const lines = emitCentralStyleKconfig(defaultStyle, {
+        addonIds: [telemetry.id, telemetry.id], addonOptions: { time: false, layouts: 'EN,DE' }
+      })
+      expect(lines).toEqual([...new Set(lines)].sort())
+      expect(lines).toEqual(expect.arrayContaining([
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUT=y',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS="EN,DE"',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME=n',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_VOLUME=y',
+        'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y'
+      ]))
+    } finally {
+      Object.assign(telemetry, { implemented, license })
+    }
+  })
+
+  it.each([[0, false], [0, true], [180, false], [180, true]] as const)(
+    'returns the portrait center and polarity for %i° and invert=%s',
+    (rotation, inverted) => {
+      expect(getCentralStylePreviewTransform(rotation, inverted)).toEqual({
+        transform: `rotate(${rotation} 34 80)`, inverted
+      })
+    }
+  )
 })
 
 describe('Sharp MIP preview artwork', () => {

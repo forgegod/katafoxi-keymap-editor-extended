@@ -1,0 +1,23 @@
+<svg xmlns="http:&#47;&#47;www.w3.org/2000/svg" width="68" height="160" viewBox="0 0 68 160" shape-rendering="crispEdges">
+  <title>Elemental central status</title>
+  <desc>Oversized vertical layer lettering surrounded by discrete noise, with a battery and Bluetooth profile at the ends.</desc>
+  <rect x="0" y="0" width="68" height="160" fill="#000000"/>
+  <rect x="22" y="5" width="21" height="9" fill="#ffffff"/>
+  <rect x="23" y="6" width="19" height="7" fill="#000000"/>
+  <rect x="43" y="8" width="2" height="3" fill="#ffffff"/>
+  <rect x="24" y="7" width="14" height="5" fill="#ffffff"/>
+  <rect x="3" y="19" width="62" height="1" fill="#ffffff"/>
+  <g fill="#ffffff">
+    <path d="M5 30h2v1H5zM61 35h3v2h-3zM9 49h1v3H9zM58 62h3v1h-3zM7 79h3v2H7zM61 93h2v3h-2zM10 105h2v1h-2zM58 120h3v2h-3zM5 129h3v1H5zM62 132h1v2h-1z">
+      <animate attributeName="visibility" values="visible;hidden;visible;visible" calcMode="discrete" dur="1s" repeatCount="indefinite"/>
+    </path>
+    <path visibility="hidden" d="M8 36h3v1H8zM59 44h3v2h-3zM6 57h1v3H6zM61 74h2v1h-2zM8 91h3v2h-3zM57 99h2v3h-2zM6 113h2v1h-2zM62 117h3v2h-3zM8 133h3v1h-3z">
+      <animate attributeName="visibility" values="hidden;visible;hidden;hidden" calcMode="discrete" dur="1s" repeatCount="indefinite"/>
+    </path>
+  </g>
+  <g transform="translate(19 126) rotate(-90)">
+    <path fill="#ffffff" d="M0 0h6v6h-6zM6 0h6v6h-6zM0 6h6v6h-6zM12 6h6v6h-6zM0 12h6v6h-6zM6 12h6v6h-6zM0 18h6v6h-6zM12 18h6v6h-6zM0 24h6v6h-6zM6 24h6v6h-6zM30 0h6v6h-6zM24 6h6v6h-6zM36 6h6v6h-6zM24 12h6v6h-6zM30 12h6v6h-6zM36 12h6v6h-6zM24 18h6v6h-6zM36 18h6v6h-6zM24 24h6v6h-6zM36 24h6v6h-6zM48 0h6v6h-6zM54 0h6v6h-6zM60 0h6v6h-6zM48 6h6v6h-6zM48 12h6v6h-6zM54 12h6v6h-6zM60 12h6v6h-6zM60 18h6v6h-6zM48 24h6v6h-6zM54 24h6v6h-6zM60 24h6v6h-6zM72 0h6v6h-6zM78 0h6v6h-6zM84 0h6v6h-6zM72 6h6v6h-6zM72 12h6v6h-6zM78 12h6v6h-6zM72 18h6v6h-6zM72 24h6v6h-6zM78 24h6v6h-6zM84 24h6v6h-6z"/>
+  </g>
+  <rect x="3" y="139" width="62" height="1" fill="#ffffff"/>
+  <path fill="#ffffff" d="M19 145h2v2h-2zM21 145h2v2h-2zM19 147h2v2h-2zM23 147h2v2h-2zM19 149h2v2h-2zM21 149h2v2h-2zM19 151h2v2h-2zM23 151h2v2h-2zM19 153h2v2h-2zM21 153h2v2h-2zM27 145h2v2h-2zM29 145h2v2h-2zM31 145h2v2h-2zM29 147h2v2h-2zM29 149h2v2h-2zM29 151h2v2h-2zM29 153h2v2h-2zM43 145h2v2h-2zM45 145h2v2h-2zM47 145h2v2h-2zM47 147h2v2h-2zM43 149h2v2h-2zM45 149h2v2h-2zM47 149h2v2h-2zM43 151h2v2h-2zM43 153h2v2h-2zM45 153h2v2h-2zM47 153h2v2h-2z"/>
+</svg>

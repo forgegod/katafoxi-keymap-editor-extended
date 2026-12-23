@@ -1,0 +1,41 @@
+<svg xmlns="http:&#47;&#47;www.w3.org/2000/svg" width="68" height="160" viewBox="0 0 68 160" shape-rendering="crispEdges">
+  <title>Strata central status</title>
+  <desc>USB or Bluetooth with a link marker, five Bluetooth profiles, a four-layer stack, and a five-cell battery with its charging bolt shown beside it.</desc>
+  <rect x="0" y="0" width="68" height="160" fill="#000000"/>
+  <rect x="0" y="2" width="24" height="17" fill="#ffffff"/>
+  <rect x="1" y="3" width="22" height="15" fill="#000000"/>
+  <path fill="#ffffff" d="M5 5h2v2h-2zM7 5h2v2h-2zM5 7h2v2h-2zM9 7h2v2h-2zM5 9h2v2h-2zM7 9h2v2h-2zM5 11h2v2h-2zM9 11h2v2h-2zM5 13h2v2h-2zM7 13h2v2h-2zM13 5h2v2h-2zM15 5h2v2h-2zM17 5h2v2h-2zM15 7h2v2h-2zM15 9h2v2h-2zM15 11h2v2h-2zM15 13h2v2h-2z"/>
+  <path fill="#ffffff" d="M53 6h4v1h-4zM52 7h6v1h-6zM51 8h1v1h-1zM58 8h1v1h-1zM47 9h4v1h-4zM59 9h8v1h-8zM47 10h3v1h-3zM54 10h4v1h-4zM60 10h7v1h-7zM53 11h6v1h-6zM52 12h1v1h-1zM59 12h1v1h-1zM47 13h5v1h-5zM60 13h7v1h-7zM47 14h4v1h-4zM61 14h6v1h-6z"/>
+  <path fill="#ffffff" d="M2 29h4v1h-4zM1 30h2v1h-2zM6 30h1v1h-1zM0 31h2v1h-2zM7 31h1v1h-1zM0 32h1v1h-1zM7 32h1v1h-1zM0 33h1v1h-1zM7 33h1v1h-1zM0 34h1v1h-1zM7 34h1v1h-1zM1 35h1v1h-1zM6 35h1v1h-1zM2 36h4v1h-4z"/>
+  <path fill="#ffffff" d="M17 29h4v1h-4zM16 30h6v1h-6zM15 31h8v1h-8zM15 32h8v1h-8zM15 33h8v1h-8zM15 34h8v1h-8zM16 35h7v1h-7zM17 36h5v1h-5z"/>
+  <path fill="#ffffff" d="M32 29h4v1h-4zM31 30h2v1h-2zM36 30h1v1h-1zM30 31h2v1h-2zM37 31h1v1h-1zM30 32h1v1h-1zM37 32h1v1h-1zM30 33h1v1h-1zM37 33h1v1h-1zM30 34h1v1h-1zM37 34h1v1h-1zM31 35h1v1h-1zM36 35h1v1h-1zM32 36h4v1h-4z"/>
+  <path fill="#ffffff" d="M47 29h4v1h-4zM46 30h2v1h-2zM51 30h1v1h-1zM45 31h2v1h-2zM52 31h1v1h-1zM45 32h1v1h-1zM52 32h1v1h-1zM45 33h1v1h-1zM52 33h1v1h-1zM45 34h1v1h-1zM52 34h1v1h-1zM46 35h1v1h-1zM51 35h1v1h-1zM47 36h4v1h-4z"/>
+  <path fill="#ffffff" d="M62 29h4v1h-4zM61 30h2v1h-2zM66 30h1v1h-1zM60 31h2v1h-2zM67 31h1v1h-1zM60 32h1v1h-1zM67 32h1v1h-1zM60 33h1v1h-1zM67 33h1v1h-1zM60 34h1v1h-1zM67 34h1v1h-1zM61 35h1v1h-1zM66 35h1v1h-1zM62 36h4v1h-4z"/>
+  <!-- Four 68x34 tiles stacked 12 pixels apart, centered in rows 39 through 147. -->
+  <path fill="#ffffff" d="
+    M32 58h4v1h-4zM28 60h12v1h-12zM24 62h20v1h-20zM20 64h28v1h-28zM16 66h36v1h-36zM12 68h44v1h-44zM8 70h52v1h-52zM4 72h60v1h-60z
+    M0 74h68v1h-68zM2 76h64v1h-64zM6 78h56v1h-56zM10 80h48v1h-48zM10 81h2v1h-2zM56 81h2v1h-2zM8 82h4v1h-4zM14 82h40v1h-40z
+    M56 82h4v1h-4zM6 83h4v1h-4zM58 83h4v1h-4zM4 84h4v1h-4zM18 84h32v1h-32zM60 84h4v1h-4zM2 85h4v1h-4zM62 85h4v1h-4z
+    M0 86h4v1h-4zM22 86h24v1h-24zM64 86h4v1h-4zM0 87h4v1h-4zM64 87h4v1h-4zM2 88h4v1h-4zM26 88h16v1h-16zM62 88h4v1h-4z
+    M4 89h4v1h-4zM60 89h4v1h-4zM6 90h4v1h-4zM30 90h8v1h-8zM58 90h4v1h-4zM8 91h4v1h-4zM56 91h4v1h-4zM10 92h4v1h-4z
+    M54 92h4v1h-4zM10 93h6v1h-6zM52 93h6v1h-6zM8 94h10v1h-10zM50 94h10v1h-10zM6 95h14v1h-14zM48 95h14v1h-14zM4 96h18v1h-18z
+    M46 96h18v1h-18zM2 97h22v1h-22zM44 97h22v1h-22zM0 98h26v1h-26zM42 98h26v1h-26zM0 99h28v1h-28zM40 99h28v1h-28zM2 100h28v1h-28z
+    M38 100h28v1h-28zM4 101h28v1h-28zM36 101h28v1h-28zM6 102h56v1h-56zM8 103h52v1h-52zM10 104h48v1h-48zM10 105h48v1h-48zM8 106h4v1h-4z
+    M14 106h40v1h-40zM56 106h4v1h-4zM6 107h4v1h-4zM16 107h36v1h-36zM58 107h4v1h-4zM4 108h4v1h-4zM18 108h32v1h-32zM60 108h4v1h-4z
+    M2 109h4v1h-4zM20 109h28v1h-28zM62 109h4v1h-4zM0 110h4v1h-4zM22 110h24v1h-24zM64 110h4v1h-4zM0 111h4v1h-4zM24 111h20v1h-20z
+    M64 111h4v1h-4zM2 112h4v1h-4zM26 112h16v1h-16zM62 112h4v1h-4zM4 113h4v1h-4zM28 113h12v1h-12zM60 113h4v1h-4zM6 114h4v1h-4z
+    M30 114h8v1h-8zM58 114h4v1h-4zM8 115h4v1h-4zM32 115h4v1h-4zM56 115h4v1h-4zM10 116h4v1h-4zM54 116h4v1h-4zM12 117h4v1h-4z
+    M52 117h4v1h-4zM14 118h4v1h-4zM50 118h4v1h-4zM16 119h4v1h-4zM48 119h4v1h-4zM18 120h4v1h-4zM46 120h4v1h-4zM20 121h4v1h-4z
+    M44 121h4v1h-4zM22 122h4v1h-4zM42 122h4v1h-4zM24 123h4v1h-4zM40 123h4v1h-4zM26 124h4v1h-4zM38 124h4v1h-4zM28 125h4v1h-4z
+    M36 125h4v1h-4zM30 126h8v1h-8zM32 127h4v1h-4z
+  "/>
+  <rect x="20" y="148" width="25" height="12" fill="#ffffff"/>
+  <rect x="21" y="149" width="23" height="10" fill="#000000"/>
+  <rect x="45" y="152" width="2" height="4" fill="#ffffff"/>
+  <rect x="23" y="151" width="3" height="6" fill="#ffffff"/>
+  <rect x="27" y="151" width="3" height="6" fill="#ffffff"/>
+  <rect x="31" y="151" width="3" height="6" fill="#ffffff"/>
+  <rect x="35" y="151" width="3" height="6" fill="#ffffff"/>
+  <path d="M39 151h3v6h-3z" fill="none" stroke="#ffffff" stroke-width="1"/>
+  <path fill="#ffffff" d="M53 148h5v1h-5zM53 149h4v1h-4zM52 150h5v1h-5zM51 151h5v1h-5zM51 152h5v1h-5zM50 153h9v1h-9zM54 154h4v1h-4zM53 155h4v1h-4zM53 156h3v1h-3zM53 157h2v1h-2zM52 158h2v1h-2zM52 159h1v1h-1z"/>
+</svg>
