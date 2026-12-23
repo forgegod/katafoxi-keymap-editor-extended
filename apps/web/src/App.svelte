@@ -329,10 +329,12 @@
               <MacroPanel />
               <BehaviorPanel />
               <LayoutDiscovery />
-              {#key editor.displayConfig}
+              {#key [editor.source, editor.displayConfig]}
                 <DisplayCombinationsPanel
                   catalog={getSharpMipDisplayCatalog()}
                   declared={editor.declaredDisplay}
+                  source={editor.source}
+                  exportName={editor.draftKeymap.keyboard ?? editor.draftKeymap.layout}
                   unavailableReason={editor.displayUnavailableReason}
                   currentKconfigLines={editor.displayConfLines}
                   staged={editor.stagedDisplayConfig}

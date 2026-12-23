@@ -15,10 +15,16 @@ import {
   stageDisplayCombination,
   type StagedDisplayConfig
 } from '../../display-combinations'
+import { downloadText } from '../../download'
 import KeyboardLayout from '../Keyboard/KeyboardLayout.svelte'
 import SharpMipPreview from './SharpMipPreview.svelte'
 import panelCss from './DisplayCombinationsPanel.css?raw'
 import DisplayCombinationsPanel from './DisplayCombinationsPanel.svelte'
+
+vi.mock('../../download', async importOriginal => ({
+  ...await importOriginal<typeof import('../../download')>(),
+  downloadText: vi.fn()
+}))
 
 vi.mock('../../context', async importOriginal => {
   const actual = await importOriginal<typeof import('../../context')>()
@@ -211,6 +217,7 @@ describe('DisplayCombinationsPanel', () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
+    vi.mocked(downloadText).mockClear()
     stubMatchMedia(false)
     target = document.createElement('div')
     document.body.appendChild(target)
@@ -368,6 +375,11 @@ describe('DisplayCombinationsPanel', () => {
         'RAW_HID_LAYOUT=y',
         'RAW_HID_LAYOUTS="US,UK"'
       ]) expect(centralDiff()).toContain(`+ CONFIG_SHARP_MIP_CENTRAL_${line}`)
+      findButton('Export .conf').click()
+      expect(downloadText).toHaveBeenCalledWith(
+        expect.stringContaining('CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS="US,UK"\n'),
+        'sharp_mip.display.conf'
+      )
 
       selectStyle('Strata')
       expect(centralInput('Modifiers').disabled).toBe(true)
@@ -391,6 +403,8 @@ describe('DisplayCombinationsPanel', () => {
       flushSync()
       expect(modalRoot.querySelector('[role="alert"]')?.textContent).toContain('wpm_fixed_range_max')
       expect(centralDiff()).not.toContain('STYLE_GEM')
+      expect(modalRoot.textContent).not.toContain('Export .conf')
+      expect(modalRoot.textContent).not.toContain('Copy .conf')
       max.value = '300'
       max.dispatchEvent(new Event('input', { bubbles: true }))
       flushSync()
@@ -466,6 +480,128 @@ describe('DisplayCombinationsPanel', () => {
       modalRoot.querySelector('[aria-label="Display presets unavailable"]')?.textContent
     ).toContain('Display driver mismatch')
     expect(findButton('Stage display config').disabled).toBe(true)
+  })
+
+  it('opens the Start sandbox in the dialog and keeps preview actions separate from staging', () => {
+    const onStage = vi.fn()
+    const onCancel = vi.fn()
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: { catalog: getSharpMipDisplayCatalog(), declared: null, source: 'demo', onStage, onCancel }
+    })
+    flushSync()
+    expect(modalRoot.textContent).not.toContain('preview sandbox')
+    findButton('Displays').click()
+    flushSync()
+    expect(modalRoot.textContent).toContain('This preview sandbox shows displays only in the dialog')
+    expect(modalRoot.querySelectorAll('.display-stage-pair .mip-preview')).toHaveLength(2)
+    expect(findButton('Stage display config').disabled).toBe(true)
+    findButton('Export .conf').click()
+    findButton('Cancel').click()
+    expect(downloadText).toHaveBeenCalledOnce()
+    expect(onStage).not.toHaveBeenCalled()
+    expect(onCancel).not.toHaveBeenCalled()
+  })
+
+  it.each(['github', 'clipboard', 'filesystem'] as const)('keeps undeclared %s layouts unavailable', source => {
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: { catalog: getSharpMipDisplayCatalog(), declared: null, source, open: true }
+    })
+    flushSync()
+    expect(modalRoot.querySelector('[aria-label="Display presets unavailable"]')).not.toBeNull()
+    expect(modalRoot.textContent).not.toMatch(/preview sandbox|Export \.conf|Copy \.conf/)
+    expect(findButton('Stage display config').disabled).toBe(true)
+  })
+
+  it('uses the real declaration when Start has display metadata', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog,
+        declared: makeDeclared({ width_px: 160, height_px: 68, roles: ['peripheral'] }),
+        source: 'demo',
+        previewOnly: true,
+        open: true
+      }
+    })
+    flushSync()
+    expect(modalRoot.textContent).not.toContain('preview sandbox')
+    expect(modalRoot.querySelector('.display-central-picker')).toBeNull()
+    expect(findButton('Export .conf').disabled).toBe(false)
+  })
+
+  it.each([true, false])('downloads and copies the same snippet with previewOnly=%s', async previewOnly => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    const onStage = vi.fn()
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog: makeCatalog(),
+        declared: makeDeclared(),
+        source: previewOnly ? 'clipboard' : 'github',
+        exportName: '  Layout:/Test?  ',
+        open: true,
+        previewOnly,
+        onStage
+      }
+    })
+    flushSync()
+
+    findButton('Export .conf').click()
+    const snippet = vi.mocked(downloadText).mock.calls[0][0]
+    expect(snippet).toContain('CONFIG_SHARP_MIP_PRESET_BOOT_RANDOM=y\n')
+    expect(vi.mocked(downloadText).mock.calls).toEqual([[snippet, 'Layout_Test.display.conf']])
+    findButton('Copy .conf').click()
+    await vi.waitFor(() => {
+      expect(modalRoot.querySelector('[role="status"]')?.textContent).toBe('Copied .conf snippet.')
+    })
+    expect(writeText.mock.calls).toEqual([[snippet]])
+    expect(onStage).not.toHaveBeenCalled()
+    expect(findButton('Stage display config').disabled).toBe(previewOnly)
+
+    writeText.mockRejectedValueOnce(new Error('Clipboard permission denied'))
+    findButton('Copy .conf').click()
+    await vi.waitFor(() => {
+      expect(modalRoot.querySelector('[role="alert"]')?.textContent).toBe(
+        'Could not copy the .conf snippet. Use Export .conf to download it.'
+      )
+    })
+    expect(modalRoot.textContent).not.toContain('Copied .conf snippet.')
+  })
+
+  it('exports the configured central style and its enabled add-ons as preview context', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog,
+        declared: makeDeclared({ width_px: 160, height_px: 68 }),
+        currentKconfigLines: [
+          'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+          'CONFIG_SHARP_MIP_CENTRAL_MODIFIERS=y # enabled',
+          'CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND=y'
+        ],
+        open: true
+      }
+    })
+    flushSync()
+    expect(centralDiff()).toContain('  CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y')
+    modalRoot.querySelector<HTMLButtonElement>('[data-role-none="peripheral"]')!.click()
+    flushSync()
+    findButton('Dark background').click()
+    findButton('Rotate 180°').click()
+    flushSync()
+    findButton('Export .conf').click()
+    const snippet = vi.mocked(downloadText).mock.calls[0][0]
+    expect(snippet).toContain('# Central: Compact\n')
+    expect(snippet).toContain('CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y\n')
+    expect(snippet).toContain('CONFIG_SHARP_MIP_CENTRAL_MODIFIERS=y\n')
+    expect(snippet).toContain('CONFIG_SHARP_MIP_WIDGET_INVERTED=y\n')
+    expect(snippet).toContain('CONFIG_SHARP_MIP_ROTATE_180=y\n')
+    expect(snippet).not.toMatch(/# enabled|STRATA_BASE_LAYER|DISPLAY_PRESET/)
   })
 
   it('skips unavailable initial presets and disables their cards for both roles', () => {
@@ -973,6 +1109,7 @@ describe('DisplayCombinationsPanel', () => {
 
     expect(modalRoot.querySelector('[role="alert"]')?.textContent).toContain('300 and 600000 ms')
     expect(findButton('Stage display config').disabled).toBe(true)
+    expect(modalRoot.textContent).not.toMatch(/Export \.conf|Copy \.conf/)
   })
 
   it('distinguishes a cleared duration from an explicit 1200 ms when no default exists', () => {

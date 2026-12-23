@@ -28,6 +28,7 @@ import {
   type DisplaySlot,
   type EmitDisplayPresetKconfigOptions
 } from '@keymap-editor/keymap-core'
+import type { KeyboardSelectionSource } from './editor/types'
 
 export { MAX_DISPLAY_DURATION_MS, MIN_DISPLAY_DURATION_MS }
 
@@ -68,6 +69,27 @@ export const DISPLAY_REFLASH_NOTICE =
   'Updates source config only. Keymap bindings are unchanged. Rebuild and flash firmware to apply on device.'
 
 export const DEFAULT_DISPLAY_DURATION_MS = 1200
+
+const SANDBOX_DISPLAY: DeclaredDisplayState = {
+  source: 'explicit_metadata',
+  driver: 'sharp_mip',
+  width_px: 160,
+  height_px: 68,
+  orientation: 'portrait',
+  split: true,
+  rotation_deg: 0,
+  roles: ['central', 'peripheral'],
+  zmk_version: 'v0.3',
+  lvgl_version: 8
+}
+
+export function resolveDisplayDialogDeclaration(
+  source: KeyboardSelectionSource | null,
+  declared: DeclaredDisplayState | null
+) {
+  const sandbox = source === 'demo' && declared === null
+  return { declared: sandbox ? SANDBOX_DISPLAY : declared, sandbox }
+}
 
 export type DisplayPreviewKind =
   | 'static'
@@ -329,6 +351,45 @@ function normalizeKconfigLines(lines: readonly string[]): Map<string, string> {
     map.set(kconfigKey(trimmed), trimmed)
   }
   return map
+}
+
+export function configuredCentralStyleDiff(
+  catalog: DisplayCatalog,
+  style: CentralStyle,
+  currentLines: readonly string[],
+  activeSymbols: ReadonlySet<string>
+): DisplayKconfigDiffLine[] {
+  if (!activeSymbols.has(style.kconfigSymbol)) return []
+
+  const addons = availableCentralAddons(catalog, style)
+    .filter(addon => activeSymbols.has(addon.kconfigSymbol))
+  const current = normalizeKconfigLines(currentLines)
+  const entries = [style, ...style.options, ...addons.flatMap(addon => [addon, ...addon.subOptions])]
+  return entries.flatMap(({ kconfigSymbol }) => {
+    const text = current.get(kconfigSymbol)
+    return text ? [{ kind: 'context', text }] : []
+  })
+}
+
+export function buildDisplayConfExport(
+  diffLines: readonly DisplayKconfigDiffLine[],
+  labels: { peripheral?: string; central?: string }
+): string | null {
+  const assignments = new Map<string, string>()
+  for (const { kind, text } of diffLines) {
+    if (kind === 'remove') continue
+    const match = /^(CONFIG_SHARP_MIP_[A-Z0-9_]+)\s*=\s*(y|n|-?\d+|"(?:[^"\\\r\n]|\\[^\r\n])*")(?:\s*#.*)?$/.exec(text.trim())
+    if (match) assignments.set(match[1], `${match[1]}=${match[2]}`)
+  }
+  if (assignments.size === 0) return null
+
+  const header = ['# Sharp MiP display settings']
+  for (const [role, label] of [['Peripheral', labels.peripheral], ['Central', labels.central]]) {
+    if (label) header.push(`# ${role}: ${label.replace(/[\r\n]+/g, ' ')}`)
+  }
+  header.push('# Rebuild and reflash firmware to apply.')
+  const lines = [...assignments.values()].sort(codeUnitSort)
+  return [...header, '', ...lines, ''].join('\n')
 }
 
 export function displayModeLabel(mode: DisplayMode): string {

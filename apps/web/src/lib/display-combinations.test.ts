@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { getSharpMipDisplayCatalog, validateDisplayCatalog } from '@keymap-editor/keymap-core'
 import {
+  buildDisplayConfExport,
   buildDisplayKconfigDiffLines,
   centralAddonAvailability,
   centralStyleAvailability,
@@ -20,6 +21,7 @@ import {
   previewCentralStyleConfig,
   readDisplayKconfigState,
   resolveActiveDisplayPreviews,
+  resolveDisplayDialogDeclaration,
   resolveDisplayMatch,
   seedCentralStyleSelection,
   selectCentralStyle,
@@ -237,6 +239,73 @@ function makeDeclared(overrides: Partial<DeclaredDisplayState> = {}): DeclaredDi
 }
 
 describe('display-combinations web helpers', () => {
+  it('uses the virtual declaration only for Start without declared hardware', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    const virtual = resolveDisplayDialogDeclaration('demo', null)
+    expect(virtual).toEqual({
+      sandbox: true,
+      declared: {
+        source: 'explicit_metadata',
+        driver: 'sharp_mip',
+        width_px: 160,
+        height_px: 68,
+        orientation: 'portrait',
+        split: true,
+        rotation_deg: 0,
+        roles: ['central', 'peripheral'],
+        zmk_version: 'v0.3',
+        lvgl_version: 8
+      }
+    })
+    expect(resolveDisplayMatch(catalog, virtual.declared).eligible).toBe(true)
+    const real = makeDeclared()
+    expect(resolveDisplayDialogDeclaration('demo', real)).toEqual({ sandbox: false, declared: real })
+    for (const source of ['github', 'clipboard', 'filesystem', 'local', 'usb', null] as const) {
+      const state = resolveDisplayDialogDeclaration(source, null)
+      expect(state).toEqual({ sandbox: false, declared: null })
+      expect(resolveDisplayMatch(catalog, state.declared).eligible).toBe(false)
+    }
+  })
+
+  it('exports the active assignments from the paired preview diff with labels and a reflash note', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    const previousLines = [
+      'CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=n',
+      'CONFIG_SHARP_MIP_CENTRAL_MODIFIERS=y',
+      'CONFIG_OTHER_SETTING=y'
+    ]
+    const peripheral = stageDisplayCombination(catalog, {
+      peripheralPresetId: 'anim_urchin_loop',
+      inverted: true,
+      rotate180: true,
+      durationMs: 4800,
+      previousLines
+    })
+    const style = selectCentralStyle(catalog, DEFAULT_CENTRAL_STYLE_SELECTION, 'compact')
+    const withAddon = toggleCentralAddon(catalog, style, 'modifiers')
+    const central = previewCentralStyleConfig(catalog, withAddon, previousLines)!
+
+    expect(buildDisplayConfExport([...peripheral.diffLines, ...central.diffLines], {
+      peripheral: 'Urchin Loop (12 frames)',
+      central: 'Compact'
+    })).toBe([
+      '# Sharp MiP display settings',
+      '# Peripheral: Urchin Loop (12 frames)',
+      '# Central: Compact',
+      '# Rebuild and reflash firmware to apply.',
+      '',
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=4800',
+      'CONFIG_SHARP_MIP_CENTRAL_MODIFIERS=y',
+      'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+      'CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP=y',
+      'CONFIG_SHARP_MIP_ROTATE_180=y',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
+      ''
+    ].join('\n'))
+    expect(buildDisplayConfExport([{ kind: 'remove', text: previousLines[0] }], {})).toBeNull()
+  })
+
   it('uses the declared driver without guessing coordinates and rejects untrusted slots', () => {
     const catalog = makeCatalog()
     const report = { supported: true, driver: 'sharp_mip', confLines: ['CONFIG_SHARP_MIP_ROTATE_180=y'] }

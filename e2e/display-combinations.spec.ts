@@ -1,5 +1,56 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
-import { openSource, skipCoachAndOpenEditor } from './helpers'
+import { clickAndDownload, openSource, skipCoachAndOpenEditor } from './helpers'
+
+test('Start previews and exports Sharp MiP settings without putting displays on the keyboard', async ({ page, context }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await skipCoachAndOpenEditor(page)
+  await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Start with layout: Corne')
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
+
+  const canvas = page.locator('.keyboard-canvas')
+  await expect(canvas).toBeVisible()
+  await page.getByRole('button', { name: 'Displays' }).click()
+  const panel = page.getByRole('dialog', { name: 'Display combinations' })
+  await expect(panel.getByText(/preview sandbox .* no verified x_displays coordinates/)).toBeVisible()
+  const overlays = canvas.locator('.display-slot-overlay')
+  await expect(overlays).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Stage display config' })).toBeDisabled()
+
+  await panel.getByRole('button', { name: /Compact Available/ }).click()
+  await panel.getByRole('button', { name: /Urchin Loop/ }).click()
+  await panel.getByRole('button', { name: 'Dark background' }).click()
+  await panel.getByRole('button', { name: 'Rotate 180°' }).click()
+  await panel.getByRole('textbox', { name: 'Total duration (ms)' }).fill('4800')
+  await expect(panel.getByRole('img', { name: 'Central status preview, Compact, dark background' })).toBeVisible()
+  const peripheral = panel.locator('.mip-preview[data-role="peripheral"]')
+  await expect(peripheral.locator('path')).toHaveAttribute('data-frame-asset', 'corro01')
+  await expect(peripheral).toHaveAttribute('data-firmware-rotation', '180')
+
+  const download = await clickAndDownload(page, panel.getByRole('button', { name: 'Export .conf' }))
+  expect(download.suggestedFilename()).toBe('corne.display.conf')
+  const snippet = await readFile(await download.path(), 'utf8')
+  expect(snippet).toBe([
+    '# Sharp MiP display settings',
+    '# Peripheral: Urchin Loop (12 frames)',
+    '# Central: Compact',
+    '# Rebuild and reflash firmware to apply.',
+    '',
+    'CONFIG_SHARP_MIP_ART_DURATION_MS=4800',
+    'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+    'CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP=y',
+    'CONFIG_SHARP_MIP_ROTATE_180=y',
+    'CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
+    ''
+  ].join('\n'))
+  await panel.getByRole('button', { name: 'Copy .conf' }).click()
+  await expect(panel.getByRole('status')).toHaveText('Copied .conf snippet.')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(snippet)
+
+  await panel.getByRole('button', { name: 'Cancel' }).click()
+  await expect(panel).toBeHidden()
+  await expect(overlays).toHaveCount(0)
+})
 
 async function loadDisplay(page: Page, rotation: 0 | 180) {
   await page.emulateMedia({ reducedMotion: 'reduce' })

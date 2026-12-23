@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { DEFAULT_INVERTED_SYMBOL, isDisplayPresetAvailable } from '@keymap-editor/keymap-core'
+  import { DEFAULT_INVERTED_SYMBOL, DEFAULT_ROTATE_180_SYMBOL, isDisplayPresetAvailable } from '@keymap-editor/keymap-core'
   import {
     DEFAULT_CENTRAL_STYLE_SELECTION,
     DEFAULT_DISPLAY_DURATION_MS,
@@ -7,8 +7,11 @@
     DISPLAY_REFLASH_NOTICE,
     MAX_DISPLAY_DURATION_MS,
     MIN_DISPLAY_DURATION_MS,
+    buildDisplayConfExport,
+    buildDisplayKconfigDiffLines,
     centralAddonAvailability,
     centralStyleAvailability,
+    configuredCentralStyleDiff,
     displayModeLabel,
     filterDisplayPresets,
     formatFlashBytes,
@@ -18,6 +21,7 @@
     previewCentralStyleConfig,
     readDisplayKconfigState,
     resolveCentralStyle,
+    resolveDisplayDialogDeclaration,
     resolveDisplayMatch,
     seedCentralStyleSelection,
     selectCentralStyle,
@@ -31,6 +35,8 @@
     type DisplayPreset,
     type StagedDisplayConfig
   } from '../../display-combinations'
+  import { downloadFileName, downloadText } from '../../download'
+  import type { KeyboardSelectionSource } from '../../editor/types'
   import Button from '../Common/Button.svelte'
   import Modal from '../Common/Modal.svelte'
   import CentralStatusPreview from './CentralStatusPreview.svelte'
@@ -42,6 +48,8 @@
   interface Props {
     catalog: DisplayCatalog | null
     declared: DeclaredDisplayState | null
+    source?: KeyboardSelectionSource | null
+    exportName?: string
     currentKconfigLines?: readonly string[]
     open?: boolean
     launcherLabel?: string
@@ -59,7 +67,9 @@
 
   let {
     catalog,
-    declared,
+    declared: declaredDisplay,
+    source = null,
+    exportName = '',
     currentKconfigLines = [],
     open: initialOpen = false,
     launcherLabel = 'Displays',
@@ -87,6 +97,8 @@
   let reducedMotion = $state(false)
   let stagedResult = $state<StagedDisplayConfig | null>(null)
   let stageError = $state('')
+  let copyFeedback = $state<{ snippet: string; error: boolean } | null>(null)
+  let copyRequest = 0
   let initializedForOpen = false
 
   $effect(() => {
@@ -113,6 +125,7 @@
     }
   })
 
+  const { declared, sandbox } = $derived(resolveDisplayDialogDeclaration(isOpen ? source : null, declaredDisplay))
   const match = $derived(resolveDisplayMatch(catalog, declared))
   const centralStyle = $derived(
     declared?.roles?.length && !declared.roles.includes('central')
@@ -231,11 +244,32 @@
       return { config: null, error: cause instanceof Error ? cause.message : String(cause) }
     }
   })
+  const previewedCentralStyle = $derived(selectedCentral ? undefined : centralStyle)
+  const configuredCentralDiff = $derived(
+    catalog && match.eligible && previewedCentralStyle && !centralStyleSelection.explicit
+      ? configuredCentralStyleDiff(catalog, previewedCentralStyle, currentKconfigLines, baseKconfigState.active)
+      : []
+  )
+  const centralControlsDiff = $derived.by(() => {
+    if (!catalog || !match.eligible || !previewedCentralStyle || previewConfig || centralStyleSelection.explicit) {
+      return []
+    }
+    const lines: string[] = []
+    if (previewedCentralStyle.supportsInvert && invertedChange !== undefined) {
+      lines.push(`${invertedSymbol}=${invertedChange ? 'y' : 'n'}`)
+    }
+    if (previewedCentralStyle.supportsRotate180 && rotationChange !== undefined) {
+      const symbol = catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL
+      lines.push(`${symbol}=${rotationChange ? 'y' : 'n'}`)
+    }
+    return buildDisplayKconfigDiffLines(currentKconfigLines, lines, { removableSymbols: new Set() })
+  })
   const diffLines = $derived([
     ...(previewConfig?.diffLines ?? []),
-    ...(centralPreview?.config?.diffLines ?? [])
+    ...(centralPreview?.config?.diffLines ?? []),
+    ...configuredCentralDiff,
+    ...centralControlsDiff
   ])
-  const previewedCentralStyle = $derived(selectedCentral ? undefined : centralStyle)
   const hasAnyReflash = $derived(
     centralPreview?.config?.reflashRequired ||
       (previewConfig?.reflashRequired ?? selectedList.some(preset => preset.reflashRequired))
@@ -244,7 +278,16 @@
     supportsDuration && durationMsText.trim().length > 0 && parsedDurationMs === undefined
   )
   const canStage = $derived(
-    !previewOnly && !stageBlocker && !saving && match.eligible && previewConfig !== null && !durationInputInvalid
+    !sandbox && !previewOnly && !stageBlocker && !saving && match.eligible && previewConfig !== null && !durationInputInvalid
+  )
+  const confExport = $derived(
+    durationInputInvalid || centralPreview?.error ? null : buildDisplayConfExport(diffLines, {
+      peripheral: selectedPeripheral?.label,
+      central: selectedCentral?.label ??
+        (centralPreview?.config || configuredCentralDiff.length || centralControlsDiff.length
+          ? previewedCentralStyle?.label
+          : undefined)
+    })
   )
 
   const unstagedChanges = $derived.by(() => {
@@ -315,11 +358,13 @@
     isOpen = false
     stagedResult = null
     stageError = ''
+    copyRequest++
+    copyFeedback = null
     onClose?.()
   }
 
   function cancelDialog() {
-    onCancel?.()
+    if (!sandbox && !previewOnly) onCancel?.()
     closeDialog()
   }
 
@@ -375,6 +420,24 @@
     } catch (cause) {
       stageError = cause instanceof Error ? cause.message : String(cause)
     }
+  }
+
+  function exportConf() {
+    if (confExport) downloadText(confExport, downloadFileName(exportName, 'display.conf', 'sharp_mip'))
+  }
+
+  async function copyConf() {
+    const snippet = confExport
+    if (!snippet) return
+    const request = ++copyRequest
+    copyFeedback = null
+    let error = false
+    try {
+      await navigator.clipboard.writeText(snippet)
+    } catch {
+      error = true
+    }
+    if (request === copyRequest) copyFeedback = { snippet, error }
   }
 
   function presetAttribution(preset: DisplayPreset): string {
@@ -456,6 +519,10 @@
           {/if}
         </div>
       </div>
+
+      {#if sandbox}
+        <p class="display-warnings">This preview sandbox shows displays only in the dialog because the layout has no verified x_displays coordinates.</p>
+      {/if}
 
       {#if !match.eligible}
         <div class="display-unavailable" role="alert" aria-label="Display presets unavailable">
@@ -741,12 +808,12 @@
 
             <div class="display-diff-box" aria-label="Staged Kconfig diff section">
               <div class="display-diff-header">
-                <h3>{centralPreview?.config ? 'Kconfig preview' : 'Staged Kconfig diff'}</h3>
+                <h3>{sandbox || previewOnly || centralPreview?.config ? 'Kconfig preview' : 'Staged Kconfig diff'}</h3>
                 {#if hasAnyReflash}
                   <span class="display-chip is-warn">Reflash required</span>
                 {/if}
               </div>
-              <pre class="display-diff-pre" aria-label="Staged Kconfig diff">{#if previewConfig || centralPreview?.config}{#each diffLines as line}<span
+              <pre class="display-diff-pre" aria-label="Staged Kconfig diff">{#if diffLines.length}{#each diffLines as line}<span
                       class="display-diff-line"
                       class:is-add={line.kind === 'add'}
                       class:is-remove={line.kind === 'remove'}
@@ -759,7 +826,7 @@
               {#if canInvert && !canInvertPresets}
                 <p class="display-reflash-notice">Apply central screen polarity changes directly in the firmware <code>.conf</code> file using <code>{invertedChange === undefined ? invertedSymbol : `${invertedSymbol}=${invertedChange ? 'y' : 'n'}`}</code>.</p>
               {/if}
-              <p class="display-reflash-notice">{previewOnly
+              <p class="display-reflash-notice">{sandbox || previewOnly
                 ? 'Preview only. Staging requires a GitHub keymap with a matching .conf file.'
                 : DISPLAY_REFLASH_NOTICE}</p>
             </div>
@@ -783,8 +850,19 @@
           {#if stagedResult && !unstagedChanges}
             <span class="display-chip is-ok">Staged</span>
           {/if}
+          {#if copyFeedback && copyFeedback.snippet === confExport}
+            {#if copyFeedback.error}
+              <p role="alert">Could not copy the .conf snippet. Use Export .conf to download it.</p>
+            {:else}
+              <p role="status">Copied .conf snippet.</p>
+            {/if}
+          {/if}
         </div>
         <div class="display-footer-actions">
+          {#if confExport}
+            <Button variant="outline" onclick={exportConf}>Export .conf</Button>
+            <Button variant="outline" onclick={copyConf}>Copy .conf</Button>
+          {/if}
           <Button variant="outline" onclick={cancelDialog}>Cancel</Button>
           {#if stagedResult && !unstagedChanges}
             <Button variant="outline" onclick={closeDialog}>Done</Button>
