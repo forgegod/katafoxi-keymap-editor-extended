@@ -754,6 +754,37 @@
     min-height: 0;
   }
 
+  @media (max-width: 30rem) {
+    .app-top {
+      flex-shrink: 1;
+      overflow-y: auto;
+    }
+
+    /* Reserve space to fit the board even when the header needs to scroll. */
+    .board-stack {
+      min-height: min(8rem, 25dvh);
+    }
+
+    /* Keep expanded legend controls in the header's scrollable flow. */
+    .chrome-tools :global(.legend-panel.overlay) {
+      position: relative;
+    }
+
+    .chrome-tools :global(.legend-sizer.holding) {
+      display: none;
+    }
+
+    .chrome-tools :global(.lang-list) {
+      max-height: min(20rem, 70vh, var(--legend-popover-max-height, 70vh));
+    }
+
+    .chrome-tools :global(.delete-confirm) {
+      position: fixed;
+      inset: 50% auto auto 50%;
+      transform: translate(-50%, -50%);
+    }
+  }
+
   .host-legend-wrap {
     display: flex;
     flex-wrap: wrap;
