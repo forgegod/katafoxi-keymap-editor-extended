@@ -808,7 +808,7 @@
 
             <div class="display-diff-box" aria-label="Staged Kconfig diff section">
               <div class="display-diff-header">
-                <h3>{sandbox || previewOnly || centralPreview?.config ? 'Kconfig preview' : 'Staged Kconfig diff'}</h3>
+                <h3>{sandbox || previewOnly || centralPreview?.config || !previewConfig ? 'Kconfig preview' : 'Staged Kconfig diff'}</h3>
                 {#if hasAnyReflash}
                   <span class="display-chip is-warn">Reflash required</span>
                 {/if}

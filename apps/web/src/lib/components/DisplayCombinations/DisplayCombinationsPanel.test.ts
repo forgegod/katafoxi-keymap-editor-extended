@@ -332,7 +332,17 @@ describe('DisplayCombinationsPanel', () => {
   })
 
   it('shows manual polarity instructions when only the central style supports inversion', () => {
-    openCentralPicker()
+    const catalog = getSharpMipDisplayCatalog()
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog,
+        declared: makeDeclared({ width_px: catalog.capability.width_px, height_px: catalog.capability.height_px }),
+        source: 'github',
+        open: true
+      }
+    })
+    flushSync()
     const notice = 'Apply central screen polarity changes directly in the firmware .conf file using'
     expect(modalRoot.textContent).not.toContain(notice)
 
@@ -341,10 +351,12 @@ describe('DisplayCombinationsPanel', () => {
     const polarity = findButton('Dark background')
     expect(polarity.disabled).toBe(false)
     polarity.click()
+    findButton('Rotate 180°').click()
     flushSync()
 
     expect(polarity.getAttribute('aria-pressed')).toBe('true')
     expect(findButton('Stage display config').disabled).toBe(true)
+    expect(modalRoot.querySelector('.display-diff-header h3')?.textContent).toBe('Kconfig preview')
     expect(modalRoot.textContent).toContain(`${notice} CONFIG_SHARP_MIP_WIDGET_INVERTED=y.`)
   })
 

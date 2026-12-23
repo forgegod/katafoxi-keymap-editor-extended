@@ -329,21 +329,23 @@
               <MacroPanel />
               <BehaviorPanel />
               <LayoutDiscovery />
-              {#key [editor.source, editor.displayConfig]}
-                <DisplayCombinationsPanel
-                  catalog={getSharpMipDisplayCatalog()}
-                  declared={editor.declaredDisplay}
-                  source={editor.source}
-                  exportName={editor.draftKeymap.keyboard ?? editor.draftKeymap.layout}
-                  unavailableReason={editor.displayUnavailableReason}
-                  currentKconfigLines={editor.displayConfLines}
-                  staged={editor.stagedDisplayConfig}
-                  stageBlocker={editor.firmwareEditBlocker()}
-                  previewOnly={editor.source !== 'github' || !editor.displayConfig?.confPath}
-                  saving={editor.saving}
-                  onStage={staged => editor.stageDisplayConfig(staged)}
-                  onCancel={() => editor.stageDisplayConfig(null)}
-                />
+              {#key editor.source}
+                {#key editor.displayConfig}
+                  <DisplayCombinationsPanel
+                    catalog={getSharpMipDisplayCatalog()}
+                    declared={editor.declaredDisplay}
+                    source={editor.source}
+                    exportName={editor.draftKeymap.keyboard ?? editor.draftKeymap.layout}
+                    unavailableReason={editor.displayUnavailableReason}
+                    currentKconfigLines={editor.displayConfLines}
+                    staged={editor.stagedDisplayConfig}
+                    stageBlocker={editor.firmwareEditBlocker()}
+                    previewOnly={editor.source !== 'github' || !editor.displayConfig?.confPath}
+                    saving={editor.saving}
+                    onStage={staged => editor.stageDisplayConfig(staged)}
+                    onCancel={() => editor.stageDisplayConfig(null)}
+                  />
+                {/key}
               {/key}
               <Button
                 variant="icon"
