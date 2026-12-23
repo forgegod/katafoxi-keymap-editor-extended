@@ -46,52 +46,12 @@
   })
 
   let buildRefresh = $state(0)
-  let topEl: HTMLDivElement | undefined = $state()
-  /** Tools sit under the pipelines when they no longer fit beside them. */
-  let toolsBelow = $state(false)
   let openSourceRequest = $state<string | null>(null)
   let tourExpandLegend = $state(false)
   let tourRestartKey = $state(0)
   let clipboardExport = $state<ClipboardCopySheet | null>(null)
   let sourceBusy = $state(false)
   const zmkBusy = $derived(sourceBusy || editor.saving || editor.hostRecoveryBusy)
-
-  $effect(() => {
-    const root = topEl
-    const toolsShown = editor.draftKeymap != null
-    if (!root || !toolsShown) {
-      toolsBelow = false
-      return
-    }
-    const pipelines = root.querySelector<HTMLElement>('.chrome-pipelines')
-    const tools = root.querySelector<HTMLElement>('.chrome-tools')
-    if (!pipelines || !tools) return
-
-    const measure = () => {
-      const styles = getComputedStyle(root)
-      const padX =
-        (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0)
-      const gap = parseFloat(styles.columnGap || styles.gap) || 16
-      const available = root.clientWidth - padX
-      const pipelinesW = pipelines.offsetWidth
-      const legend = tools.querySelector<HTMLElement>('.host-legend-strip')
-      const gaps = tools.querySelector<HTMLElement>('.host-gaps')
-      const toolsW =
-        (legend?.scrollWidth ?? tools.scrollWidth) +
-        (gaps ? gaps.offsetWidth + 12 : 0)
-      toolsBelow = pipelinesW + gap + toolsW > available + 1
-    }
-    measure()
-
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(root)
-    observer.observe(pipelines)
-    observer.observe(tools)
-    const legend = tools.querySelector('.host-legend-strip')
-    if (legend) observer.observe(legend)
-    return () => observer.disconnect()
-  })
 
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -246,273 +206,271 @@
 </script>
 
 <Loader load={initialize}>
-  <div
-    class="app-top"
-    class:tools-below={toolsBelow}
-    bind:this={topEl}
-  >
-    <!-- Pipeline chrome: buttons use Common/Button (not #actions descendant styles). -->
-    <div class="app-chrome" id="actions">
-      <div class="chrome-pipelines">
-        <div class="chrome-lane chrome-zmk" aria-label="What the firmware sends">
-          <span
-            class="lane-label"
-            class:loading={zmkBusy}
-            aria-busy={zmkBusy || undefined}
-            title="What the firmware sends — source, edit history, and publish"
-          >ZMKee</span>
+  <div class="app-top">
+    <div class="chrome-editor">
+      <!-- Pipeline chrome: buttons use Common/Button (not #actions descendant styles). -->
+      <div class="app-chrome" id="actions">
+        <div class="chrome-pipelines">
+          <div class="chrome-lane chrome-zmk" aria-label="What the firmware sends">
+            <span
+              class="lane-label"
+              class:loading={zmkBusy}
+              aria-busy={zmkBusy || undefined}
+              title="What the firmware sends — source, edit history, and publish"
+            >ZMKee</span>
 
-          {#if editor.draftKeymap && (editor.isPublishDirty || editor.source !== 'demo')}
-            <div class="chrome-group chrome-draft">
-              <ChromeStatus
-                class="publish-status{editor.source === 'filesystem' ? ' filesystem' : ''}{!editor.isDirty && editor.isHostRepoDirty
-                  ? ' stacked'
-                  : ''}"
-                dirty={editor.isPublishDirty || editor.hasLocalHostRecovery || editor.hasPendingFirmwareRecovery || (editor.source === 'usb' && !!editor.usbStatus?.dirty)}
-                label={editor.source === 'usb' ? editor.usbStatus?.state === 'disconnected' ? 'USB disconnected' : editor.usbStatus?.dirty ? 'USB unsaved' : 'USB settings' : editor.source === 'filesystem' ? editor.statusText.split(';')[0] : editor._omitHostKeymapSnapshotOnCommit && editor.hasLocalHostRecovery ? 'Browser-local' : editor.hasPendingFirmwareRecovery ? 'Recovery' : editor.isPublishDirty
-                  ? editor.isDirty
-                    ? 'Changed'
-                    : 'Host\nchanged'
-                  : editor.source === 'clipboard'
-                    ? 'Ready'
-                    : 'Saved'}
-                title={editor.statusText}
-              />
-              {#if editor.source !== 'usb'}
-              <Button
-                variant="danger"
-                class="discard-draft"
-                title={editor.source === 'filesystem'
-                  ? 'Revert firmware to the verified browser baseline; does not resolve a pending save attempt or change disk or host files'
-                  : editor.isDirty
-                  ? 'Revert all unpublished edits to the last loaded keymap'
-                  : editor.source === 'github' && editor.isHostRepoDirty
-                  ? 'No unpublished firmware edits to discard — only the host layout differs from the repo (use Discard host changes in the HOST lane)'
-                  : 'No unpublished edits to discard'}
-                disabled={!editor.isDirty || editor.saving}
-                onclick={() => {
-                  const ok = window.confirm(
-                    editor.source === 'filesystem'
-                      ? 'Discard the mutable firmware draft and restore its verified browser baseline? This does not resolve a pending save attempt, read or change disk files, or discard host edits.\n\nThis cannot be undone with Undo.'
-                      : 'Discard all unpublished edits and restore the last loaded keymap?\n\nThis cannot be undone with Undo.'
-                  )
-                  if (!ok) return
-                  void editor.discardDraft()
+            {#if editor.draftKeymap && (editor.isPublishDirty || editor.source !== 'demo')}
+              <div class="chrome-group chrome-draft">
+                <ChromeStatus
+                  class="publish-status{editor.source === 'filesystem' ? ' filesystem' : ''}{!editor.isDirty && editor.isHostRepoDirty
+                    ? ' stacked'
+                    : ''}"
+                  dirty={editor.isPublishDirty || editor.hasLocalHostRecovery || editor.hasPendingFirmwareRecovery || (editor.source === 'usb' && !!editor.usbStatus?.dirty)}
+                  label={editor.source === 'usb' ? editor.usbStatus?.state === 'disconnected' ? 'USB disconnected' : editor.usbStatus?.dirty ? 'USB unsaved' : 'USB settings' : editor.source === 'filesystem' ? editor.statusText.split(';')[0] : editor._omitHostKeymapSnapshotOnCommit && editor.hasLocalHostRecovery ? 'Browser-local' : editor.hasPendingFirmwareRecovery ? 'Recovery' : editor.isPublishDirty
+                    ? editor.isDirty
+                      ? 'Changed'
+                      : 'Host\nchanged'
+                    : editor.source === 'clipboard'
+                      ? 'Ready'
+                      : 'Saved'}
+                  title={editor.statusText}
+                />
+                {#if editor.source !== 'usb'}
+                <Button
+                  variant="danger"
+                  class="discard-draft"
+                  title={editor.source === 'filesystem'
+                    ? 'Revert firmware to the verified browser baseline; does not resolve a pending save attempt or change disk or host files'
+                    : editor.isDirty
+                    ? 'Revert all unpublished edits to the last loaded keymap'
+                    : editor.source === 'github' && editor.isHostRepoDirty
+                    ? 'No unpublished firmware edits to discard — only the host layout differs from the repo (use Discard host changes in the HOST lane)'
+                    : 'No unpublished edits to discard'}
+                  disabled={!editor.isDirty || editor.saving}
+                  onclick={() => {
+                    const ok = window.confirm(
+                      editor.source === 'filesystem'
+                        ? 'Discard the mutable firmware draft and restore its verified browser baseline? This does not resolve a pending save attempt, read or change disk files, or discard host edits.\n\nThis cannot be undone with Undo.'
+                        : 'Discard all unpublished edits and restore the last loaded keymap?\n\nThis cannot be undone with Undo.'
+                    )
+                    if (!ok) return
+                    void editor.discardDraft()
+                  }}
+                >
+                  {editor.source === 'filesystem' ? 'Discard firmware draft' : 'Discard draft'}
+                </Button>
+                {/if}
+              </div>
+            {/if}
+
+            <div class="chrome-group chrome-source">
+              <KeyboardPicker
+                openSource={openSourceRequest}
+                onOpenSourceConsumed={() => (openSourceRequest = null)}
+                onBusyChange={busy => (sourceBusy = busy)}
+                onSelect={async event => {
+                  if (event.source === 'filesystem') return editor.selectFilesystemKeyboard(event)
+                  await editor.selectKeyboard(event)
+                  return editor.source === event.source && (event.source !== 'github' || (
+                    editor.githubMeta?.repository === event.github.repository &&
+                    editor.githubMeta?.branch === event.github.branch &&
+                    editor.githubMeta?.keymapPath === event.github.keymapPath
+                  ))
                 }}
-              >
-                {editor.source === 'filesystem' ? 'Discard firmware draft' : 'Discard draft'}
-              </Button>
+                onLogout={() => editor.clearLoadedKeymap()}
+              />
+            </div>
+
+            {#if editor.draftKeymap}
+              <div class="chrome-group actions-history">
+                <MacroPanel />
+                <BehaviorPanel />
+                <LayoutDiscovery />
+                {#key editor.source}
+                  {#key editor.displayConfig}
+                    <DisplayCombinationsPanel
+                      catalog={getSharpMipDisplayCatalog()}
+                      declared={editor.declaredDisplay}
+                      source={editor.source}
+                      exportName={editor.draftKeymap.keyboard ?? editor.draftKeymap.layout}
+                      unavailableReason={editor.displayUnavailableReason}
+                      currentKconfigLines={editor.displayConfLines}
+                      staged={editor.stagedDisplayConfig}
+                      stageBlocker={editor.firmwareEditBlocker()}
+                      previewOnly={editor.source !== 'github' || !editor.displayConfig?.confPath}
+                      saving={editor.saving}
+                      onStage={staged => editor.stageDisplayConfig(staged)}
+                      onCancel={() => editor.stageDisplayConfig(null)}
+                    />
+                  {/key}
+                {/key}
+                <Button
+                  variant="icon"
+                  class="history"
+                  aria-label="Undo"
+                  title="Undo (Ctrl/Cmd+Z)"
+                  disabled={!editor.canUndo}
+                  onclick={() => editor.undo()}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9 14 4 9l5-5" />
+                    <path d="M4 9h11a5 5 0 0 1 0 10H12" />
+                  </svg>
+                </Button>
+                <Button
+                  variant="icon"
+                  class="history"
+                  aria-label="Redo"
+                  title="Redo (Ctrl/Cmd+Shift+Z)"
+                  disabled={!editor.canRedo}
+                  onclick={() => editor.redo()}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="m15 14 5-5-5-5" />
+                    <path d="M20 9H9a5 5 0 0 0 0 10h3" />
+                  </svg>
+                </Button>
+              </div>
+            {/if}
+
+            <div class="chrome-group actions-publish">
+              {#if editor.source === 'filesystem'}
+                <Button
+                  variant="outline"
+                  title="Open filesystem Save, reconnect and recovery controls"
+                  onclick={() => (openSourceRequest = 'filesystem')}
+                >Filesystem actions</Button>
+              {/if}
+              {#if editor.source === 'demo'}
+                <span
+                  class="demo-status"
+                  title="Starter layout edits stay in this browser. Connect GitHub or Local to save a real config."
+                >
+                  Start — not saved to a repo
+                </span>
+              {/if}
+              {#if editor.source === 'clipboard' && editor.draftKeymap}
+                <Button
+                  variant="publish"
+                  ready={editor.isDirty || !clipboardExport}
+                  title="Copy the current .keymap text so you can paste it into your firmware repo"
+                  disabled={editor.saving}
+                  onclick={() => void handleCopyClipboard()}
+                >
+                  {editor.saving ? 'Copying' : 'Copy .keymap'}
+                  {#if editor.saving}<Spinner />{/if}
+                </Button>
+              {/if}
+              {#if editor.source === 'local'}
+                <Button
+                  variant="publish"
+                  ready={editor.isDirty}
+                  disabled={!editor.isDirty || editor.saving}
+                  onclick={handleWriteFiles}
+                >
+                  {editor.saving ? 'Saving' : 'Write files'}
+                  {#if editor.saving}<Spinner />{/if}
+                </Button>
+              {/if}
+              {#if editor.source === 'github'}
+                <Button
+                  variant="publish"
+                  ready={editor.isPublishDirty}
+                  title={editor._omitHostKeymapSnapshotOnCommit
+                    ? editor.hasLocalHostRecovery
+                      ? 'Commit firmware only; host edits cannot be saved to GitHub'
+                      : 'Commit firmware only; host snapshot and install-file writes are disabled'
+                    : 'Commit keymap and host layout snapshot to the GitHub repository'}
+                  disabled={!editor.isPublishDirty || editor.saving}
+                  onclick={handleCommitToGitHub}
+                >
+                  {editor.saving ? 'Saving' : 'Commit'}
+                  {#if editor.saving}<Spinner />{/if}
+                </Button>
+                {#if editor.githubMeta}
+                  <FirmwareBuild
+                    repository={editor.githubMeta.repository}
+                    branch={editor.githubMeta.branch}
+                    refreshKey={buildRefresh}
+                  />
+                {/if}
               {/if}
             </div>
-          {/if}
-
-          <div class="chrome-group chrome-source">
-            <KeyboardPicker
-              openSource={openSourceRequest}
-              onOpenSourceConsumed={() => (openSourceRequest = null)}
-              onBusyChange={busy => (sourceBusy = busy)}
-              onSelect={async event => {
-                if (event.source === 'filesystem') return editor.selectFilesystemKeyboard(event)
-                await editor.selectKeyboard(event)
-                return editor.source === event.source && (event.source !== 'github' || (
-                  editor.githubMeta?.repository === event.github.repository &&
-                  editor.githubMeta?.branch === event.github.branch &&
-                  editor.githubMeta?.keymapPath === event.github.keymapPath
-                ))
-              }}
-              onLogout={() => editor.clearLoadedKeymap()}
-            />
           </div>
 
           {#if editor.draftKeymap}
-            <div class="chrome-group actions-history">
-              <MacroPanel />
-              <BehaviorPanel />
-              <LayoutDiscovery />
-              {#key editor.source}
-                {#key editor.displayConfig}
-                  <DisplayCombinationsPanel
-                    catalog={getSharpMipDisplayCatalog()}
-                    declared={editor.declaredDisplay}
-                    source={editor.source}
-                    exportName={editor.draftKeymap.keyboard ?? editor.draftKeymap.layout}
-                    unavailableReason={editor.displayUnavailableReason}
-                    currentKconfigLines={editor.displayConfLines}
-                    staged={editor.stagedDisplayConfig}
-                    stageBlocker={editor.firmwareEditBlocker()}
-                    previewOnly={editor.source !== 'github' || !editor.displayConfig?.confPath}
-                    saving={editor.saving}
-                    onStage={staged => editor.stageDisplayConfig(staged)}
-                    onCancel={() => editor.stageDisplayConfig(null)}
-                  />
-                {/key}
-              {/key}
-              <Button
-                variant="icon"
-                class="history"
-                aria-label="Undo"
-                title="Undo (Ctrl/Cmd+Z)"
-                disabled={!editor.canUndo}
-                onclick={() => editor.undo()}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="M9 14 4 9l5-5" />
-                  <path d="M4 9h11a5 5 0 0 1 0 10H12" />
-                </svg>
-              </Button>
-              <Button
-                variant="icon"
-                class="history"
-                aria-label="Redo"
-                title="Redo (Ctrl/Cmd+Shift+Z)"
-                disabled={!editor.canRedo}
-                onclick={() => editor.redo()}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  <path d="m15 14 5-5-5-5" />
-                  <path d="M20 9H9a5 5 0 0 0 0 10h3" />
-                </svg>
-              </Button>
+            <div class="chrome-lane chrome-host" aria-label="What the OS types">
+              <HostPipeline />
+              {#if editor.source === 'github' && editor._omitHostKeymapSnapshotOnCommit && editor.hasLocalHostRecovery}
+                <Button variant="danger" disabled={editor.hostRecoveryBusy || editor.saving} onclick={() => void editor.discardLocalHostEdits()}>
+                  Discard local host edits
+                </Button>
+              {:else if editor.source === 'github' && !editor._omitHostKeymapSnapshotOnCommit && editor.isHostRepoDirty}
+                <Button
+                  variant="danger"
+                  title="Revert the host layout to the GitHub repository baseline (or default system English if none is committed)"
+                  disabled={editor.hostRecoveryBusy || editor.saving}
+                  onclick={() => {
+                    const ok = window.confirm(
+                      'Discard unpublished host layout changes and revert to the GitHub repository baseline (or default system English if no host snapshot is committed)?\n\nFirmware edits and remote GitHub files are unchanged.'
+                    )
+                    if (!ok) return
+                    void editor.discardHostRepoChanges()
+                  }}
+                >
+                  Discard host changes
+                </Button>
+              {/if}
             </div>
           {/if}
-
-          <div class="chrome-group actions-publish">
-            {#if editor.source === 'filesystem'}
-              <Button
-                variant="outline"
-                title="Open filesystem Save, reconnect and recovery controls"
-                onclick={() => (openSourceRequest = 'filesystem')}
-              >Filesystem actions</Button>
-            {/if}
-            {#if editor.source === 'demo'}
-              <span
-                class="demo-status"
-                title="Starter layout edits stay in this browser. Connect GitHub or Local to save a real config."
-              >
-                Start — not saved to a repo
-              </span>
-            {/if}
-            {#if editor.source === 'clipboard' && editor.draftKeymap}
-              <Button
-                variant="publish"
-                ready={editor.isDirty || !clipboardExport}
-                title="Copy the current .keymap text so you can paste it into your firmware repo"
-                disabled={editor.saving}
-                onclick={() => void handleCopyClipboard()}
-              >
-                {editor.saving ? 'Copying' : 'Copy .keymap'}
-                {#if editor.saving}<Spinner />{/if}
-              </Button>
-            {/if}
-            {#if editor.source === 'local'}
-              <Button
-                variant="publish"
-                ready={editor.isDirty}
-                disabled={!editor.isDirty || editor.saving}
-                onclick={handleWriteFiles}
-              >
-                {editor.saving ? 'Saving' : 'Write files'}
-                {#if editor.saving}<Spinner />{/if}
-              </Button>
-            {/if}
-            {#if editor.source === 'github'}
-              <Button
-                variant="publish"
-                ready={editor.isPublishDirty}
-                title={editor._omitHostKeymapSnapshotOnCommit
-                  ? editor.hasLocalHostRecovery
-                    ? 'Commit firmware only; host edits cannot be saved to GitHub'
-                    : 'Commit firmware only; host snapshot and install-file writes are disabled'
-                  : 'Commit keymap and host layout snapshot to the GitHub repository'}
-                disabled={!editor.isPublishDirty || editor.saving}
-                onclick={handleCommitToGitHub}
-              >
-                {editor.saving ? 'Saving' : 'Commit'}
-                {#if editor.saving}<Spinner />{/if}
-              </Button>
-              {#if editor.githubMeta}
-                <FirmwareBuild
-                  repository={editor.githubMeta.repository}
-                  branch={editor.githubMeta.branch}
-                  refreshKey={buildRefresh}
-                />
-              {/if}
-            {/if}
-          </div>
         </div>
 
-        {#if editor.draftKeymap}
-          <div class="chrome-lane chrome-host" aria-label="What the OS types">
-            <HostPipeline />
-            {#if editor.source === 'github' && editor._omitHostKeymapSnapshotOnCommit && editor.hasLocalHostRecovery}
-              <Button variant="danger" disabled={editor.hostRecoveryBusy || editor.saving} onclick={() => void editor.discardLocalHostEdits()}>
-                Discard local host edits
-              </Button>
-            {:else if editor.source === 'github' && !editor._omitHostKeymapSnapshotOnCommit && editor.isHostRepoDirty}
-              <Button
-                variant="danger"
-                title="Revert the host layout to the GitHub repository baseline (or default system English if none is committed)"
-                disabled={editor.hostRecoveryBusy || editor.saving}
-                onclick={() => {
-                  const ok = window.confirm(
-                    'Discard unpublished host layout changes and revert to the GitHub repository baseline (or default system English if no host snapshot is committed)?\n\nFirmware edits and remote GitHub files are unchanged.'
-                  )
-                  if (!ok) return
-                  void editor.discardHostRepoChanges()
-                }}
-              >
-                Discard host changes
-              </Button>
+        {#if editor.source === 'filesystem'}
+          <div class="save-notice warning" role="status" aria-label="Filesystem firmware status">{editor.statusText}</div>
+        {/if}
+        {#if editor.source === 'github' && editor._omitHostKeymapSnapshotOnCommit}
+          <div class="save-notice warning" role="status" aria-label="Host publication status">{editor.statusText}</div>
+        {/if}
+        {#if editor.saveNotice}
+          <div
+            class="save-notice"
+            class:warning={editor.saveNotice.kind === 'warning'}
+            class:error={editor.saveNotice.kind === 'error'}
+            role={editor.saveNotice.kind === 'error' ? 'alert' : 'status'}
+          >
+            {#each editor.saveNotice.messages as message}
+              <p>{message}</p>
+            {/each}
+            {#each editor.saveNotice.links ?? [] as link}
+              <p>
+                <a href={link.href} target="_blank" rel="noopener noreferrer"
+                  >{link.label}</a
+                >
+              </p>
+            {/each}
+            {#if editor.saveNotice.recovery === 'stale-github-base' && editor.source === 'github' && editor.draftKeymap && editor.layout}
+              <div class="save-notice-actions">
+                <Button variant="outline" onclick={() => void handleBackupDraftCopy()}>
+                  Copy .keymap
+                </Button>
+                <Button variant="danger" onclick={() => void handleDiscardAndReloadGithub()}>
+                  Discard draft &amp; reload latest
+                </Button>
+              </div>
             {/if}
           </div>
         {/if}
       </div>
 
-      {#if editor.source === 'filesystem'}
-        <div class="save-notice warning" role="status" aria-label="Filesystem firmware status">{editor.statusText}</div>
-      {/if}
-      {#if editor.source === 'github' && editor._omitHostKeymapSnapshotOnCommit}
-        <div class="save-notice warning" role="status" aria-label="Host publication status">{editor.statusText}</div>
-      {/if}
-      {#if editor.saveNotice}
-        <div
-          class="save-notice"
-          class:warning={editor.saveNotice.kind === 'warning'}
-          class:error={editor.saveNotice.kind === 'error'}
-          role={editor.saveNotice.kind === 'error' ? 'alert' : 'status'}
-        >
-          {#each editor.saveNotice.messages as message}
-            <p>{message}</p>
-          {/each}
-          {#each editor.saveNotice.links ?? [] as link}
-            <p>
-              <a href={link.href} target="_blank" rel="noopener noreferrer"
-                >{link.label}</a
-              >
-            </p>
-          {/each}
-          {#if editor.saveNotice.recovery === 'stale-github-base' && editor.source === 'github' && editor.draftKeymap && editor.layout}
-            <div class="save-notice-actions">
-              <Button variant="outline" onclick={() => void handleBackupDraftCopy()}>
-                Copy .keymap
-              </Button>
-              <Button variant="danger" onclick={() => void handleDiscardAndReloadGithub()}>
-                Discard draft &amp; reload latest
-              </Button>
-            </div>
-          {/if}
+      {#if editor.draftKeymap}
+        <div class="chrome-tools" aria-label="Legend tools">
+          <div class="host-legend-wrap">
+            <HostLegendPicker forceOpen={tourExpandLegend} />
+            <HostBasicGaps />
+          </div>
         </div>
       {/if}
     </div>
-
-    {#if editor.draftKeymap}
-      <div class="chrome-tools" aria-label="Legend tools">
-        <div class="host-legend-wrap">
-          <HostLegendPicker forceOpen={tourExpandLegend} />
-          <HostBasicGaps />
-        </div>
-      </div>
-    {/if}
 
     <div class="chrome-corner">
       {#if editor.source === 'demo' && editor.draftKeymap}
@@ -579,24 +537,47 @@
 <div id="modal-root"></div>
 
 <style>
-  /* Pipelines (white) + legend tools (stage) share one top band; not one chrome block. */
   .app-top {
-    position: relative;
+    flex: none;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'editor corner';
+    align-items: start;
+    gap: 6px 16px;
+    padding: 0 8px;
+    background: var(--stage-bg);
+  }
+
+  .chrome-editor {
+    grid-area: editor;
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
     gap: 6px 16px;
-    background: var(--stage-bg);
+    margin-top: 6px;
   }
 
   .chrome-corner {
-    position: absolute;
+    grid-area: corner;
+    justify-self: end;
     z-index: 6;
-    top: 6px;
-    right: 8px;
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 6px;
+  }
+
+  @media (max-width: 48rem) {
+    .app-top {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: 'corner' 'editor';
+      padding-top: 6px;
+    }
+
+    .chrome-editor {
+      margin-top: 0;
+    }
   }
 
   .chrome-corner :global(.tour-reopen) {
@@ -608,12 +589,13 @@
   .app-chrome {
     position: relative;
     z-index: 5;
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
     gap: 8px;
-    margin: 6px 0 0 8px;
     padding: 0;
     font-size: var(--font-md);
     background: transparent;
@@ -627,17 +609,17 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;
-    min-width: 0;
+    max-width: 100%;
   }
 
   /* Each pipeline is its own sausage; stage shows in the gap between. */
   .chrome-lane {
     display: flex;
     flex: 0 0 auto;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: flex-end;
     gap: 4px 6px;
-    min-width: 0;
+    max-width: 100%;
     box-sizing: border-box;
     padding: 4px 8px;
     background: var(--surface);
@@ -698,44 +680,34 @@
   }
 
   .chrome-pipelines :global(.host-pipeline) {
+    flex-wrap: wrap;
     gap: 4px 6px;
   }
 
-  /* Same panel as before: on stage, own controls, not under #actions. */
   .chrome-tools {
     position: relative;
     z-index: 4;
     flex: 1 1 auto;
     min-width: 0;
-    margin: 6px 8px 0 0;
-    /* Keep the trailing edge clear of the absolute theme + repo controls. */
-    padding: 0 calc(2 * var(--chrome-h) + 20px) 2px 12px;
-    box-sizing: border-box;
+    padding-bottom: 2px;
   }
 
-  .chrome-tools::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 2px;
-    bottom: 2px;
-    width: 1px;
-    background: var(--border-soft);
+  /* The view toggles can wrap above the legend table when they need more room. */
+  .chrome-tools :global(.legend-body) {
+    max-width: 100%;
+    flex-wrap: wrap;
   }
 
-  .app-top.tools-below .chrome-tools {
-    flex: 1 1 100%;
-    margin: 0 8px 0;
-    padding: 8px 4px 2px 2px;
-  }
-
-  .app-top.tools-below .chrome-tools::before {
-    left: 2px;
-    right: 2px;
-    top: 0;
-    bottom: auto;
-    width: auto;
-    height: 1px;
+  @media (max-width: 30rem) {
+    .chrome-tools :global(.legend-view) {
+      width: auto;
+      max-width: 100%;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      border-right: 0;
+      border-radius: 5px;
+    }
   }
 
   .chrome-group {
@@ -756,10 +728,9 @@
   .demo-status {
     display: inline-flex;
     align-items: center;
-    height: var(--chrome-h);
+    min-height: var(--chrome-h);
     color: var(--text-muted);
     font-size: var(--font-sm, 0.85rem);
-    white-space: nowrap;
   }
 
   .board-stack {
@@ -796,6 +767,7 @@
     padding: 8px 12px;
     font-size: var(--font-sm);
     line-height: 1.4;
+    overflow-wrap: anywhere;
     border-radius: 5px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
   }
