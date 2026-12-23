@@ -227,6 +227,180 @@ describe('DisplayCombinationsPanel', () => {
     vi.unstubAllGlobals()
   })
 
+  function openCentralPicker(catalog = getSharpMipDisplayCatalog(), overrides: Partial<DeclaredDisplayState> = {}) {
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog,
+        declared: makeDeclared({
+          width_px: catalog.capability.width_px,
+          height_px: catalog.capability.height_px,
+          ...overrides
+        }),
+        open: true
+      }
+    })
+    flushSync()
+  }
+
+  function centralStyleButton(label: string) {
+    return [...modalRoot.querySelectorAll<HTMLButtonElement>('.display-central-style')]
+      .find(button => button.querySelector('.display-preset-title')?.textContent === label)!
+  }
+
+  function centralInput(label: string) {
+    return [...modalRoot.querySelectorAll<HTMLLabelElement>('.display-central-picker label')]
+      .find(element => element.textContent?.trim().startsWith(label))!.querySelector('input')!
+  }
+
+  function centralDiff() {
+    return modalRoot.querySelector('.display-diff-pre')!.textContent ?? ''
+  }
+
+  function selectStyle(label: string) {
+    centralStyleButton(label).click()
+    flushSync()
+  }
+
+  function availableCentralCatalog() {
+    const catalog = getSharpMipDisplayCatalog()
+    function available<T extends { implemented: boolean; license: { cleared: boolean } }>(entry: T): T {
+      return { ...entry, implemented: true, license: { ...entry.license, cleared: true } }
+    }
+    return validateDisplayCatalog({
+      ...catalog,
+      centralStyles: catalog.centralStyles!.map(available),
+      centralAddons: catalog.centralAddons!.map(available)
+    })
+  }
+
+  it('lists the audited statuses and keeps untouched Default out of the peripheral diff', () => {
+    openCentralPicker()
+    expect(centralStyleButton('Default').getAttribute('aria-pressed')).toBe('true')
+    expect(centralStyleButton('Default').disabled).toBe(false)
+    for (const [label, status] of [
+      ['Strata', 'Pending firmware'],
+      ['Gem', 'License pending'],
+      ['Battery', 'License pending'],
+      ['Elemental', 'License pending'],
+      ['Compact', 'License pending']
+    ]) {
+      expect(centralStyleButton(label).disabled).toBe(true)
+      expect(centralStyleButton(label).textContent).toContain(status)
+      selectStyle(label)
+    }
+    for (const [label, status] of [
+      ['Modifiers', 'Pending firmware'],
+      ['HID locks', 'Pending firmware'],
+      ['Raw HID host telemetry', 'License pending']
+    ]) {
+      const input = centralInput(label)
+      expect(input.disabled).toBe(true)
+      expect(input.closest('label')?.textContent).toContain(status)
+    }
+    expect(modalRoot.textContent).toContain('docs/qmk-hid-host.md')
+    expect(modalRoot.textContent).toContain('WPM tracking uses extra RAM')
+    expect(centralDiff()).not.toContain('CONFIG_SHARP_MIP_CENTRAL_')
+    selectStyle('Default')
+    expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y')
+    expect(centralDiff()).toContain('CONFIG_SHARP_MIP_DISPLAY_PRESET_')
+  })
+
+  it('applies the existing mounting baseline and widget polarity to the central SVG', () => {
+    openCentralPicker(getSharpMipDisplayCatalog(), { rotation_deg: 180 })
+    const screen = modalRoot.querySelector('.display-central-screen')!
+    expect(screen.getAttribute('viewBox')).toBe('0 0 68 160')
+    expect(screen.querySelector('image')?.getAttribute('href')).toBe('/display-previews/central-default.svg')
+    expect(screen.querySelector('g')?.getAttribute('transform')).toBe('rotate(0 34 80)')
+    expect(screen.classList.contains('is-light')).toBe(true)
+    findButton('Rotate 180°').click()
+    findButton('Dark background').click()
+    flushSync()
+    expect(screen.querySelector('g')?.getAttribute('transform')).toBe('rotate(180 34 80)')
+    expect(screen.classList.contains('is-light')).toBe(false)
+    expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_ROTATE_180=n')
+    expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_WIDGET_INVERTED=y')
+    expect(centralDiff()).not.toContain('CONFIG_SHARP_MIP_CENTRAL_')
+  })
+
+  it('emits compatible add-ons and active options from a synthetic available catalog', () => {
+    const catalog = availableCentralCatalog()
+    // The core emitter resolves add-on definitions from its bundled catalog singleton.
+    const bundled = getSharpMipDisplayCatalog()
+    const originalAddons = bundled.centralAddons
+    bundled.centralAddons = catalog.centralAddons
+    try {
+      openCentralPicker(catalog)
+      selectStyle('Compact')
+      expect(modalRoot.textContent).toContain('Compact reuses Modifiers and HID locks in its reserved slot.')
+      for (const label of ['Modifiers', 'HID locks', 'Raw HID host telemetry']) centralInput(label).click()
+      flushSync()
+      centralInput('Show host time').click()
+      const layouts = centralInput('Host input layout names')
+      layouts.value = 'US,UK'
+      layouts.dispatchEvent(new Event('input', { bubbles: true }))
+      flushSync()
+      for (const line of [
+        'STYLE_COMPACT=y',
+        'MODIFIERS=y',
+        'HID_INDICATORS=y',
+        'RAW_HID=y',
+        'RAW_HID_TIME=n',
+        'RAW_HID_VOLUME=y',
+        'RAW_HID_LAYOUT=y',
+        'RAW_HID_LAYOUTS="US,UK"'
+      ]) expect(centralDiff()).toContain(`+ CONFIG_SHARP_MIP_CENTRAL_${line}`)
+
+      selectStyle('Strata')
+      expect(centralInput('Modifiers').disabled).toBe(true)
+      expect(centralInput('Modifiers').closest('label')?.textContent).toContain('Incompatible with Strata')
+      expect(centralInput('Raw HID host telemetry').checked).toBe(false)
+      centralInput('Base layer second from bottom').click()
+      flushSync()
+      expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=y')
+      expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND=n')
+      expect(centralDiff()).not.toMatch(/STYLE_COMPACT|MODIFIERS|RAW_HID/)
+
+      selectStyle('Gem')
+      const max = centralInput('Fixed WPM maximum')
+      expect(max.min).toBe('10')
+      expect(max.max).toBe('300')
+      max.value = '301'
+      max.dispatchEvent(new Event('input', { bubbles: true }))
+      flushSync()
+      expect(modalRoot.querySelector('[role="alert"]')?.textContent).toContain('wpm_fixed_range_max')
+      expect(centralDiff()).not.toContain('STYLE_GEM')
+      max.value = '300'
+      max.dispatchEvent(new Event('input', { bubbles: true }))
+      flushSync()
+      expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_GEM_WPM_FIXED_RANGE_MAX=300')
+      expect(centralDiff()).not.toContain('BASE_LAYER_SECOND')
+    } finally {
+      bundled.centralAddons = originalAddons
+    }
+  })
+
+  it('starts animated central SVGs paused with reduced motion and permits explicit playback', () => {
+    stubMatchMedia(true)
+    openCentralPicker(availableCentralCatalog())
+    selectStyle('Elemental')
+    const object = modalRoot.querySelector<HTMLObjectElement>('.display-central-screen object')!
+    expect(object.getAttribute('data')).toBe('/display-previews/central-elemental.svg')
+    const documentElement = { localName: 'svg', pauseAnimations: vi.fn(), unpauseAnimations: vi.fn() }
+    Object.defineProperty(object, 'contentDocument', { value: { documentElement } })
+    object.dispatchEvent(new Event('load'))
+    flushSync()
+    expect(documentElement.pauseAnimations).toHaveBeenCalled()
+    expect(documentElement.unpauseAnimations).not.toHaveBeenCalled()
+    findButton('Play preview').click()
+    flushSync()
+    expect(documentElement.unpauseAnimations).toHaveBeenCalledTimes(1)
+    documentElement.pauseAnimations.mockClear()
+    findButton('Pause preview').click()
+    flushSync()
+    expect(documentElement.pauseAnimations).toHaveBeenCalledTimes(1)
+  })
+
   it('uses an outline launcher button and opens the modal dialog', async () => {
     view = mount(DisplayCombinationsPanel, {
       target,
@@ -358,15 +532,8 @@ describe('DisplayCombinationsPanel', () => {
 
   it('cycles boot art, switches to static pixels and applies polarity and rotation', () => {
     const preview = openBundledPreview('random_boot_balloon_mountain')
-    const idle = modalRoot.querySelector('.mip-preview[data-role="central"]')!
-    expect(idle.getAttribute('data-preview-source')).toBe('idle')
-    expect(idle.querySelector('[data-central-status="sharp_mip"]')).not.toBeNull()
-    expect(idle.querySelector('[data-wpm-curve="true"]')).not.toBeNull()
-    const profiles = idle.querySelectorAll('[data-bt-profile]')
-    expect(profiles).toHaveLength(5)
-    expect(idle.querySelector('[data-bt-profile="1"]')?.getAttribute('data-selected')).toBe('true')
-    expect(idle.querySelector('[data-bt-profile="2"]')?.getAttribute('data-selected')).toBe('false')
-    expect(idle.querySelector('[data-layer-label="true"]')?.textContent?.trim()).toBe('default')
+    const central = modalRoot.querySelector('.mip-preview[data-role="central"]')!
+    expect(central.querySelector('image')?.getAttribute('href')).toBe('/display-previews/central-default.svg')
     expectFrame(preview, 'balloon', 2)
     advance(600)
     expectFrame(preview, 'mountain', 2)
@@ -1009,6 +1176,12 @@ describe('KeyboardLayout optional displaySlots', () => {
     const central = target.querySelector<HTMLElement>('.display-slot-overlay[data-display-slot-role="central"] .mip-preview')!
     const peripheral = target.querySelector<HTMLElement>('.display-slot-overlay[data-display-slot-role="peripheral"] .mip-preview')!
     expect(central.dataset.previewSource).toBe('idle')
+    expect(central.querySelector('[data-central-status="sharp_mip"]')).not.toBeNull()
+    expect(central.querySelector('[data-wpm-curve="true"]')).not.toBeNull()
+    expect(central.querySelectorAll('[data-bt-profile]')).toHaveLength(5)
+    expect(central.querySelector('[data-bt-profile="1"]')?.getAttribute('data-selected')).toBe('true')
+    expect(central.querySelector('[data-bt-profile="2"]')?.getAttribute('data-selected')).toBe('false')
+    expect(central.querySelector('[data-layer-label="true"]')?.textContent?.trim()).toBe('default')
     expect(peripheral.dataset.previewSource).toBe('extracted')
     expect(peripheral.dataset.playing).toBe('true')
     expect(peripheral.querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro01')

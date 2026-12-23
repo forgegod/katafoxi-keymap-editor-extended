@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { validateDisplayCatalog } from '@keymap-editor/keymap-core'
+import { getSharpMipDisplayCatalog, validateDisplayCatalog } from '@keymap-editor/keymap-core'
 import {
   buildDisplayKconfigDiffLines,
+  centralAddonAvailability,
+  centralStyleAvailability,
+  centralStylePreview,
   classifyDisplayPreview,
   deriveDeclaredDisplayStateFromSlots,
   deriveDisplayStateFromReport,
   displayConfigFromInfo,
+  DEFAULT_CENTRAL_STYLE_SELECTION,
   DISPLAY_FILTER_TABS,
   DISPLAY_REFLASH_NOTICE,
   displayModeLabel,
@@ -13,14 +17,92 @@ import {
   formatFlashBytes,
   pairPresetsByRole,
   presetSupportsDuration,
+  previewCentralStyleConfig,
   readDisplayKconfigState,
   resolveActiveDisplayPreviews,
   resolveDisplayMatch,
+  selectCentralStyle,
+  setCentralOption,
   stageDisplayCombination,
+  toggleCentralAddon,
   type DeclaredDisplayState,
   type DisplayCatalog,
   type DisplaySlot
 } from './display-combinations'
+
+describe('central status settings', () => {
+  const initial = DEFAULT_CENTRAL_STYLE_SELECTION
+
+  it('gates styles and add-ons and emits Default only after an explicit selection', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    const styles = catalog.centralStyles!
+    const defaultStyle = styles.find(style => style.id === 'default')!
+    expect(previewCentralStyleConfig(catalog, initial)).toBeNull()
+    for (const style of styles) {
+      expect(centralStyleAvailability(style)).toBe(
+        style.id === 'default' ? 'Available' : style.id === 'strata' ? 'Pending firmware' : 'License pending'
+      )
+      if (style.id !== 'default') expect(selectCentralStyle(catalog, initial, style.id)).toBe(initial)
+    }
+    for (const addon of catalog.centralAddons!) {
+      expect(centralAddonAvailability(defaultStyle, addon)).toBe(
+        addon.id === 'raw_hid_telemetry' ? 'License pending' : 'Pending firmware'
+      )
+      expect(toggleCentralAddon(catalog, initial, addon.id)).toBe(initial)
+    }
+    expect(previewCentralStyleConfig(catalog, selectCentralStyle(catalog, initial, 'default'))?.lines)
+      .toEqual(['CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y'])
+    expect(() => previewCentralStyleConfig(catalog, { ...initial, explicit: true, styleId: 'gem' }))
+      .toThrow('The selected central style is unavailable.')
+  })
+
+  it('emits selected style options and rejects integers outside catalog bounds', () => {
+    const bundled = getSharpMipDisplayCatalog()
+    const catalog = validateDisplayCatalog({
+      ...bundled,
+      centralStyles: bundled.centralStyles!.map(style => ({
+        ...style, implemented: true, license: { ...style.license, cleared: true }
+      }))
+    })
+    const strata = catalog.centralStyles!.find(style => style.id === 'strata')!
+    const gem = catalog.centralStyles!.find(style => style.id === 'gem')!
+    const strataSelection = setCentralOption(selectCentralStyle(catalog, initial, strata.id), strata.options[0], false)
+    const previous = ['CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y', 'CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y']
+    expect(previewCentralStyleConfig(catalog, strataSelection, previous)?.diffLines).toEqual([
+      { kind: 'remove', text: 'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y' },
+      { kind: 'add', text: 'CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=y' },
+      { kind: 'add', text: 'CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND=n' }
+    ])
+    const gemSelection = selectCentralStyle(catalog, strataSelection, gem.id)
+    const maxWpm = gem.options.find(option => option.id === 'wpm_fixed_range_max')!
+    for (const value of [10, 300]) {
+      expect(previewCentralStyleConfig(catalog, setCentralOption(gemSelection, maxWpm, value))?.lines)
+        .toEqual([
+          'CONFIG_SHARP_MIP_CENTRAL_STYLE_GEM=y',
+          'CONFIG_SHARP_MIP_GEM_WPM_FIXED_RANGE=y',
+          `CONFIG_SHARP_MIP_GEM_WPM_FIXED_RANGE_MAX=${value}`
+        ])
+    }
+    for (const value of [9, 301, 10.5, NaN]) {
+      expect(() => previewCentralStyleConfig(catalog, setCentralOption(gemSelection, maxWpm, value)))
+        .toThrow('Invalid value for central style option "wpm_fixed_range_max".')
+    }
+  })
+
+  it('resolves a bundled portrait asset and a deterministic SVG transform', () => {
+    const style = getSharpMipDisplayCatalog().centralStyles!.find(entry => entry.id === 'default')!
+    expect(centralStylePreview(style, 0, false)).toEqual({
+      url: '/display-previews/central-default.svg',
+      transform: 'rotate(0 34 80)',
+      inverted: false
+    })
+    expect(centralStylePreview(style, 180, true)).toEqual({
+      url: '/display-previews/central-default.svg',
+      transform: 'rotate(180 34 80)',
+      inverted: true
+    })
+  })
+})
 
 function makeCatalog(): DisplayCatalog {
   return validateDisplayCatalog({

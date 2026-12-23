@@ -165,7 +165,7 @@
   min-width: 0;
 }
 
-.display-preset-card {
+:is(.display-preset-card, .display-central-style) {
   cursor: pointer;
   box-sizing: border-box;
   display: flex;
@@ -182,22 +182,22 @@
   min-width: 0;
 }
 
-.display-preset-card:disabled {
+:is(.display-preset-card, .display-central-style):disabled {
   cursor: not-allowed;
   background: var(--surface-sunken);
 }
 
-.display-preset-card:enabled:hover {
+:is(.display-preset-card, .display-central-style):enabled:hover {
   border-color: var(--accent);
 }
 
-.display-preset-card[aria-pressed='true'] {
+:is(.display-preset-card, .display-central-style)[aria-pressed='true'] {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
   background: color-mix(in srgb, var(--accent) 7%, var(--surface));
 }
 
-.display-preset-card:focus-visible {
+:is(.display-preset-card, .display-central-style):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -226,6 +226,64 @@
   font-size: var(--font-xs);
   color: var(--text-muted);
   overflow-wrap: anywhere;
+}
+
+.display-central-picker,
+.display-central-addons {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
+.display-central-addons {
+  margin: 0;
+}
+
+.display-central-styles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 6px;
+}
+
+.display-central-style,
+.display-central-picker .display-central-addon,
+.display-central-option.is-checkbox {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.display-central-style {
+  justify-content: space-between;
+}
+
+.display-central-addon {
+  font-size: var(--font-sm);
+}
+
+.display-central-addon input,
+.display-central-option input[type='checkbox'] {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.display-central-screen {
+  display: block;
+}
+
+/* The bundled 1-bit artwork has a dark background. */
+.display-central-screen.is-light {
+  filter: invert(1);
+}
+
+.display-central-screen object.is-loading {
+  visibility: hidden;
 }
 
 .display-empty-note {

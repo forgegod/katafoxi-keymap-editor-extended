@@ -1,20 +1,29 @@
 <script lang="ts">
   import { isDisplayPresetAvailable } from '@keymap-editor/keymap-core'
   import {
+    DEFAULT_CENTRAL_STYLE_SELECTION,
     DEFAULT_DISPLAY_DURATION_MS,
     DISPLAY_FILTER_TABS,
     DISPLAY_REFLASH_NOTICE,
     MAX_DISPLAY_DURATION_MS,
     MIN_DISPLAY_DURATION_MS,
+    centralAddonAvailability,
+    centralStyleAvailability,
     displayModeLabel,
     filterDisplayPresets,
     formatFlashBytes,
     getReducedMotionPreference,
     pairPresetsByRole,
     presetSupportsDuration,
+    previewCentralStyleConfig,
     readDisplayKconfigState,
+    resolveCentralStyle,
     resolveDisplayMatch,
+    selectCentralStyle,
+    setCentralOption,
     stageDisplayCombination,
+    toggleCentralAddon,
+    type CentralStyleOption,
     type DeclaredDisplayState,
     type DisplayCatalog,
     type DisplayFilterTab,
@@ -23,6 +32,7 @@
   } from '../../display-combinations'
   import Button from '../Common/Button.svelte'
   import Modal from '../Common/Modal.svelte'
+  import CentralStatusPreview from './CentralStatusPreview.svelte'
   import SharpMipPreview from './SharpMipPreview.svelte'
   import '../MacroPanel.css'
   import '../DefinitionDialog.css'
@@ -66,6 +76,7 @@
 
   let isOpen = $state(false)
   let activeFilter = $state<DisplayFilterTab>('all')
+  let centralStyleSelection = $state(DEFAULT_CENTRAL_STYLE_SELECTION)
   let centralPresetId = $state<string | null>(null)
   let peripheralPresetId = $state<string | null>(null)
   let inverted = $state(false)
@@ -102,6 +113,11 @@
   })
 
   const match = $derived(resolveDisplayMatch(catalog, declared))
+  const centralStyle = $derived(
+    declared?.roles?.length && !declared.roles.includes('central')
+      ? undefined
+      : resolveCentralStyle(catalog, centralStyleSelection)
+  )
   const filteredPresets = $derived(
     match.eligible ? filterDisplayPresets(match.compatiblePresets, activeFilter) : []
   )
@@ -124,7 +140,9 @@
     )
   )
 
-  const canInvert = $derived(selectedList.some(preset => preset.supportsInvert))
+  const canInvertPresets = $derived(selectedList.some(preset => preset.supportsInvert))
+  const canInvert = $derived(canInvertPresets || Boolean(centralStyle?.supportsInvert &&
+    (centralStyleSelection.explicit || selectedList.length === 0)))
   const canRotate180 = $derived(
     Boolean(catalog?.capability.rotation_supported.includes(180))
   )
@@ -172,6 +190,14 @@
   )
 
   let touchedInverted = $state(false)
+  const invertedChange = $derived(
+    touchedInverted || seededKconfigState.invertedVal !== undefined ? inverted : undefined
+  )
+  const rotationChange = $derived(
+    canRotate180 && (baseKconfigState.rotateVal !== undefined || rotate180 !== effectiveDefaultRotate180)
+      ? rotate180
+      : undefined
+  )
 
   const previewConfig = $derived.by((): StagedDisplayConfig | null => {
     if (!catalog || !match.eligible || selectedList.length === 0) return null
@@ -179,14 +205,8 @@
       return stageDisplayCombination(catalog, {
         centralPresetId: selectedCentral?.id ?? null,
         peripheralPresetId: selectedPeripheral?.id ?? null,
-        inverted:
-          canInvert && (touchedInverted || seededKconfigState.invertedVal !== undefined)
-            ? inverted
-            : undefined,
-        rotate180:
-          canRotate180 && (baseKconfigState.rotateVal !== undefined || rotate180 !== effectiveDefaultRotate180)
-            ? rotate180
-            : undefined,
+        inverted: canInvertPresets ? invertedChange : undefined,
+        rotate180: rotationChange,
         durationMs: supportsDuration ? parsedDurationMs : undefined,
         previousLines: currentKconfigLines
       })
@@ -195,8 +215,28 @@
     }
   })
 
+  const centralPreview = $derived.by(() => {
+    if (!catalog || !match.eligible || !centralStyle || !centralStyleSelection.explicit) return null
+    try {
+      return {
+        config: previewCentralStyleConfig(catalog, centralStyleSelection, currentKconfigLines, {
+          inverted: previewConfig?.options.inverted === undefined ? invertedChange : undefined,
+          rotate180: previewConfig?.options.rotate180 === undefined ? rotationChange : undefined
+        }),
+        error: ''
+      }
+    } catch (cause) {
+      return { config: null, error: cause instanceof Error ? cause.message : String(cause) }
+    }
+  })
+  const diffLines = $derived([
+    ...(previewConfig?.diffLines ?? []),
+    ...(centralPreview?.config?.diffLines ?? [])
+  ])
+  const previewedCentralStyle = $derived(selectedCentral ? undefined : centralStyle)
   const hasAnyReflash = $derived(
-    previewConfig?.reflashRequired ?? selectedList.some(preset => preset.reflashRequired)
+    centralPreview?.config?.reflashRequired ||
+      (previewConfig?.reflashRequired ?? selectedList.some(preset => preset.reflashRequired))
   )
   const durationInputInvalid = $derived(
     supportsDuration && durationMsText.trim().length > 0 && parsedDurationMs === undefined
@@ -220,6 +260,7 @@
 
   function seedDefaults() {
     stagedResult = staged
+    centralStyleSelection = DEFAULT_CENTRAL_STYLE_SELECTION
     const compatible = match.compatiblePresets.filter(isDisplayPresetAvailable)
     function initial(role: 'central' | 'peripheral', id: string | null) {
       const presets = compatible.filter(p => p.role === role)
@@ -304,6 +345,7 @@
   function selectPreset(preset: DisplayPreset) {
     if (!isDisplayPresetAvailable(preset)) return
     if (preset.role === 'central') {
+      centralStyleSelection = DEFAULT_CENTRAL_STYLE_SELECTION
       centralPresetId = preset.id
     } else {
       peripheralPresetId = preset.id
@@ -312,6 +354,14 @@
       durationMsText = String(preset.defaultDurationMs)
     }
     stageError = ''
+  }
+
+  function chooseCentralStyle(styleId: string) {
+    if (!catalog) return
+    const next = selectCentralStyle(catalog, centralStyleSelection, styleId)
+    if (next === centralStyleSelection) return
+    centralStyleSelection = next
+    centralPresetId = null
   }
 
   function handleStage() {
@@ -335,6 +385,44 @@
     return parts.join(' · ')
   }
 </script>
+
+{#snippet centralOption(option: CentralStyleOption)}
+  {@const value = centralStyleSelection.optionValues[option.kconfigSymbol] ?? option.default}
+  <label class="display-central-option" class:is-checkbox={option.type === 'bool'}>
+    {#if option.type === 'bool'}
+      <input
+        type="checkbox"
+        checked={value === true}
+        onchange={event => {
+          centralStyleSelection = setCentralOption(centralStyleSelection, option, event.currentTarget.checked)
+        }}
+      />
+      {option.label}
+    {:else}
+      {option.label}
+      {#if option.type === 'int'}
+        <input
+          type="number"
+          value={value}
+          min={option.min}
+          max={option.max}
+          step={1}
+          oninput={event => {
+            centralStyleSelection = setCentralOption(centralStyleSelection, option, event.currentTarget.valueAsNumber)
+          }}
+        />
+      {:else}
+        <input
+          type="text"
+          value={value}
+          oninput={event => {
+            centralStyleSelection = setCentralOption(centralStyleSelection, option, event.currentTarget.value)
+          }}
+        />
+      {/if}
+    {/if}
+  </label>
+{/snippet}
 
 <Button
   variant="outline"
@@ -406,6 +494,71 @@
 
         <div class="display-body" id="display-preset-tabpanel" role="tabpanel" aria-labelledby={`display-tab-${activeFilter}`}>
           <div class="display-presets-column">
+            {#if catalog && centralStyle}
+              {@const currentCatalog = catalog}
+              <section class="display-central-picker" aria-labelledby="central-status-title">
+                <h3 id="central-status-title">Central status screen (left half)</h3>
+                <div class="display-central-styles" role="group" aria-label="Central status style">
+                  {#each currentCatalog.centralStyles ?? [] as style (style.id)}
+                    {@const status = centralStyleAvailability(style)}
+                    <button
+                      type="button"
+                      class="display-central-style"
+                      aria-pressed={centralStyle.id === style.id && !selectedCentral}
+                      disabled={status !== 'Available'}
+                      onclick={() => chooseCentralStyle(style.id)}
+                    >
+                      <span class="display-preset-title">{style.label}</span>
+                      <span class="display-chip" class:is-ok={status === 'Available'} class:is-warn={status !== 'Available'}>
+                        {status}
+                      </span>
+                    </button>
+                  {/each}
+                </div>
+                {#if centralStyle.usesWpm}
+                  <p class="display-preset-meta">WPM tracking uses extra RAM and can increase battery use.</p>
+                {/if}
+                {#each centralStyle.options as option (option.id)}
+                  {@render centralOption(option)}
+                {/each}
+                <fieldset class="display-central-addons">
+                  <legend class="display-role-heading">Add-ons</legend>
+                  {#each currentCatalog.centralAddons ?? [] as addon (addon.id)}
+                    {@const status = centralAddonAvailability(centralStyle, addon)}
+                    {@const enabled = status === 'Available' && centralStyleSelection.addonIds.includes(addon.id)}
+                    <label class="display-central-addon">
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        disabled={status !== 'Available'}
+                        onchange={() => {
+                          centralStyleSelection = toggleCentralAddon(currentCatalog, centralStyleSelection, addon.id)
+                          centralPresetId = null
+                        }}
+                      />
+                      {addon.id === 'hid_indicators' ? 'HID locks' : addon.id === 'raw_hid_telemetry' ? 'Raw HID host telemetry' : addon.label}
+                      <span class="display-chip" class:is-ok={status === 'Available'} class:is-warn={status !== 'Available'}>
+                        {status}
+                      </span>
+                    </label>
+                    {#if enabled}
+                      {#each addon.subOptions as option (option.id)}
+                        {@render centralOption(option)}
+                      {/each}
+                    {/if}
+                    {#if addon.companionApp}
+                      <p class="display-preset-meta">
+                        Host telemetry requires {addon.companionApp.name}. See <code>{addon.companionApp.docsPath}</code> in the firmware repository.
+                      </p>
+                    {/if}
+                  {/each}
+                </fieldset>
+                {#if currentCatalog.centralStyles?.some(style => style.id === 'compact')}
+                  <p class="display-preset-meta">Compact reuses Modifiers and HID locks in its reserved slot.</p>
+                {/if}
+              </section>
+            {/if}
+
             <div class="display-role-section" aria-label="Central presets">
               <div class="display-role-heading">Central presets</div>
               <div class="display-preset-list">
@@ -509,17 +662,23 @@
 
           <div class="display-preview-column">
             <div class="display-stage-pair" aria-label="Paired display previews">
-              <SharpMipPreview
-                role="central"
-                preset={selectedCentral}
-                orientation="portrait"
-                inverted={Boolean(selectedCentral?.supportsInvert && inverted)}
-                rotationDeg={visualPreviewRotation}
-                firmwareRotationDeg={previewRotation}
-                {hasRotationBaseline}
-                durationMs={centralPreviewDurationMs}
-                {playing}
-              />
+              {#if previewedCentralStyle}
+                {#key previewedCentralStyle.id}
+                  <CentralStatusPreview style={previewedCentralStyle} rotationDeg={visualPreviewRotation} {inverted} {playing} />
+                {/key}
+              {:else}
+                <SharpMipPreview
+                  role="central"
+                  preset={selectedCentral}
+                  orientation="portrait"
+                  inverted={Boolean(selectedCentral?.supportsInvert && inverted)}
+                  rotationDeg={visualPreviewRotation}
+                  firmwareRotationDeg={previewRotation}
+                  {hasRotationBaseline}
+                  durationMs={centralPreviewDurationMs}
+                  {playing}
+                />
+              {/if}
               <SharpMipPreview
                 role="peripheral"
                 preset={selectedPeripheral}
@@ -580,16 +739,21 @@
 
             <div class="display-diff-box" aria-label="Staged Kconfig diff section">
               <div class="display-diff-header">
-                <h3>Staged Kconfig diff</h3>
+                <h3>{centralPreview?.config ? 'Kconfig preview' : 'Staged Kconfig diff'}</h3>
                 {#if hasAnyReflash}
                   <span class="display-chip is-warn">Reflash required</span>
                 {/if}
               </div>
-              <pre class="display-diff-pre" aria-label="Staged Kconfig diff">{#if previewConfig}{#each previewConfig.diffLines as line}<span
+              <pre class="display-diff-pre" aria-label="Staged Kconfig diff">{#if previewConfig || centralPreview?.config}{#each diffLines as line}<span
                       class="display-diff-line"
                       class:is-add={line.kind === 'add'}
                       class:is-remove={line.kind === 'remove'}
                     >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}{:else}Select a preset to preview Kconfig changes.{/if}</pre>
+              {#if centralPreview?.error}
+                <p role="alert">{centralPreview.error}</p>
+              {:else if centralPreview?.config}
+                <p class="display-reflash-notice">Apply central style and add-on changes directly in the firmware <code>.conf</code> file.</p>
+              {/if}
               <p class="display-reflash-notice">{previewOnly
                 ? 'Preview only. Staging requires a GitHub keymap with a matching .conf file.'
                 : DISPLAY_REFLASH_NOTICE}</p>

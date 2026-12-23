@@ -3,13 +3,21 @@ import {
   DEFAULT_INVERTED_SYMBOL,
   DEFAULT_PRESET_PREFIX,
   DEFAULT_ROTATE_180_SYMBOL,
+  emitCentralStyleKconfig,
   emitDisplayPresetKconfig,
+  getCentralStylePreviewTransform,
+  isCentralAddonAvailable,
+  isCentralAddonCompatible,
+  isCentralStyleAvailable,
   isDisplayPresetAvailable,
   matchDisplayCatalog,
   parseDisplaySlotsFromInfoJson,
   pickInfoLayout,
   MAX_DISPLAY_DURATION_MS,
   MIN_DISPLAY_DURATION_MS,
+  type CentralAddon,
+  type CentralStyle,
+  type CentralStyleOption,
   type DeclaredDisplayState,
   type DisplayCatalog,
   type DisplayMatchResult,
@@ -24,6 +32,7 @@ import {
 export { MAX_DISPLAY_DURATION_MS, MIN_DISPLAY_DURATION_MS }
 
 export type {
+  CentralStyleOption,
   DeclaredDisplayState,
   DisplayCatalog,
   DisplayMatchResult,
@@ -79,6 +88,132 @@ export interface DisplaySelectionInput {
   rotate180?: boolean
   durationMs?: number
   previousLines?: readonly string[]
+}
+
+type CentralOptionValue = CentralStyleOption['default']
+
+export interface CentralStyleSelection {
+  styleId: string
+  explicit: boolean
+  addonIds: readonly string[]
+  optionValues: Readonly<Record<string, CentralOptionValue>>
+}
+
+export const DEFAULT_CENTRAL_STYLE_SELECTION: CentralStyleSelection = {
+  styleId: 'default',
+  explicit: false,
+  addonIds: [],
+  optionValues: {}
+}
+
+export function centralStyleAvailability(style: CentralStyle) {
+  if (isCentralStyleAvailable(style)) return 'Available'
+  return style.license.cleared ? 'Pending firmware' : 'License pending'
+}
+
+export function centralAddonAvailability(style: CentralStyle, addon: CentralAddon) {
+  if (!addon.license.cleared) return 'License pending'
+  if (!isCentralAddonCompatible(style, addon)) return `Incompatible with ${style.label}`
+  return isCentralAddonAvailable(addon) ? 'Available' : 'Pending firmware'
+}
+
+export function resolveCentralStyle(catalog: DisplayCatalog | null, selection: CentralStyleSelection) {
+  return catalog?.centralStyles?.find(style =>
+    style.id === selection.styleId && isCentralStyleAvailable(style)
+  )
+}
+
+function availableCentralAddons(catalog: DisplayCatalog, style: CentralStyle) {
+  return (catalog.centralAddons ?? []).filter(addon =>
+    isCentralAddonAvailable(addon) && isCentralAddonCompatible(style, addon)
+  )
+}
+
+export function selectCentralStyle(
+  catalog: DisplayCatalog,
+  selection: CentralStyleSelection,
+  styleId: string
+): CentralStyleSelection {
+  const style = catalog.centralStyles?.find(entry => entry.id === styleId)
+  if (!style || !isCentralStyleAvailable(style)) return selection
+  const addonIds = availableCentralAddons(catalog, style)
+    .filter(addon => selection.addonIds.includes(addon.id))
+    .map(addon => addon.id)
+  return { ...selection, styleId, explicit: true, addonIds }
+}
+
+export function toggleCentralAddon(
+  catalog: DisplayCatalog,
+  selection: CentralStyleSelection,
+  addonId: string
+): CentralStyleSelection {
+  const style = resolveCentralStyle(catalog, selection)
+  if (!style || !availableCentralAddons(catalog, style).some(addon => addon.id === addonId)) return selection
+  const addonIds = selection.addonIds.includes(addonId)
+    ? selection.addonIds.filter(id => id !== addonId)
+    : [...selection.addonIds, addonId]
+  return { ...selection, explicit: true, addonIds }
+}
+
+export function setCentralOption(
+  selection: CentralStyleSelection,
+  option: CentralStyleOption,
+  value: CentralOptionValue
+): CentralStyleSelection {
+  return {
+    ...selection,
+    explicit: true,
+    optionValues: { ...selection.optionValues, [option.kconfigSymbol]: value }
+  }
+}
+
+export function centralStylePreview(style: CentralStyle, rotation: number, inverted: boolean) {
+  return {
+    url: `${import.meta.env.BASE_URL}${style.preview.assetPath}`,
+    ...getCentralStylePreviewTransform(
+      style.supportsRotate180 && rotation === 180 ? 180 : 0,
+      style.supportsInvert && inverted
+    )
+  }
+}
+
+export function previewCentralStyleConfig(
+  catalog: DisplayCatalog,
+  selection: CentralStyleSelection,
+  previousLines: readonly string[] = [],
+  options: Pick<EmitDisplayPresetKconfigOptions, 'inverted' | 'rotate180'> = {}
+) {
+  if (!selection.explicit) return null
+  const style = resolveCentralStyle(catalog, selection)
+  if (!style) throw new Error('The selected central style is unavailable.')
+
+  const addons = availableCentralAddons(catalog, style).filter(addon => selection.addonIds.includes(addon.id))
+  if (selection.addonIds.some(id => !addons.some(addon => addon.id === id))) {
+    throw new Error('A selected central add-on is unavailable or incompatible.')
+  }
+  function overrides(definitions: readonly CentralStyleOption[]) {
+    return Object.fromEntries(definitions.flatMap(option => {
+      const value = selection.optionValues[option.kconfigSymbol]
+      return value === undefined ? [] : [[option.id, value]]
+    }))
+  }
+  const lines = emitCentralStyleKconfig(style, {
+    addonIds: addons.map(addon => addon.id),
+    styleOptions: overrides(style.options),
+    addonOptions: overrides(addons.flatMap(addon => addon.subOptions)),
+    inverted: style.supportsInvert ? options.inverted : undefined,
+    rotate180: style.supportsRotate180 ? options.rotate180 : undefined
+  })
+  const managed = [
+    ...(catalog.centralStyles ?? []).flatMap(entry => [entry, ...entry.options]),
+    ...(catalog.centralAddons ?? []).flatMap(entry => [entry, ...entry.subOptions])
+  ]
+  const removableSymbols = new Set([...managed.map(entry => entry.kconfigSymbol), ...lines.map(kconfigKey)])
+  return {
+    lines,
+    diffLines: buildDisplayKconfigDiffLines(previousLines, lines, { removableSymbols }),
+    reflashRequired: style.reflashRequired || addons.length > 0
+  }
 }
 
 export interface DisplayConfigReport {
