@@ -360,11 +360,14 @@ function readCentralPath(value: unknown, field: string): string {
   return path
 }
 
+function requireCentralKconfigSymbol(value: unknown, field: string): asserts value is string {
+  requireCentral(typeof value === 'string' && KCONFIG_SYMBOL_RE.test(value), field, 'must be a valid CONFIG_* symbol')
+}
+
 function readCentralKconfigEntry(raw: Record<string, unknown>, path: string) {
   const { id, label, kconfigSymbol } = raw
   requireCentral(typeof id === 'string' && PRESET_ID_RE.test(id), `${path}.id`, 'must be a valid ID')
-  requireCentral(typeof kconfigSymbol === 'string' && KCONFIG_SYMBOL_RE.test(kconfigSymbol),
-    `${path}.kconfigSymbol`, 'must be a valid CONFIG_* symbol')
+  requireCentralKconfigSymbol(kconfigSymbol, `${path}.kconfigSymbol`)
   return { id, label: readCentralString(label, `${path}.label`), kconfigSymbol }
 }
 
@@ -520,6 +523,18 @@ function validateCentralCompatibility(styles: CentralStyle[], addons: CentralAdd
       requireCentral(style, field, `references unknown style "${id}"`)
       requireCentral(isCentralAddonCompatible(style, addon), field, `has no reciprocal reference from "${id}"`)
     }
+  }
+}
+
+function validateCentralKconfigSymbols(styles: CentralStyle[], addons: CentralAddon[]): void {
+  const entries = [
+    ...styles.flatMap(style => [style, ...style.options]),
+    ...addons.flatMap(addon => [addon, ...addon.subOptions])
+  ]
+  const seen = new Set<string>()
+  for (const { id, kconfigSymbol } of entries) {
+    requireCentral(!seen.has(kconfigSymbol), `${id}.kconfigSymbol`, `duplicates Kconfig symbol "${kconfigSymbol}"`)
+    seen.add(kconfigSymbol)
   }
 }
 
@@ -995,8 +1010,11 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
   if (input.centralAddons !== undefined) {
     catalog.centralAddons = readCentralEntries(input.centralAddons, 'centralAddons', readCentralAddon)
   }
-  if (catalog.centralStyles && catalog.centralAddons) {
-    validateCentralCompatibility(catalog.centralStyles, catalog.centralAddons)
+  if (catalog.centralStyles || catalog.centralAddons) {
+    const styles = catalog.centralStyles ?? []
+    const addons = catalog.centralAddons ?? []
+    validateCentralCompatibility(styles, addons)
+    validateCentralKconfigSymbols(styles, addons)
   }
   return catalog
 }
@@ -1202,6 +1220,7 @@ function emitCentralOptions(
     if (!byId.has(id)) throw new Error(`Unknown ${context} option "${id}".`)
   }
   return definitions.map(option => {
+    requireCentralKconfigSymbol(option.kconfigSymbol, `${context} options.${option.id}.kconfigSymbol`)
     const value = hasOwn(overrides, option.id) ? overrides[option.id] : option.default
     if (!isCentralOptionValue(value, option.type, option.min, option.max)) {
       throw new Error(`Invalid value for ${context} option "${option.id}".`)
@@ -1219,9 +1238,11 @@ function emitCentralOptions(
  * selected add-ons against the bundled Sharp MiP catalog.
  */
 export function emitCentralStyleKconfig(
-  style: CentralStyle,
+  inputStyle: CentralStyle,
   options: EmitCentralStyleKconfigOptions = {}
 ): string[] {
+  requireCentral(isPlainObject(inputStyle), 'style', 'must be an object')
+  const style = readCentralStyle(inputStyle, 'style')
   if (!isCentralStyleAvailable(style)) throw new Error(`Central style "${style.id}" is unavailable.`)
 
   const catalog = getSharpMipDisplayCatalog()
@@ -1232,6 +1253,7 @@ export function emitCentralStyleKconfig(
       throw new Error(`Central add-on "${id}" is incompatible with style "${style.id}".`)
     }
     if (!isCentralAddonAvailable(addon)) throw new Error(`Central add-on "${id}" is unavailable.`)
+    requireCentralKconfigSymbol(addon.kconfigSymbol, `centralAddons.${id}.kconfigSymbol`)
     return addon
   })
   const lines = [

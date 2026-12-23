@@ -270,7 +270,9 @@
           "label": "Fixed WPM maximum",
           "kconfigSymbol": "CONFIG_SHARP_MIP_GEM_WPM_FIXED_RANGE_MAX",
           "type": "int",
-          "default": 100
+          "default": 100,
+          "min": 10,
+          "max": 300
         }
       ],
       "preview": {
@@ -348,7 +350,9 @@
           "label": "Background frame interval (ms)",
           "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_ELEMENTAL_ANIMATION_FRAME_MS",
           "type": "int",
-          "default": 250
+          "default": 250,
+          "min": 50,
+          "max": 60000
         },
         {
           "id": "capitalization",

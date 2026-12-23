@@ -57,6 +57,18 @@ function makeCentralCatalogInput() {
   return { ...makeCatalogInput(), centralStyles: structuredClone(centralStyles), centralAddons: structuredClone(centralAddons) }
 }
 
+function decodeSvgEntities(svg: string): string {
+  const named: Record<string, string> = {
+    amp: '&', apos: "'", gt: '>', lt: '<', quot: '"',
+    colon: ':', sol: '/', Tab: '\t', NewLine: '\n'
+  }
+  return svg.replace(/&(#x[\da-f]+|#\d+|[a-z][\da-z]*);/gi, (entity, name: string) => {
+    if (!name.startsWith('#')) return Object.hasOwn(named, name) ? named[name]! : entity
+    const hex = name[1]?.toLowerCase() === 'x'
+    return String.fromCodePoint(Number.parseInt(name.slice(hex ? 2 : 1), hex ? 16 : 10))
+  })
+}
+
 describe('Sharp MiP central catalog', () => {
   const catalog = getSharpMipDisplayCatalog()
   const defaultStyle = catalog.centralStyles![0]!
@@ -93,11 +105,19 @@ describe('Sharp MiP central catalog', () => {
 
   it('accepts either optional array on its own and preserves existing presets', () => {
     const { centralStyles, centralAddons, ...legacy } = makeCentralCatalogInput()
+    for (const style of centralStyles) style.compatibleAddons = []
+    for (const addon of centralAddons) addon.compatibleStyles = []
     const before = validateDisplayCatalog(legacy)
     expect(before).not.toHaveProperty('centralStyles')
     expect(before).not.toHaveProperty('centralAddons')
     expect(validateDisplayCatalog({ ...legacy, centralStyles })).toEqual({ ...before, centralStyles })
     expect(validateDisplayCatalog({ ...legacy, centralAddons })).toEqual({ ...before, centralAddons })
+  })
+
+  it('rejects compatibility references when the corresponding array is absent', () => {
+    const { centralStyles, centralAddons, ...legacy } = makeCentralCatalogInput()
+    expect(() => validateDisplayCatalog({ ...legacy, centralStyles })).toThrow(/compatibleAddons.*unknown add-on/)
+    expect(() => validateDisplayCatalog({ ...legacy, centralAddons })).toThrow(/compatibleStyles.*unknown style/)
   })
 
   it('checks implementation and license separately from compatibility', () => {
@@ -147,6 +167,23 @@ describe('Sharp MiP central catalog', () => {
       expect(() => validateDisplayCatalog(input)).toThrow(/kconfigSymbol.*CONFIG_\*/)
     }
   )
+
+  it('rejects Kconfig symbols reused anywhere in the central catalog', () => {
+    const input = makeCentralCatalogInput()
+    const symbol = input.centralStyles[0]!.kconfigSymbol
+    const entries = [
+      input.centralStyles[1]!,
+      input.centralAddons[0]!,
+      input.centralStyles[1]!.options[0]!,
+      input.centralAddons[2]!.subOptions[0]!
+    ]
+    for (const entry of entries) {
+      const original = entry.kconfigSymbol
+      entry.kconfigSymbol = symbol
+      expect(() => validateDisplayCatalog(input)).toThrow(/kconfigSymbol.*duplicates/)
+      entry.kconfigSymbol = original
+    }
+  })
 
   it('rejects malformed entries, license details, preview metadata, and companion paths', () => {
     const input = makeCentralCatalogInput()
@@ -209,19 +246,53 @@ describe('Sharp MiP central catalog', () => {
     expect(() => validateDisplayCatalog(input)).toThrow(/options.*duplicates ID/)
   })
 
+  it('bounds every bundled integer option with a positive minimum', () => {
+    const options: CentralStyle['options'] = [
+      ...catalog.centralStyles!.flatMap(style => style.options),
+      ...catalog.centralAddons!.flatMap(addon => addon.subOptions)
+    ]
+    for (const { id, type, min, max, default: value } of options) {
+      if (type !== 'int') continue
+      expect([min, value, max].every(Number.isInteger), id).toBe(true)
+      expect(min).toBeGreaterThan(0)
+      expect(value).toBeGreaterThanOrEqual(min!)
+      expect(value).toBeLessThanOrEqual(max!)
+    }
+  })
+
   it('ships self-contained monochrome SVGs at every catalog preview path', () => {
     for (const style of sharpMipPresets.centralStyles) {
       const { assetPath, animated, widthPx, heightPx } = style.preview
       expect(assetPath).toBe(`display-previews/central-${style.id}.svg`)
       expect([widthPx, heightPx]).toEqual([68, 160])
-      const svg = readFileSync(new URL(`../../../apps/web/static/${assetPath}`, import.meta.url), 'utf8')
-      expect(svg).toContain('viewBox="0 0 68 160"')
-      expect(svg).toContain('shape-rendering="crispEdges"')
-      expect(svg).not.toMatch(/https?:\/\/|<script|<foreignObject|<text|\bhref\s*=|\burl\s*\(/i)
-      expect(svg.match(/<animate\b/) !== null).toBe(animated)
-      const paints = Array.from(svg.matchAll(/\b(?:fill|stroke)="([^"]+)"/g), match => match[1])
+      const svg = readFileSync(new URL(`../../../apps/web/public/${assetPath}`, import.meta.url), 'utf8')
+      const root = svg.match(/^\s*<svg\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/)?.[0] ?? ''
+      const attribute = /\s+([\w:.-]+)\s*=\s*(["'])(.*?)\2/gs
+      const rootAttributes = Object.fromEntries(Array.from(root.matchAll(attribute), ([, name, , value]) => [name, value]))
+      const namespace = 'http://www.w3.org/2000/svg'
+      expect(rootAttributes).toMatchObject({
+        xmlns: namespace, width: '68', height: '160', viewBox: '0 0 68 160', 'shape-rendering': 'crispEdges'
+      })
+      const rootWithoutNamespace = root.replace(attribute, (match, name, _quote, value) =>
+        name === 'xmlns' && value === namespace ? '' : match
+      )
+      const decoded = decodeSvgEntities(rootWithoutNamespace + svg.slice(root.length))
+      expect(decoded).not.toMatch(/(?:https?|ftp|data|javascript|blob|file):|\/\/|\burl\s*\(/i)
+      expect(decoded).not.toMatch(/<(?:[\w.-]+:)?(?:style|image|script|foreignObject|text)\b|<!DOCTYPE|<\?xml-stylesheet/i)
+      expect(decoded).not.toMatch(/\bfont-(?:family|size)\b|\s(?:[\w.-]+:)?(?:href|style|on[\w.-]*)\s*=/i)
+      expect(/<animate\b/.test(decoded)).toBe(animated)
+      const paints = Array.from(decoded.matchAll(/\s(?:fill|stroke)\s*=\s*(["'])(.*?)\1/gis), match => match[2])
       expect(new Set(paints)).toEqual(new Set(['#000000', '#ffffff', ...(paints.includes('none') ? ['none'] : [])]))
     }
+  })
+
+  it('rejects invalid style structure, IDs, and newline-injected Kconfig symbols', () => {
+    const kconfigSymbol = 'CONFIG_TEST\nCONFIG_INJECTED=y'
+    const option = { ...strataStyle.options[0]!, kconfigSymbol }
+    expect(() => emitCentralStyleKconfig({ ...defaultStyle, id: 'invalid id' })).toThrow(/style\.id/)
+    expect(() => emitCentralStyleKconfig({ ...defaultStyle, requiresLvgl: -1 })).toThrow(/style\.requiresLvgl/)
+    expect(() => emitCentralStyleKconfig({ ...defaultStyle, kconfigSymbol })).toThrow(/style\.kconfigSymbol/)
+    expect(() => emitCentralStyleKconfig({ ...defaultStyle, options: [option] })).toThrow(/options.*kconfigSymbol/)
   })
 
   it('emits the default explicitly and sorts rotation, inversion, and options deterministically', () => {
@@ -279,6 +350,20 @@ describe('Sharp MiP central catalog', () => {
         'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y'
       ]))
     } finally {
+      Object.assign(telemetry, { implemented, license })
+    }
+  })
+
+  it('checks enabled add-on sub-option symbols at emission time', () => {
+    const { implemented, license } = telemetry
+    const option = telemetry.subOptions[0]!
+    const { kconfigSymbol } = option
+    Object.assign(telemetry, { implemented: true, license: { ...license, cleared: true } })
+    try {
+      option.kconfigSymbol = 'CONFIG_TEST\nCONFIG_INJECTED=y'
+      expect(() => emitCentralStyleKconfig(defaultStyle, { addonIds: [telemetry.id] })).toThrow(/kconfigSymbol/)
+    } finally {
+      option.kconfigSymbol = kconfigSymbol
       Object.assign(telemetry, { implemented, license })
     }
   })
