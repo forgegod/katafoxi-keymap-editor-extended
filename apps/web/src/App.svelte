@@ -544,7 +544,7 @@
     grid-template-areas: 'editor corner';
     align-items: start;
     gap: 6px 16px;
-    padding: 0 8px;
+    padding: 6px 8px 0;
     background: var(--stage-bg);
   }
 
@@ -554,7 +554,6 @@
     flex-wrap: wrap;
     align-items: flex-start;
     gap: 6px 16px;
-    margin-top: 6px;
   }
 
   .chrome-corner {
@@ -572,11 +571,6 @@
     .app-top {
       grid-template-columns: minmax(0, 1fr);
       grid-template-areas: 'corner' 'editor';
-      padding-top: 6px;
-    }
-
-    .chrome-editor {
-      margin-top: 0;
     }
   }
 
@@ -689,7 +683,16 @@
     z-index: 4;
     flex: 1 1 auto;
     min-width: 0;
-    padding-bottom: 2px;
+    padding: 0 0 2px 6px;
+    border-left: 1px solid var(--border-soft);
+  }
+
+  @media (max-width: 48rem) {
+    .chrome-tools {
+      padding: 4px 0 2px;
+      border-left: 0;
+      border-top: 1px solid var(--border-soft);
+    }
   }
 
   /* The view toggles can wrap above the legend table when they need more room. */

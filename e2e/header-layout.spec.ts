@@ -5,6 +5,7 @@ const viewports = [
   { width: 390, height: 844 },
   { width: 412, height: 915 },
   { width: 768, height: 1024 },
+  { width: 1024, height: 768 },
   { width: 1600, height: 1000 }
 ]
 
@@ -88,13 +89,20 @@ for (const viewport of viewports) {
           }), { message: `${control} receives pointer events at its center` }).toBe(true)
         }
 
-        if (viewport.width === 1600) {
-          const { top, right, viewportWidth } = await corner.evaluate(el => {
-            const { top, right } = el.getBoundingClientRect()
-            return { top, right, viewportWidth: innerWidth }
-          })
-          expect(right).toBeGreaterThanOrEqual(viewportWidth - 24)
-          expect(top).toBeLessThanOrEqual(24)
+        const { top, topInset, right, viewportWidth } = await corner.evaluate(el => {
+          const { top, right } = el.getBoundingClientRect()
+          const headerTop = el.parentElement!.getBoundingClientRect().top
+          return { top, topInset: top - headerTop, right, viewportWidth: innerWidth }
+        })
+        expect(right).toBeGreaterThanOrEqual(viewportWidth - 24)
+        expect(topInset).toBeGreaterThanOrEqual(4)
+        expect(topInset).toBeLessThanOrEqual(24)
+
+        if (viewport.width > 768) {
+          const pipelinesTop = await header.locator('.chrome-pipelines').evaluate(el =>
+            el.getBoundingClientRect().top
+          )
+          expect(Math.abs(top - pipelinesTop)).toBeLessThanOrEqual(2)
         }
       })
     }
