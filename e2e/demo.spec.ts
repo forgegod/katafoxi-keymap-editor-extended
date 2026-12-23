@@ -19,7 +19,8 @@ async function skipCoachAndGoto(page: Page) {
 
 async function chooseDemo(page: Page, name: string) {
   await openSource(page, 'Start')
-  await page.getByRole('option', { name: new RegExp(`^${name}\\b`) }).click()
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  await page.getByRole('option', { name: new RegExp(`^${escapedName} layout\\b`) }).click()
   await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName(
     `Start with layout: ${name}`
   )
