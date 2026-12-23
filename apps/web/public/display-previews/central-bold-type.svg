@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="68" height="160" viewBox="0 0 68 160" shape-rendering="crispEdges">
+  <title>Bold Type central status</title>
+  <desc>A high-contrast NAV layer label with ordered dither and framed battery, USB, and Bluetooth indicators.</desc>
+  <rect width="68" height="160" fill="#000000"/>
+
+  <!-- Sparse one-bit dither around the active layer -->
+  <path d="M4 5.5h60 M6 7.5h56 M4 9.5h60 M6 11.5h56 M4 13.5h60 M6 15.5h56
+           M4 19.5h60 M6 25.5h56 M4 31.5h60 M6 37.5h56
+           M6 81.5h56 M4 87.5h60 M6 93.5h56 M4 99.5h60
+           M6 103.5h56 M4 105.5h60 M6 107.5h56 M4 109.5h60 M6 111.5h56 M4 113.5h60"
+        fill="none" stroke="#ffffff" stroke-dasharray="1 3"/>
+  <rect x="0" y="44" width="68" height="30" fill="#ffffff"/>
+  <path fill="#000000" fill-rule="evenodd"
+        d="M5 48h5l10 13V48h5v22h-5L10 57v13H5z
+           M30 48h13l4 4v18h-5v-7H32v7h-5V52z M32 54v4h10v-4l-1-1h-8z
+           M49 48h5l4 15 4-15h5l-7 22h-5z"/>
+
+  <g fill="#ffffff">
+    <!-- Framed battery and wired/wireless transport -->
+    <path d="M4 120h60v16H4z M5 121v14h58v-14z
+             M4 139h29v17H4z M5 140v15h27v-15z
+             M35 139h29v17H35z M36 140v15h27v-15z" fill-rule="evenodd"/>
+    <path d="M9 124h25v8H9z M10 125v6h23v-6z M34 126h2v4h-2z M11 126h17v4H11z" fill-rule="evenodd"/>
+    <path d="M42 125h5v1l-3 5h-2l3-5h-3z
+             M50 125h4v1h-3v1h3v4h-5v-5z M50 128v2h3v-2z
+             M56 125h1v1h-1z M59 125h1l-3 6h-1z M59 130h1v1h-1z" fill-rule="evenodd"/>
+    <path d="M9 144h1v6h2v-6h1v7H9z M15 144h4v1h-3v2h3v4h-4v-1h3v-2h-3z
+             M21 144h3v1h1v2h-1v1h1v2h-1v1h-3z M22 145v2h2v-2z M22 148v2h2v-2z
+             M27 146h3v3h-3z M28 147v1h1v-1z" fill-rule="evenodd"/>
+    <path d="M39 144h3v1h1v2h-1v1h1v2h-1v1h-3z M40 145v2h2v-2z M40 148v2h2v-2z
+             M45 144h5v1h-2v6h-1v-6h-2z M52 144h4v4h-3v2h3v1h-4v-4h3v-2h-3z
+             M58 146h3v3h-3z" fill-rule="evenodd"/>
+  </g>
+</svg>

@@ -55,7 +55,7 @@ describe('central status settings', () => {
     const defaultStyle = styles.find(style => style.id === 'default')!
     expect(previewCentralStyleConfig(catalog, initial)).toBeNull()
     for (const style of styles) {
-      const available = ['default', 'strata', 'compact'].includes(style.id)
+      const available = ['default', 'strata', 'compact', 'wpm_gauge', 'battery_minimal', 'bold_type'].includes(style.id)
       expect(centralStyleAvailability(style)).toBe(available ? 'Available' : 'License pending')
       const selection = selectCentralStyle(catalog, initial, style.id)
       if (available) {

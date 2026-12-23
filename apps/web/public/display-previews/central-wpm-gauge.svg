@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="68" height="160" viewBox="0 0 68 160" shape-rendering="crispEdges">
+  <title>WPM Gauge central status</title>
+  <desc>84 WPM on a fixed scale with a rolling history, battery, Bluetooth profile 2, and the NAV layer.</desc>
+  <rect width="68" height="160" fill="#000000"/>
+  <g fill="#ffffff">
+    <!-- Battery and Bluetooth profile 2 -->
+    <path d="M5 8h19v10H5z M6 9v8h17V9z M24 11h2v4h-2z M7 10h12v6H7z" fill-rule="evenodd"/>
+    <path d="M42 8h4l2 2v2l-1 1 1 1v2l-2 2h-4z M44 10v2h2v-2z M44 14v2h2v-2z" fill-rule="evenodd"/>
+    <path d="M50 8h7v2h-2v8h-3v-8h-2z M59 8h5v6h-3v2h3v2h-5v-6h3v-2h-3z"/>
+    <rect x="5" y="25" width="58" height="1"/>
+
+    <!-- 84 WPM -->
+    <path d="M19 33h11l3 3v7l-2 2 2 2v8l-3 3H19l-3-3v-8l2-2-2-2v-7z
+             M21 37v6h7v-6z M21 47v7h7v-7z" fill-rule="evenodd"/>
+    <path d="M44 33h8v15h4v4h-4v6h-5v-6H36v-4z M47 39l-5 9h5z" fill-rule="evenodd"/>
+    <path d="M22 63h1v5h2v-3h1v3h2v-5h1v7h-3l-1-1-1 1h-2z
+             M31 63h6v4h-5v3h-1z M32 64v2h4v-2z
+             M39 63h2l2 3 2-3h2v7h-2v-4l-2 3-2-3v4h-2z" fill-rule="evenodd"/>
+
+    <!-- Seven of ten segments on a 120 WPM scale -->
+    <path d="M5 77h4v8H5z M11 77h4v8h-4z M17 77h4v8h-4z M23 77h4v8h-4z
+             M29 77h4v8h-4z M35 77h4v8h-4z M41 77h4v8h-4z
+             M47 83h4v2h-4z M53 83h4v2h-4z M59 83h4v2h-4z"/>
+    <path d="M5 89h4v6H5z M6 90v4h2v-4z M49 89h2v6h-1v-5h-1z
+             M53 89h4v4h-3v1h3v1h-4v-3h3v-2h-3z
+             M59 89h4v6h-4z M60 90v4h2v-4z" fill-rule="evenodd"/>
+
+    <!-- Rolling WPM history -->
+    <path d="M5 102h1v21h57v1H5z"/>
+    <path d="M8 117h3v4H8z M13 115h3v6h-3z M18 116h3v5h-3z M23 111h3v10h-3z
+             M28 108h3v13h-3z M33 112h3v9h-3z M38 109h3v12h-3z M43 104h3v17h-3z
+             M48 103h3v18h-3z M53 107h3v14h-3z M58 106h5v15h-5z"/>
+
+    <!-- Active layer: NAV -->
+    <rect x="5" y="133" width="58" height="22"/>
+  </g>
+  <path fill="#000000" fill-rule="evenodd"
+        d="M11 138h3l6 8v-8h3v12h-3l-6-8v8h-3z
+           M30 138h8l3 4v8h-3v-4h-8v4h-3v-8z M30 142v1h8v-1l-1-1h-6z
+           M45 138h3l4 8 4-8h3l-6 12h-2z"/>
+</svg>
