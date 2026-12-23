@@ -19,6 +19,7 @@
     readDisplayKconfigState,
     resolveCentralStyle,
     resolveDisplayMatch,
+    seedCentralStyleSelection,
     selectCentralStyle,
     setCentralOption,
     stageDisplayCombination,
@@ -260,7 +261,7 @@
 
   function seedDefaults() {
     stagedResult = staged
-    centralStyleSelection = DEFAULT_CENTRAL_STYLE_SELECTION
+    centralStyleSelection = seedCentralStyleSelection(catalog, baseKconfigState.active)
     const compatible = match.compatiblePresets.filter(isDisplayPresetAvailable)
     function initial(role: 'central' | 'peripheral', id: string | null) {
       const presets = compatible.filter(p => p.role === role)
@@ -497,7 +498,7 @@
             {#if catalog && centralStyle}
               {@const currentCatalog = catalog}
               <section class="display-central-picker" aria-labelledby="central-status-title">
-                <h3 id="central-status-title">Central status screen (left half)</h3>
+                <h3 id="central-status-title">Central status screen</h3>
                 <div class="display-central-styles" role="group" aria-label="Central status style">
                   {#each currentCatalog.centralStyles ?? [] as style (style.id)}
                     {@const status = centralStyleAvailability(style)}
@@ -753,6 +754,9 @@
                 <p role="alert">{centralPreview.error}</p>
               {:else if centralPreview?.config}
                 <p class="display-reflash-notice">Apply central style and add-on changes directly in the firmware <code>.conf</code> file.</p>
+              {/if}
+              {#if canInvert && !canInvertPresets}
+                <p class="display-reflash-notice">Apply central screen polarity changes directly in the firmware <code>.conf</code> file.</p>
               {/if}
               <p class="display-reflash-notice">{previewOnly
                 ? 'Preview only. Staging requires a GitHub keymap with a matching .conf file.'

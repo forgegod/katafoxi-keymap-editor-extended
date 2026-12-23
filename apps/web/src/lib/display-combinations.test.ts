@@ -21,6 +21,7 @@ import {
   readDisplayKconfigState,
   resolveActiveDisplayPreviews,
   resolveDisplayMatch,
+  seedCentralStyleSelection,
   selectCentralStyle,
   setCentralOption,
   stageDisplayCombination,
@@ -32,6 +33,25 @@ import {
 
 describe('central status settings', () => {
   const initial = DEFAULT_CENTRAL_STYLE_SELECTION
+
+  it('seeds an active central style from the .conf as an implicit selection', () => {
+    const bundled = getSharpMipDisplayCatalog()
+    const catalog = {
+      ...bundled,
+      centralStyles: bundled.centralStyles!.map(style =>
+        style.id === 'strata' ? { ...style, implemented: true } : style
+      )
+    }
+    const readSelection = (lines: string[]) =>
+      seedCentralStyleSelection(catalog, readDisplayKconfigState(catalog, lines).active)
+
+    expect(readSelection(['CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=y'])).toEqual({
+      ...initial, styleId: 'strata', explicit: false
+    })
+    expect(readSelection(['CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=n'])).toEqual(initial)
+    expect(readSelection(['CONFIG_SHARP_MIP_CENTRAL_STYLE_GEM=y'])).toEqual(initial)
+    expect(readSelection([])).toEqual(initial)
+  })
 
   it('gates styles and add-ons and emits Default only after an explicit selection', () => {
     const catalog = getSharpMipDisplayCatalog()

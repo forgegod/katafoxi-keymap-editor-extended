@@ -106,6 +106,16 @@ export const DEFAULT_CENTRAL_STYLE_SELECTION: CentralStyleSelection = {
   optionValues: {}
 }
 
+export function seedCentralStyleSelection(
+  catalog: DisplayCatalog | null,
+  activeSymbols: ReadonlySet<string>
+): CentralStyleSelection {
+  const style = catalog?.centralStyles?.find(entry =>
+    activeSymbols.has(entry.kconfigSymbol) && isCentralStyleAvailable(entry)
+  )
+  return style ? { ...DEFAULT_CENTRAL_STYLE_SELECTION, styleId: style.id } : DEFAULT_CENTRAL_STYLE_SELECTION
+}
+
 export function centralStyleAvailability(style: CentralStyle) {
   if (isCentralStyleAvailable(style)) return 'Available'
   return style.license.cleared ? 'Pending firmware' : 'License pending'
