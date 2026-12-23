@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isDisplayPresetAvailable } from '@keymap-editor/keymap-core'
+  import { DEFAULT_INVERTED_SYMBOL, isDisplayPresetAvailable } from '@keymap-editor/keymap-core'
   import {
     DEFAULT_CENTRAL_STYLE_SELECTION,
     DEFAULT_DISPLAY_DURATION_MS,
@@ -191,6 +191,7 @@
   )
 
   let touchedInverted = $state(false)
+  const invertedSymbol = $derived(catalog?.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL)
   const invertedChange = $derived(
     touchedInverted || seededKconfigState.invertedVal !== undefined ? inverted : undefined
   )
@@ -756,7 +757,7 @@
                 <p class="display-reflash-notice">Apply central style and add-on changes directly in the firmware <code>.conf</code> file.</p>
               {/if}
               {#if canInvert && !canInvertPresets}
-                <p class="display-reflash-notice">Apply central screen polarity changes directly in the firmware <code>.conf</code> file.</p>
+                <p class="display-reflash-notice">Apply central screen polarity changes directly in the firmware <code>.conf</code> file using <code>{invertedChange === undefined ? invertedSymbol : `${invertedSymbol}=${invertedChange ? 'y' : 'n'}`}</code>.</p>
               {/if}
               <p class="display-reflash-notice">{previewOnly
                 ? 'Preview only. Staging requires a GitHub keymap with a matching .conf file.'

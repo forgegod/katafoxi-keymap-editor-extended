@@ -325,7 +325,7 @@ describe('DisplayCombinationsPanel', () => {
 
   it('shows manual polarity instructions when only the central style supports inversion', () => {
     openCentralPicker()
-    const notice = 'Apply central screen polarity changes directly in the firmware .conf file.'
+    const notice = 'Apply central screen polarity changes directly in the firmware .conf file using'
     expect(modalRoot.textContent).not.toContain(notice)
 
     modalRoot.querySelector<HTMLButtonElement>('[data-role-none="peripheral"]')!.click()
@@ -337,7 +337,7 @@ describe('DisplayCombinationsPanel', () => {
 
     expect(polarity.getAttribute('aria-pressed')).toBe('true')
     expect(findButton('Stage display config').disabled).toBe(true)
-    expect(modalRoot.textContent).toContain(notice)
+    expect(modalRoot.textContent).toContain(`${notice} CONFIG_SHARP_MIP_WIDGET_INVERTED=y.`)
   })
 
   it('emits compatible add-ons and active options from a synthetic available catalog', () => {
