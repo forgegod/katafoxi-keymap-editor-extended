@@ -427,6 +427,106 @@
         "cleared": true
       },
       "notes": "Clean-room implementation with stock LVGL fonts and original procedural drawing. No code, fonts, or artwork copied from Keebart/display-presets."
+    },
+    {
+      "id": "wpm_gauge",
+      "label": "WPM Gauge",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_WPM_GAUGE",
+      "implemented": true,
+      "usesWpm": true,
+      "compatibleAddons": [],
+      "options": [],
+      "preview": {
+        "assetPath": "display-previews/central-wpm-gauge.svg",
+        "widthPx": 68,
+        "heightPx": 160,
+        "animated": false
+      },
+      "supportsInvert": true,
+      "supportsRotate180": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "sourceFork": null,
+      "pinnedRef": null,
+      "license": {
+        "code": "MIT (clean-room)",
+        "fonts": "CC0-1.0 (Pixel Operator Mono)",
+        "artwork": "Original procedural drawing",
+        "cleared": true
+      },
+      "notes": "Fixed-scale WPM bar and rolling chart with battery, transport, and active layer."
+    },
+    {
+      "id": "battery_minimal",
+      "label": "Battery Minimal",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_BATTERY_MINIMAL",
+      "implemented": true,
+      "usesWpm": false,
+      "compatibleAddons": [],
+      "options": [
+        {
+          "id": "hide_base_layer",
+          "label": "Hide base layer and unnamed layers",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_BATTERY_MINIMAL_HIDE_BASE_LAYER",
+          "type": "bool",
+          "default": false
+        }
+      ],
+      "preview": {
+        "assetPath": "display-previews/central-battery-minimal.svg",
+        "widthPx": 68,
+        "heightPx": 160,
+        "animated": false
+      },
+      "supportsInvert": true,
+      "supportsRotate180": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "sourceFork": null,
+      "pinnedRef": null,
+      "license": {
+        "code": "MIT (clean-room)",
+        "fonts": "CC0-1.0 (Pixel Operator Mono Bold)",
+        "artwork": "Original procedural drawing",
+        "cleared": true
+      },
+      "notes": "Large battery readout, transport badge, and centered active layer."
+    },
+    {
+      "id": "bold_type",
+      "label": "Bold Type",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_BOLD_TYPE",
+      "implemented": true,
+      "usesWpm": false,
+      "compatibleAddons": [],
+      "options": [
+        {
+          "id": "dither_bg",
+          "label": "Show dither background",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_BOLD_TYPE_DITHER_BG",
+          "type": "bool",
+          "default": true
+        }
+      ],
+      "preview": {
+        "assetPath": "display-previews/central-bold-type.svg",
+        "widthPx": 68,
+        "heightPx": 160,
+        "animated": false
+      },
+      "supportsInvert": true,
+      "supportsRotate180": true,
+      "reflashRequired": true,
+      "requiresLvgl": 8,
+      "sourceFork": null,
+      "pinnedRef": null,
+      "license": {
+        "code": "MIT (clean-room)",
+        "fonts": "LVGL built-in Montserrat and Unscii",
+        "artwork": "Original procedural drawing",
+        "cleared": true
+      },
+      "notes": "High-contrast layer name with framed status indicators and optional ordered dither."
     }
   ],
   "centralAddons": [

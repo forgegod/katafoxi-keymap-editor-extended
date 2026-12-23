@@ -88,7 +88,10 @@ describe('Sharp MiP central catalog', () => {
       ['gem', true, false, false],
       ['battery', false, false, false],
       ['elemental', false, false, false],
-      ['compact', true, true, true]
+      ['compact', true, true, true],
+      ['wpm_gauge', true, true, true],
+      ['battery_minimal', false, true, true],
+      ['bold_type', false, true, true]
     ])
     expect(catalog.centralAddons?.map(({ id, implemented, defaultEnabled, license }) =>
       [id, implemented, defaultEnabled, license.cleared]
@@ -284,7 +287,7 @@ describe('Sharp MiP central catalog', () => {
   it('ships self-contained monochrome SVGs at every catalog preview path', () => {
     for (const style of sharpMipPresets.centralStyles) {
       const { assetPath, animated, widthPx, heightPx } = style.preview
-      expect(assetPath).toBe(`display-previews/central-${style.id}.svg`)
+      expect(assetPath).toBe(`display-previews/central-${style.id.replaceAll('_', '-')}.svg`)
       expect([widthPx, heightPx]).toEqual([68, 160])
       const svg = readFileSync(new URL(`../../../apps/web/public/${assetPath}`, import.meta.url), 'utf8')
       const root = svg.match(/^\s*<svg\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/)?.[0] ?? ''
