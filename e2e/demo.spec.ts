@@ -41,6 +41,47 @@ test.describe('Demo source', () => {
     await expect(tour).toBeHidden()
   })
 
+  for (const viewport of [{ width: 412, height: 915 }, { width: 360, height: 640 }]) {
+    test(`keeps the Start picker scrollable at ${viewport.width}×${viewport.height}`, async ({
+      page
+    }) => {
+      await page.setViewportSize(viewport)
+      await skipCoachAndGoto(page)
+      const trigger = page.getByTestId('source-menu-trigger')
+      await trigger.click()
+
+      const popup = page.getByRole('dialog', { name: /^Start with layout:/ })
+      const sweep = popup.getByRole('option', { name: /^Sweep layout\b/ })
+      const newLayout = popup.getByRole('link', { name: 'Create a physical layout in Shield Wizard' })
+      await expect(sweep).toBeVisible()
+      await expect.poll(() => popup.evaluate(element => {
+        const { left, top, right, bottom } = element.getBoundingClientRect()
+        return Math.max(-left, -top, right - window.innerWidth, bottom - window.innerHeight)
+      })).toBeLessThanOrEqual(1)
+
+      for (const card of [sweep, newLayout]) {
+        await card.scrollIntoViewIfNeeded()
+        await expect(card).toBeInViewport({ ratio: 1 })
+        expect(await card.evaluate(element => {
+          const { left, top, width, height } = element.getBoundingClientRect()
+          return element.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+        })).toBe(true)
+      }
+
+      expect(await popup.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+      expect(await page.evaluate(() =>
+        document.documentElement.scrollWidth - window.innerWidth
+      )).toBeLessThanOrEqual(1)
+
+      if (viewport.width === 412) {
+        await sweep.click()
+        await expect(popup).toBeHidden()
+        await expect(trigger).toHaveAccessibleName('Start with layout: Sweep')
+        await expect(page.locator('.keyboard-canvas .key')).toHaveCount(34)
+      }
+    })
+  }
+
   test('applies Key.css so keys are positioned absolutely', async ({ page }) => {
     await skipCoachAndGoto(page)
     const key = page.locator('.keyboard-canvas .key').first()

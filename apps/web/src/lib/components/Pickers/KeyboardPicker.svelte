@@ -360,7 +360,7 @@
       busy={sourceBusy}
       accent={source === 'demo'}
       popup={gate === null}
-      viewportBound={source === 'usb'}
+      viewportBound={source === 'usb' || source === 'demo'}
       bind:open={menuOpen}
       onActivate={runGate}
     >

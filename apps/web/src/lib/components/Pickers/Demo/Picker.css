@@ -1,9 +1,15 @@
+.source-menu > .source-popover.viewport-bound:has(> .demo-picker) {
+  max-height: min(92vh, calc(100vh - 40px), var(--legend-popover-max-height, 92vh));
+  overscroll-behavior: contain;
+}
+
 .demo-picker {
   display: flex;
   flex-direction: column;
   gap: 8px;
   width: min(34rem, calc(100vw - 48px));
-  min-width: 20rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .demo-picker .demo-hint {
