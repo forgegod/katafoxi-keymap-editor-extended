@@ -112,6 +112,7 @@
     left: 0;
     width: 100vw;
     height: 100vh;
+    box-sizing: border-box;
     background-color: var(--modal-scrim);
     z-index: var(--modal-z);
     display: flex;

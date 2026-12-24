@@ -301,6 +301,11 @@
     font-size: var(--font-md);
   }
 
+  .key-editor-filter:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
   .key-editor-filter::placeholder {
     color: var(--text-muted);
     opacity: 1;
