@@ -596,12 +596,15 @@
                   {#each currentCatalog.centralAddons ?? [] as addon (addon.id)}
                     {@const status = centralAddonAvailability(centralStyle, addon)}
                     {@const enabled = status === 'Available' && centralStyleSelection.addonIds.includes(addon.id)}
+                    {@const descriptionId = addon.description ? `display-addon-desc-${addon.id}` : undefined}
+                    {@const companionNoticeId = addon.companionApp ? `display-addon-companion-${addon.id}` : undefined}
+                    {@const overlayNoteId = addon.id === 'rgb_control_overlay' ? rgbOverlayNoteId : undefined}
                     <label class="display-central-addon">
                       <input
                         type="checkbox"
                         checked={enabled}
                         disabled={status !== 'Available'}
-                        aria-describedby={addon.id === 'rgb_control_overlay' ? rgbOverlayNoteId : undefined}
+                        aria-describedby={[descriptionId, companionNoticeId, overlayNoteId].filter(Boolean).join(' ') || undefined}
                         onchange={() => {
                           centralStyleSelection = toggleCentralAddon(currentCatalog, centralStyleSelection, addon.id)
                           centralPresetId = null
@@ -612,8 +615,16 @@
                         {status}
                       </span>
                     </label>
-                    {#if addon.id === 'rgb_control_overlay'}
-                      <p id={rgbOverlayNoteId} class="display-preset-meta">
+                    {#if descriptionId}
+                      <p id={descriptionId} class="display-preset-meta">{addon.description}</p>
+                    {/if}
+                    {#if addon.companionApp}
+                      <p id={companionNoticeId} class="display-preset-meta">
+                        Host telemetry requires {addon.companionApp.name}. See <code>{addon.companionApp.docsPath}</code> in the firmware repository.
+                      </p>
+                    {/if}
+                    {#if overlayNoteId}
+                      <p id={overlayNoteId} class="display-preset-meta">
                         Requires <code>CONFIG_ZMK_RGB_UNDERGLOW</code>. Wakes only on direct <code>&amp;rgb_ug</code>
                         effect-cycle (<code>EFF</code>/<code>EFR</code>) and hue, saturation, or brightness step
                         (<code>HUI</code>/<code>HUD</code>/<code>SAI</code>/<code>SAD</code>/<code>BRI</code>/<code>BRD</code>) bindings. Ignores
@@ -626,11 +637,6 @@
                       {#each addon.subOptions as option (option.id)}
                         {@render centralOption(option)}
                       {/each}
-                    {/if}
-                    {#if addon.companionApp}
-                      <p class="display-preset-meta">
-                        Host telemetry requires {addon.companionApp.name}. See <code>{addon.companionApp.docsPath}</code> in the firmware repository.
-                      </p>
                     {/if}
                   {/each}
                 </fieldset>

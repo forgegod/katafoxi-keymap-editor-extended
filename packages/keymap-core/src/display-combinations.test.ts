@@ -185,6 +185,29 @@ describe('Sharp MiP central catalog', () => {
     expect(() => validateDisplayCatalog(input)).toThrow(new RegExp(`${key}.*duplicates ID`))
   })
 
+  it('preserves local add-on descriptions and accepts catalogs that omit them', () => {
+    const input = makeCentralCatalogInput()
+    const description = 'Shows active modifier keys on the display.'
+    input.centralAddons[0]!.description = description
+    Reflect.deleteProperty(input.centralAddons[1]!, 'description')
+    const addons = validateDisplayCatalog(input).centralAddons!
+    expect(addons[0]?.description).toBe(description)
+    expect(addons[1]).not.toHaveProperty('description')
+  })
+
+  it.each([
+    ['empty text', ''],
+    ['whitespace only', '   '],
+    ['a URL', 'See https://example.invalid for details.'],
+    ['a protocol-relative URL', '//example.invalid/details'],
+    ['a control character', 'Shows active\nmodifier keys.'],
+    ['a non-string value', null]
+  ])('rejects an add-on description with %s', (_kind, description) => {
+    const input = makeCentralCatalogInput()
+    Object.assign(input.centralAddons[0]!, { description })
+    expect(() => validateDisplayCatalog(input)).toThrow(/centralAddons\[0\]\.description/)
+  })
+
   it.each([
     ['https://cdn.example.invalid/preview.svg'],
     ['//cdn.example.invalid/preview.svg'],

@@ -138,6 +138,7 @@ export interface CentralAddonCompanionApp {
 export interface CentralAddon {
   id: string
   label: string
+  description?: string
   kconfigSymbol: string
   defaultEnabled: boolean
   implemented: boolean
@@ -483,13 +484,18 @@ function readCentralStyle(raw: Record<string, unknown>, path: string): CentralSt
 }
 
 function readCentralAddon(raw: Record<string, unknown>, path: string): CentralAddon {
-  const { defaultEnabled, companionApp } = raw
+  const { defaultEnabled, companionApp, description } = raw
   requireCentral(typeof defaultEnabled === 'boolean', `${path}.defaultEnabled`, 'must be a boolean')
   const addon: CentralAddon = {
     ...readCentralMetadata(raw, path),
     defaultEnabled,
     compatibleStyles: readCentralIds(raw.compatibleStyles, `${path}.compatibleStyles`),
     subOptions: readCentralEntries(raw.subOptions, `${path}.subOptions`, readCentralOption)
+  }
+  if (description !== undefined) {
+    const field = `${path}.description`
+    addon.description = readCentralString(description, field)
+    requireCentral(!/\p{Cc}/u.test(addon.description), field, 'must not contain control characters')
   }
   if (companionApp !== undefined) {
     const field = `${path}.companionApp`

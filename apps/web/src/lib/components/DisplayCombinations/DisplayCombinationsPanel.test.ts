@@ -315,18 +315,72 @@ describe('DisplayCombinationsPanel', () => {
     expect(centralDiff()).toContain('CONFIG_SHARP_MIP_DISPLAY_PRESET_')
   })
 
+  it('links each add-on checkbox to its description and any notices below the label', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    openCentralPicker(catalog)
+    const fieldset = modalRoot.querySelector('.display-central-addons')!
+    const checkboxes = fieldset.querySelectorAll<HTMLInputElement>('.display-central-addon input[type="checkbox"]')
+    const addons = catalog.centralAddons!
+    expect(checkboxes).toHaveLength(addons.length)
+    for (const [index, addon] of addons.entries()) {
+      const input = checkboxes[index]!
+      const label = input.closest('label')!
+      const ids = input.getAttribute('aria-describedby')!.split(/\s+/)
+      expect(ids[0]).toBe(`display-addon-desc-${addon.id}`)
+      expect(ids).toHaveLength(addon.companionApp || addon.id === 'rgb_control_overlay' ? 2 : 1)
+      expect(new Set(ids).size).toBe(ids.length)
+      const paragraphs = [...fieldset.querySelectorAll('p.display-preset-meta')]
+      let previous: Element = label
+      for (const id of ids) {
+        const matches = paragraphs.filter(paragraph => paragraph.id === id)
+        expect(matches).toHaveLength(1)
+        const paragraph = matches[0]!
+        expect(paragraph.closest('label')).toBeNull()
+        expect(previous.nextElementSibling).toBe(paragraph)
+        previous = paragraph
+      }
+      expect(addon.description).toBeTruthy()
+      expect(label.nextElementSibling?.textContent).toBe(addon.description)
+      expect(paragraphs.filter(paragraph => paragraph.textContent === addon.description)).toHaveLength(1)
+      expect(fieldset.textContent).not.toContain(addon.notes)
+      if (addon.companionApp) {
+        expect(previous.textContent).toContain(addon.companionApp.name)
+        expect(previous.textContent).toContain(addon.companionApp.docsPath)
+      }
+    }
+    expect(modalRoot.textContent).toContain('Compact reuses Modifiers and HID locks in its reserved slot.')
+  })
+
+  it('only links available descriptions or notices when catalog descriptions are missing', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    openCentralPicker({
+      ...catalog,
+      centralAddons: catalog.centralAddons!.map(addon => ({ ...addon, description: undefined }))
+    })
+    expect(centralInput('Modifiers').hasAttribute('aria-describedby')).toBe(false)
+    expect(centralInput('HID locks').hasAttribute('aria-describedby')).toBe(false)
+    for (const [label, notice] of [
+      ['Raw HID host telemetry', 'Host telemetry requires qmk-hid-host.'],
+      ['RGB Control Overlay', 'CONFIG_ZMK_RGB_UNDERGLOW']
+    ]) {
+      const id = centralInput(label).getAttribute('aria-describedby')!
+      expect(document.getElementById(id)?.textContent).toContain(notice)
+    }
+    expect(modalRoot.querySelector('[id^="display-addon-desc-"]')).toBeNull()
+  })
+
   it('describes the RGB control overlay and previews the timeout only when enabled', () => {
     openCentralPicker()
     selectStyle('Strata')
     const overlay = centralInput('RGB Control Overlay')
-    const description = document.getElementById(overlay.getAttribute('aria-describedby')!)!
-    expect(description.closest('label')).toBeNull()
+    const [, noteId] = overlay.getAttribute('aria-describedby')!.split(/\s+/)
+    const note = document.getElementById(noteId!)!
     for (const text of [
       'CONFIG_ZMK_RGB_UNDERGLOW', '&rgb_ug', 'effect-cycle (EFF/EFR)',
       'hue, saturation, or brightness step', '(HUI/HUD/SAI/SAD/BRI/BRD) bindings',
       'RGB_TOG', 'RGB_ON', 'RGB_OFF', 'RGB_SPI', 'RGB_SPD', 'RGB_COLOR_HSB',
       'auto-off', 'combos', 'hold-taps', 'macros', 'ZMK Studio', 'configured timeout'
-    ]) expect(description.textContent).toContain(text)
+    ]) expect(note.textContent).toContain(text)
 
     const timeoutInput = () => modalRoot.querySelector('.display-central-addons input[type="number"]')
     const symbol = 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY'

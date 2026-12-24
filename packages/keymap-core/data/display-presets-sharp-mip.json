@@ -543,6 +543,7 @@
     {
       "id": "modifiers",
       "label": "Modifiers",
+      "description": "Shows which modifier keys are active.",
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_MODIFIERS",
       "defaultEnabled": false,
       "implemented": true,
@@ -564,6 +565,7 @@
     {
       "id": "hid_indicators",
       "label": "HID Lock Indicators",
+      "description": "Shows Caps Lock, Num Lock, and Scroll Lock status.",
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_HID_INDICATORS",
       "defaultEnabled": false,
       "implemented": true,
@@ -585,6 +587,7 @@
     {
       "id": "raw_hid_telemetry",
       "label": "Raw HID Telemetry",
+      "description": "Shows host information such as time, volume, and input layout.",
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_RAW_HID",
       "defaultEnabled": false,
       "implemented": false,
@@ -656,6 +659,7 @@
     {
       "id": "rgb_control_overlay",
       "label": "RGB Control Overlay",
+      "description": "Shows the current RGB underglow effect and color settings.",
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY",
       "defaultEnabled": false,
       "implemented": true,

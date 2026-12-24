@@ -263,6 +263,7 @@
 }
 
 .display-central-addon {
+  min-height: 24px;
   font-size: var(--font-sm);
 }
 
