@@ -215,7 +215,7 @@ for (const theme of ['light', 'dark'] as const) {
       const dialog = page.getByRole('dialog', { name: 'Edit key' })
       await page.evaluate(() => document.fonts.ready)
       const chips = dialog.locator('[data-behaviour-group] button')
-      await expect(chips).toHaveCount(29)
+      await expect(chips).toHaveCount(30)
       for (const chip of await chips.all()) {
         await expect(chip).toHaveAttribute('title', /Ctrl\+click: docs/)
         await expectPickerReachable(chip)
@@ -232,6 +232,7 @@ for (const theme of ['light', 'dark'] as const) {
           ['&inc_dec_kp', 'https://zmk.dev/docs/features/encoders#rotation'],
           ['&studio_unlock', 'https://zmk.dev/docs/keymaps/behaviors/studio-unlock'],
           ['&sharp_mip_art_next', 'https://github.com/forgegod/keebart-zmk-config/blob/main/docs/display-combinations.md#runtime-artwork-switcher'],
+          ['&sharp_mip_central_style_next', 'https://github.com/forgegod/keebart-zmk-config/blob/main/docs/display-combinations.md#runtime-central-style-switcher'],
           ['&trans', 'https://zmk.dev/docs/keymaps/behaviors/misc#transparent'],
           ['&none', 'https://zmk.dev/docs/keymaps/behaviors/misc#none']
         ]) {
