@@ -108,20 +108,20 @@
   }
 
   .combo-item:hover {
-    background: color-mix(in srgb, var(--hover-selection) 35%, transparent);
+    background: color-mix(in srgb, var(--hover-selection) 10%, transparent);
   }
 
   .combo-item.active {
     border-color: var(--accent, #3a7);
-    background: color-mix(in srgb, var(--accent, #3a7) 14%, transparent);
+    background: color-mix(in srgb, var(--accent, #3a7) 8%, transparent);
   }
 
   .combo-item.invalid .combo-meta {
-    color: var(--danger, #b33);
+    color: var(--danger-ink);
   }
 
   .combo-item.soft-warn .combo-meta {
-    color: var(--warning, #b8860b);
+    color: var(--warn-ink);
   }
 
   .combo-main {

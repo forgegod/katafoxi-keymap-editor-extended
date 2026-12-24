@@ -142,7 +142,7 @@
   }
 
   .ui-btn[data-variant='accent']:not(:disabled) {
-    border: 0;
+    border-color: transparent;
     background: var(--accent);
     color: var(--on-accent);
   }

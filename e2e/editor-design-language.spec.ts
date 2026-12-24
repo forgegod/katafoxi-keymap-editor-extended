@@ -163,11 +163,17 @@ async function checkButtonContrast(page: Page, button: Locator, variant: string,
   await button.hover()
   await expect(button).toHaveCSS('filter', 'none')
   await checkContrast(button, `${variant} hover`, 4.5, ratios)
+  const accentWidth = variant === 'accent'
+    ? await button.evaluate(element => element.getBoundingClientRect().width)
+    : undefined
 
   // Exercise the same rendered variant's native disabled CSS, including while hovered.
   await button.evaluate((element: HTMLButtonElement) => { element.disabled = true })
   await expect(button).toHaveCSS('opacity', '1')
   if (variant === 'accent' || variant === 'publish') await controlStyle(button, 'disabled')
+  if (accentWidth !== undefined) {
+    expect(await button.evaluate(element => element.getBoundingClientRect().width)).toBe(accentWidth)
+  }
   await checkContrast(button, `${variant} disabled`, 4.5, ratios)
   await button.evaluate((element: HTMLButtonElement) => { element.disabled = false })
 }
@@ -179,6 +185,7 @@ async function checkTokenContrast(page: Page, ratios: Record<string, number>) {
     ...['--key-face', '--surface'].flatMap(surface => ['--selection', '--hover-selection'].map(color => ({
       name: `${color} on ${surface}`, color, fill: `var(${surface})`, minimum: 3
     }))),
+    // Wave 2/3 layer row labels share the --layer-ink-0..3 tokens.
     ...[0, 1, 2, 3].flatMap(layer => ['--key-face', '--surface'].map(surface => ({
       name: `layer ink ${layer} on ${surface} wash`,
       color: `--layer-ink-${layer}`,
@@ -250,6 +257,48 @@ for (const theme of ['light', 'dark'] as const) {
         await checkButtonContrast(page, dialog.getByRole('button', { name: 'Remove step 1', exact: true }), 'danger', ratios)
 
         await info.attach('contrast-ratios', { body: JSON.stringify(ratios, null, 2), contentType: 'application/json' })
+      })
+
+      test('hovered combo row text meets contrast thresholds', async ({ page }, info) => {
+        const source = SOURCE
+          .replace('bindings = <&kp A &kp B>', 'bindings = <&kp A &kp B &kp C &kp D>')
+          .replace('/ {', `/ {
+            combos {
+              compatible = "zmk,combos";
+              selected { key-positions = <0 1>; bindings = <&kp ESC>; };
+              plain { key-positions = <0 3>; bindings = <&kp SPACE>; };
+              warning { key-positions = <1 2>; bindings = <&kp LA(TAB)>; };
+              conflict { key-positions = <2 3>; bindings = <&kp ENTER>; };
+              duplicate { key-positions = <2 3>; bindings = <&kp BSPC>; };
+            };`)
+        await load(page, source)
+        await page.getByRole('button', { name: /^Edit ZMK combos/ }).click()
+
+        const panel = page.getByRole('complementary', { name: 'Combos' })
+        const list = panel.getByRole('list', { name: 'Combo list' })
+        const selected = list.getByRole('button', { name: /^selected\b/ })
+        const plain = list.getByRole('button', { name: /^plain\b/ })
+        const warning = list.getByRole('button', { name: /^warning\b/ })
+        const conflict = list.getByRole('button', { name: /^conflict\b/ })
+        await expect(selected).toHaveAttribute('aria-current', 'true')
+        await expect(warning).toHaveClass(/\bsoft-warn\b/)
+        await expect(conflict).toHaveClass(/\binvalid\b/)
+        const rows = { selected, plain, warning, conflict }
+        const ratios: Record<string, number> = {}
+
+        for (const surface of ['panel', '--surface', '--key-face']) {
+          if (surface !== 'panel') {
+            await panel.evaluate((element, token) => { element.style.background = `var(${token})` }, surface)
+          }
+          for (const [name, row] of Object.entries(rows)) {
+            await row.hover()
+            for (const part of ['id', 'bind', 'meta']) {
+              await checkContrast(row.locator(`.combo-${part}`), `${surface} ${name} ${part}`, 4.5, ratios)
+            }
+          }
+        }
+
+        await info.attach('combo-hover-contrast-ratios', { body: JSON.stringify(ratios, null, 2), contentType: 'application/json' })
       })
 
       test('Macro list, ordered form, invocation and confirmation use editor control roles', async ({ page }, info) => {
