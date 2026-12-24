@@ -322,8 +322,10 @@ describe('DisplayCombinationsPanel', () => {
     const description = document.getElementById(overlay.getAttribute('aria-describedby')!)!
     expect(description.closest('label')).toBeNull()
     for (const text of [
-      'CONFIG_ZMK_RGB_UNDERGLOW', '&rgb_ug', 'H/S/B', 'RGB_TOG', 'RGB_ON', 'RGB_OFF',
-      'RGB_SPI', 'RGB_SPD', 'auto-off', 'combos', 'hold-taps', 'macros', 'ZMK Studio', 'configured timeout'
+      'CONFIG_ZMK_RGB_UNDERGLOW', '&rgb_ug', 'effect-cycle (EFF/EFR)',
+      'hue, saturation, or brightness step', '(HUI/HUD/SAI/SAD/BRI/BRD) bindings',
+      'RGB_TOG', 'RGB_ON', 'RGB_OFF', 'RGB_SPI', 'RGB_SPD', 'RGB_COLOR_HSB',
+      'auto-off', 'combos', 'hold-taps', 'macros', 'ZMK Studio', 'configured timeout'
     ]) expect(description.textContent).toContain(text)
 
     const timeoutInput = () => modalRoot.querySelector('.display-central-addons input[type="number"]')

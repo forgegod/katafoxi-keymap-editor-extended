@@ -615,9 +615,11 @@
                     {#if addon.id === 'rgb_control_overlay'}
                       <p id={rgbOverlayNoteId} class="display-preset-meta">
                         Requires <code>CONFIG_ZMK_RGB_UNDERGLOW</code>. Wakes only on direct <code>&amp;rgb_ug</code>
-                        effect and hue, saturation, or brightness (H/S/B) keymap bindings. Ignores
+                        effect-cycle (<code>EFF</code>/<code>EFR</code>) and hue, saturation, or brightness step
+                        (<code>HUI</code>/<code>HUD</code>/<code>SAI</code>/<code>SAD</code>/<code>BRI</code>/<code>BRD</code>) bindings. Ignores
                         <code>RGB_TOG</code>, <code>RGB_ON</code>, <code>RGB_OFF</code>, <code>RGB_SPI</code>,
-                        <code>RGB_SPD</code>, auto-off, combos, hold-taps, macros, and ZMK Studio. Hides after the configured timeout.
+                        <code>RGB_SPD</code>, <code>RGB_COLOR_HSB</code>, auto-off, combos, hold-taps, macros, and ZMK Studio.
+                        Hides after the configured timeout.
                       </p>
                     {/if}
                     {#if enabled}

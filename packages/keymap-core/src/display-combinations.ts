@@ -433,12 +433,12 @@ function isCentralOptionValue(
   }
 }
 
-function readCentralOption(raw: Record<string, unknown>, path: string, allowBounds: boolean): CentralStyleOption {
+function readCentralOption(raw: Record<string, unknown>, path: string): CentralStyleOption {
   const { type, min, max } = raw
   requireCentral(type === 'bool' || type === 'int' || type === 'string', `${path}.type`, 'must be bool, int, or string')
-  requireCentral(min === undefined || (allowBounds && type === 'int' && typeof min === 'number' && Number.isSafeInteger(min)),
+  requireCentral(min === undefined || (type === 'int' && typeof min === 'number' && Number.isSafeInteger(min)),
     `${path}.min`, 'requires a bounded integer option and an integer value')
-  requireCentral(max === undefined || (allowBounds && type === 'int' && typeof max === 'number' && Number.isSafeInteger(max)),
+  requireCentral(max === undefined || (type === 'int' && typeof max === 'number' && Number.isSafeInteger(max)),
     `${path}.max`, 'requires a bounded integer option and an integer value')
   requireCentral(min === undefined || max === undefined || min <= max, `${path}.min`, 'must not exceed max')
   requireCentral(isCentralOptionValue(raw.default, type, min, max),
@@ -468,7 +468,7 @@ function readCentralStyle(raw: Record<string, unknown>, path: string): CentralSt
     ...readCentralMetadata(raw, path),
     usesWpm,
     compatibleAddons: readCentralIds(raw.compatibleAddons, `${path}.compatibleAddons`),
-    options: readCentralEntries(raw.options, `${path}.options`, (option, field) => readCentralOption(option, field, true)),
+    options: readCentralEntries(raw.options, `${path}.options`, readCentralOption),
     preview: {
       assetPath: readCentralPath(preview.assetPath, `${path}.preview.assetPath`),
       widthPx,
@@ -489,7 +489,7 @@ function readCentralAddon(raw: Record<string, unknown>, path: string): CentralAd
     ...readCentralMetadata(raw, path),
     defaultEnabled,
     compatibleStyles: readCentralIds(raw.compatibleStyles, `${path}.compatibleStyles`),
-    subOptions: readCentralEntries(raw.subOptions, `${path}.subOptions`, (option, field) => readCentralOption(option, field, true))
+    subOptions: readCentralEntries(raw.subOptions, `${path}.subOptions`, readCentralOption)
   }
   if (companionApp !== undefined) {
     const field = `${path}.companionApp`
