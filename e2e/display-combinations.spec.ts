@@ -95,7 +95,7 @@ test('A 180° mount stays upright until firmware compensation is disabled', asyn
 
 test('Clipboard display previews paint extracted pixels and honor reduced motion', async ({ page }) => {
   await loadDisplay(page, 0)
-  await page.getByRole('button', { name: 'Displays' }).click()
+  await page.getByRole('button', { name: 'Displays', exact: true }).click()
   const panel = page.getByRole('dialog', { name: 'Display combinations' })
   const preview = panel.locator('.mip-preview[data-role="peripheral"]')
   const path = preview.locator('path')
