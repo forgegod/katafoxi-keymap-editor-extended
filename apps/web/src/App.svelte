@@ -206,8 +206,25 @@
 </script>
 
 <Loader load={initialize}>
-  <div class="app-top">
-    <div class="chrome-editor">
+  <div class="chrome-corner">
+    {#if editor.source === 'demo' && editor.draftKeymap}
+      <Button
+        variant="outline"
+        class="tour-reopen"
+        title="Replay the short intro tour"
+        aria-label="Replay the short intro tour"
+        onclick={() => (tourRestartKey += 1)}
+      >
+        Tour
+      </Button>
+    {/if}
+    <ThemeToggle />
+    <GitHubLink />
+  </div>
+
+  <div class="app-body">
+    <div class="app-top">
+      <div class="chrome-editor">
       <!-- Pipeline chrome: buttons use Common/Button (not #actions descendant styles). -->
       <div class="app-chrome" id="actions">
         <div class="chrome-pipelines">
@@ -471,35 +488,7 @@
         </div>
       {/if}
     </div>
-
-    <div class="chrome-corner">
-      {#if editor.source === 'demo' && editor.draftKeymap}
-        <Button
-          variant="outline"
-          class="tour-reopen"
-          title="Replay the short intro tour"
-          aria-label="Replay the short intro tour"
-          onclick={() => (tourRestartKey += 1)}
-        >
-          Tour
-        </Button>
-      {/if}
-      <ThemeToggle />
-      <GitHubLink />
-    </div>
   </div>
-
-  {#if editor.source === 'demo' && editor.draftKeymap}
-    <CoachTour
-      showGithub={config.enableGitHub}
-      restartKey={tourRestartKey}
-      bind:expandLegend={tourExpandLegend}
-      onPasteKeymap={() => (openSourceRequest = 'clipboard')}
-      onConnectGithub={
-        config.enableGitHub ? () => (openSourceRequest = 'github') : undefined
-      }
-    />
-  {/if}
 
   <div class="board-stack">
     {#if editor.definitions && editor.layout && editor.draftKeymap}
@@ -516,6 +505,19 @@
       />
     {/if}
   </div>
+  </div>
+
+  {#if editor.source === 'demo' && editor.draftKeymap}
+    <CoachTour
+      showGithub={config.enableGitHub}
+      restartKey={tourRestartKey}
+      bind:expandLegend={tourExpandLegend}
+      onPasteKeymap={() => (openSourceRequest = 'clipboard')}
+      onConnectGithub={
+        config.enableGitHub ? () => (openSourceRequest = 'github') : undefined
+      }
+    />
+  {/if}
 
   {#if config.releaseLabel}
     <footer class="app-footer" aria-label="Deployed release">
@@ -537,19 +539,22 @@
 <div id="modal-root"></div>
 
 <style>
+  .app-body {
+    grid-area: body;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
   .app-top {
     flex: none;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'editor corner';
-    align-items: start;
-    gap: 6px 16px;
+    min-width: 0;
     padding: 6px 8px 0;
     background: var(--stage-bg);
   }
 
   .chrome-editor {
-    grid-area: editor;
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
@@ -558,20 +563,15 @@
 
   .chrome-corner {
     grid-area: corner;
+    align-self: center;
     justify-self: end;
     z-index: 6;
     display: inline-flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: flex-end;
     gap: 6px;
-  }
-
-  @media (max-width: 48rem) {
-    .app-top {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-areas: 'corner' 'editor';
-    }
+    margin: 4px 8px 4px 0;
   }
 
   .chrome-corner :global(.tour-reopen) {
@@ -838,6 +838,7 @@
   }
 
   .app-footer {
+    grid-area: footer;
     flex: 0 0 auto;
     display: flex;
     justify-content: flex-end;

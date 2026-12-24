@@ -42,7 +42,8 @@ for (const viewport of viewports) {
           await expect(discardDraft).toBeHidden()
         }
 
-        const corner = header.locator('.chrome-corner')
+        const intro = page.locator('.site-intro')
+        const corner = page.locator('.chrome-corner')
         const cornerControls = [
           corner.getByRole('button', { name: 'Replay the short intro tour' }),
           corner.getByRole('button', { name: /^Color theme:/ }),
@@ -51,10 +52,13 @@ for (const viewport of viewports) {
         for (const control of cornerControls) await expect(control).toBeVisible()
 
         await page.evaluate(() => document.fonts.ready)
-        await expect.poll(() => header.evaluate(el => {
+        await expect.poll(() => page.locator('#app-root').evaluate(root => {
           const tolerance = 1
           const problems: string[] = []
-          const controls = Array.from(el.querySelectorAll('button, a[href], [role="button"]'))
+          const chrome = Array.from(root.querySelectorAll('.chrome-corner, .app-top'))
+          const controls = chrome.flatMap(el =>
+            Array.from(el.querySelectorAll('button, a[href], [role="button"]'))
+          )
             .filter(control => control.checkVisibility({ visibilityProperty: true }))
             .map(control => ({
               name: control.getAttribute('aria-label') || control.textContent?.trim() || control.tagName,
@@ -75,6 +79,16 @@ for (const viewport of viewports) {
             }
           }
 
+          const introEl = root.querySelector('.site-intro')
+          const cornerEl = root.querySelector('.chrome-corner')
+          if (introEl && cornerEl) {
+            const introRect = introEl.getBoundingClientRect()
+            const cornerRect = cornerEl.getBoundingClientRect()
+            if (introRect.right > cornerRect.left + tolerance) {
+              problems.push(`.site-intro (${introRect.right}) overlaps .chrome-corner (${cornerRect.left})`)
+            }
+          }
+
           const { scrollWidth } = document.documentElement
           if (scrollWidth > innerWidth + tolerance) {
             problems.push(`Document scroll width ${scrollWidth} exceeds viewport width ${innerWidth}`)
@@ -89,21 +103,30 @@ for (const viewport of viewports) {
           }), { message: `${control} receives pointer events at its center` }).toBe(true)
         }
 
-        const { top, topInset, right, viewportWidth } = await corner.evaluate(el => {
-          const { top, right } = el.getBoundingClientRect()
-          const headerTop = el.parentElement!.getBoundingClientRect().top
-          return { top, topInset: top - headerTop, right, viewportWidth: innerWidth }
+        const { top, bottom, right, viewportWidth, introTop, introBottom, rootTop } = await corner.evaluate(el => {
+          const rect = el.getBoundingClientRect()
+          const introRect = document.querySelector('.site-intro')!.getBoundingClientRect()
+          const rootRect = el.parentElement!.getBoundingClientRect()
+          return {
+            top: rect.top,
+            bottom: rect.bottom,
+            right: rect.right,
+            viewportWidth: innerWidth,
+            introTop: introRect.top,
+            introBottom: introRect.bottom,
+            rootTop: rootRect.top
+          }
         })
         expect(right).toBeGreaterThanOrEqual(viewportWidth - 24)
-        expect(topInset).toBeGreaterThanOrEqual(4)
-        expect(topInset).toBeLessThanOrEqual(24)
-
-        if (viewport.width > 768) {
-          const pipelinesTop = await header.locator('.chrome-pipelines').evaluate(el =>
-            el.getBoundingClientRect().top
-          )
-          expect(Math.abs(top - pipelinesTop)).toBeLessThanOrEqual(2)
-        }
+        expect(top - rootTop).toBeGreaterThanOrEqual(4)
+        expect(top - rootTop).toBeLessThanOrEqual(24)
+        // Corner controls share the .site-intro row at every viewport width.
+        expect(introTop).toBeLessThan(bottom)
+        expect(introBottom).toBeGreaterThan(top)
+        const introCenter = (introTop + introBottom) / 2
+        const cornerCenter = (top + bottom) / 2
+        expect(Math.abs(cornerCenter - introCenter)).toBeLessThanOrEqual(2)
+        await expect(intro).toBeVisible()
       })
     }
   })
