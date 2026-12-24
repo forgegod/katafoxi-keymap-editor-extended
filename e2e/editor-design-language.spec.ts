@@ -116,6 +116,96 @@ async function stateColors(control: Locator, foreground: string, border: string,
   expect(actual.background).toBe(actual.expectedBackground)
 }
 
+async function contrastRatio(sample: Locator) {
+  const { foreground, background } = await sample.evaluate(element => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const ctx = canvas.getContext('2d')!
+    const backgrounds = []
+    for (let layer: Element | null = element; layer; layer = layer.parentElement) {
+      backgrounds.unshift(getComputedStyle(layer).backgroundColor)
+    }
+
+    // Let the browser resolve color-mix() and composite transparent fills.
+    const paint = (color: string) => {
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 1, 1)
+    }
+    const pixel = () => [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3)
+    backgrounds.forEach(paint)
+    const background = pixel()
+    paint(getComputedStyle(element).color)
+    return { foreground: pixel(), background }
+  })
+
+  const luminance = (rgb: number[]) => {
+    const [r, g, b] = rgb.map(channel => {
+      const srgb = channel / 255
+      return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const values = [luminance(foreground), luminance(background)]
+  return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05)
+}
+
+async function checkContrast(sample: Locator, name: string, minimum: number, ratios: Record<string, number>) {
+  const ratio = await contrastRatio(sample)
+  ratios[name] = Number(ratio.toFixed(2))
+  expect.soft(ratio, `${name} contrast is ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(minimum)
+}
+
+async function checkButtonContrast(page: Page, button: Locator, variant: string, ratios: Record<string, number>) {
+  await expect(button).toHaveAttribute('data-variant', variant)
+  await expect(button).toBeEnabled()
+  await page.mouse.move(0, 0)
+  await checkContrast(button, `${variant} rest`, 4.5, ratios)
+  await button.hover()
+  await expect(button).toHaveCSS('filter', 'none')
+  await checkContrast(button, `${variant} hover`, 4.5, ratios)
+
+  // Exercise the same rendered variant's native disabled CSS, including while hovered.
+  await button.evaluate((element: HTMLButtonElement) => { element.disabled = true })
+  await expect(button).toHaveCSS('opacity', '1')
+  if (variant === 'accent' || variant === 'publish') await controlStyle(button, 'disabled')
+  await checkContrast(button, `${variant} disabled`, 4.5, ratios)
+  await button.evaluate((element: HTMLButtonElement) => { element.disabled = false })
+}
+
+async function checkTokenContrast(page: Page, ratios: Record<string, number>) {
+  const samples = [
+    { name: 'on-accent on accent', color: '--on-accent', fill: 'var(--accent)', minimum: 4.5 },
+    { name: 'paper ink subtle on paper', color: '--paper-ink-subtle', fill: 'var(--paper)', minimum: 4.5 },
+    ...['--key-face', '--surface'].flatMap(surface => ['--selection', '--hover-selection'].map(color => ({
+      name: `${color} on ${surface}`, color, fill: `var(${surface})`, minimum: 3
+    }))),
+    ...[0, 1, 2, 3].flatMap(layer => ['--key-face', '--surface'].map(surface => ({
+      name: `layer ink ${layer} on ${surface} wash`,
+      color: `--layer-ink-${layer}`,
+      // The layer wash reaches 18% on stacked keys.
+      fill: `color-mix(in srgb, var(--layer-tone-${layer}) 18%, var(${surface}))`,
+      minimum: 4.5
+    })))
+  ]
+  await page.evaluate(samples => {
+    const probes = document.createElement('div')
+    probes.id = 'contrast-probes'
+    probes.hidden = true
+    for (const { color, fill, name } of samples) {
+      const probe = document.createElement('span')
+      probe.dataset.contrastSample = name
+      probe.style.color = `var(${color}, transparent)`
+      probe.style.backgroundColor = fill
+      probes.appendChild(probe)
+    }
+    document.body.appendChild(probes)
+  }, samples)
+  for (const { name, minimum } of samples) {
+    await checkContrast(page.locator(`[data-contrast-sample="${name}"]`), name, minimum, ratios)
+  }
+  await page.locator('#contrast-probes').evaluate(element => element.remove())
+}
+
 for (const theme of ['light', 'dark'] as const) {
   for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
     test.describe(`${theme} ${viewport.width}x${viewport.height}`, () => {
@@ -125,6 +215,41 @@ for (const theme of ['light', 'dark'] as const) {
         await page.goto('/')
         if (theme === 'light') await page.getByRole('button', { name: 'Color theme: Dark' }).click()
         await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
+      })
+
+      test('shared button states and semantic tokens meet contrast thresholds', async ({ page }, info) => {
+        const ratios: Record<string, number> = {}
+        await checkTokenContrast(page, ratios)
+
+        await openSource(page, 'Clipboard')
+        const source = page.getByRole('textbox', { name: /Paste your board \.keymap/ })
+        const loadButton = page.getByRole('button', { name: 'Load', exact: true })
+        await source.fill(SOURCE)
+        await checkButtonContrast(page, loadButton, 'accent', ratios)
+        await loadButton.click()
+        await expect(source).toBeHidden()
+
+        const publish = page.getByRole('button', { name: 'Copy .keymap', exact: true })
+        await expect(publish).toHaveClass(/\bready\b/)
+        await checkButtonContrast(page, publish, 'publish', ratios)
+
+        const install = page.getByRole('button', { name: 'Install host layout on Linux' })
+        await install.evaluate(element => element.classList.add('ready'))
+        await checkButtonContrast(page, install, 'softReady', ratios)
+
+        const unfold = page.getByRole('button', { name: 'Unfold table & actions' })
+        if (await unfold.isVisible()) await unfold.press('Enter')
+        await checkButtonContrast(page, page.getByRole('button', { name: 'Add Layer', exact: true }), 'accentOutline', ratios)
+        await page.getByRole('button', { name: 'Fold table & actions' }).press('Enter')
+
+        const macros = page.getByRole('button', { name: 'Macros', exact: true })
+        await checkButtonContrast(page, macros, 'outline', ratios)
+        await macros.press('Enter')
+        const dialog = page.getByRole('dialog', { name: 'Macros', exact: true })
+        await dialog.getByRole('button', { name: 'New macro', exact: true }).press('Enter')
+        await checkButtonContrast(page, dialog.getByRole('button', { name: 'Remove step 1', exact: true }), 'danger', ratios)
+
+        await info.attach('contrast-ratios', { body: JSON.stringify(ratios, null, 2), contentType: 'application/json' })
       })
 
       test('Macro list, ordered form, invocation and confirmation use editor control roles', async ({ page }, info) => {

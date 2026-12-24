@@ -7,7 +7,7 @@
   /* Text: four roles. Primary → secondary → inactive → background marks. */
   --text: #333;
   --text-muted: #666; /* captions, lane labels; ≈5.7:1 on white */
-  --text-disabled: #8a8a8a; /* inactive controls */
+  --text-disabled: #6b6b6b; /* inactive controls */
   --text-ghost: #a8a8a8; /* &trans and other background marks only */
   --on-accent: #fff;
   --shade: #000;
@@ -31,11 +31,11 @@
   --accent-strong: #0f4a5c;
 
   /* Success / publish. Solid green belongs to the selected key and ZMK publish. */
-  --selection: rgb(60, 179, 113);
-  --hover-selection: rgba(60, 179, 113, 0.85);
-  --ok-fill-strong: #2a9a5f;
+  --selection: #267d4a;
+  --hover-selection: color-mix(in srgb, var(--selection) 95%, transparent);
   --ok: #1f7a45;
   --ok-strong: #146b38;
+  --ok-fill-strong: var(--ok-strong);
   --ok-wash: #e7f6ee;
 
   /* Draft, warnings, legend hits */
@@ -74,7 +74,7 @@
   --paper-ink-strong: #4a4540;
   --paper-ink: #5a554e;
   --paper-ink-muted: #6b6560;
-  --paper-ink-subtle: #7a746c;
+  --paper-ink-subtle: #716b63;
   --paper-ink-faint: #8a847c;
 
   /* Dark panels */
@@ -95,6 +95,12 @@
   --layer-tone-1: #5a9a38;
   --layer-tone-2: #7460a0;
   --layer-tone-3: #9a6e42;
+
+  /* Layer label colors for use on the tinted washes. */
+  --layer-ink-0: #285486;
+  --layer-ink-1: #356622;
+  --layer-ink-2: #594583;
+  --layer-ink-3: #704a28;
 
   /* Type scale for chrome, dialogs, and menus. Add a step before adding a size.
      Keycap, loupe, and decode-card glyphs are content and keep their own sizes. */
@@ -138,7 +144,7 @@
 
   --text: #e4e6ea;
   --text-muted: #a8adb8;
-  --text-disabled: #7a8090;
+  --text-disabled: #838a9a;
   --text-ghost: #5c6270;
   --on-accent: #0e1116;
   --shade: #fff;
@@ -213,6 +219,11 @@
   --layer-tone-1: #6fb048;
   --layer-tone-2: #9080b8;
   --layer-tone-3: #b88858;
+
+  --layer-ink-0: #93bff0;
+  --layer-ink-1: #a1d477;
+  --layer-ink-2: #c0adf0;
+  --layer-ink-3: #e1b587;
 }
 
 /* These controls use the dark modal surface instead of a filled accent. */

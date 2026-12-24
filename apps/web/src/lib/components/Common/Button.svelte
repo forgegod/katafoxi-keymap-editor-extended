@@ -93,21 +93,13 @@
 
   /* Commit / Write — solid green only when ready. */
   .ui-btn[data-variant='publish'].ready:not(:disabled) {
-    background: var(--selection);
+    background: var(--ok);
     color: var(--on-accent);
     border-color: transparent;
   }
 
   .ui-btn[data-variant='publish'].ready:hover:not(:disabled) {
-    background: var(--ok-fill-strong);
-    color: var(--on-accent);
-  }
-
-  .ui-btn[data-variant='publish'].ready:disabled {
-    background: var(--hover-selection);
-    color: var(--on-accent);
-    border-color: transparent;
-    opacity: 0.7;
+    background: var(--ok-strong);
   }
 
   /* Host install — wash while a user layout is waiting. */
@@ -145,25 +137,18 @@
 
   /* Dialog filled teal. */
   .ui-btn[data-variant='accent'] {
-    height: var(--chrome-h);
     padding: 0 12px;
-    border: 0;
     border-radius: 8px;
+  }
+
+  .ui-btn[data-variant='accent']:not(:disabled) {
+    border: 0;
     background: var(--accent);
     color: var(--on-accent);
   }
 
   .ui-btn[data-variant='accent']:hover:not(:disabled) {
-    filter: brightness(1.05);
-    border: 0;
-    color: var(--on-accent);
-  }
-
-  .ui-btn[data-variant='accent']:disabled {
-    opacity: 0.5;
-    background: var(--accent);
-    color: var(--on-accent);
-    border: 0;
+    background: color-mix(in srgb, var(--accent) 85%, var(--accent-strong));
   }
 
   /* Remember / outline accent CTA. */
