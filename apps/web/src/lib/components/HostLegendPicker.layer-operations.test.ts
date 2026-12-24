@@ -116,6 +116,35 @@ describe('layer actions and rules', () => {
     expect(editor.hostLegendLayerNames).toEqual(['Base', 'Lower', 'Raise', 'Lower copy'])
   })
 
+  it.each(['confirmation', 'rendering'])('cancels deletion when Undo happens before %s', async next => {
+    expect(editor.reorderLayers([0, 2, 1]).ok).toBe(true)
+    flushSync()
+    await click('Delete layer Lower')
+    const dialog = target.querySelector('[role="alertdialog"]')
+    const confirm = dialog?.querySelector<HTMLButtonElement>('.confirm-delete')
+    expect(dialog?.textContent).toContain('Delete layer Lower?')
+    if (!(confirm instanceof HTMLButtonElement)) throw new Error('Missing Delete confirmation')
+    expect(editor.layerOperationBlocker()).toMatch(/layer deletion/)
+
+    editor.undo()
+    const restored = editor.draftKeymap
+    expect(editor.hostLegendLayerNames).toEqual(['Base', 'Lower', 'Raise'])
+    if (next === 'rendering') {
+      flushSync()
+      expect(confirm.isConnected).toBe(false)
+    } else {
+      expect(confirm.isConnected).toBe(true)
+      confirm.click()
+    }
+    flushSync()
+
+    expect(editor.draftKeymap).toBe(restored)
+    expect(editor.hostLegendLayerNames).toEqual(['Base', 'Lower', 'Raise'])
+    expect(target.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(editor.layerOperationBlocker()).toBeNull()
+    expect(editor.canRedo).toBe(true)
+  })
+
   function dragEvent(type: string, dataTransfer = new DataTransfer()) {
     // happy-dom's DragEvent omits dataTransfer from its constructor options.
     const event = new Event(type, { bubbles: true, cancelable: true })

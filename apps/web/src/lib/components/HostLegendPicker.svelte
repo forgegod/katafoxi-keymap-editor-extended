@@ -53,7 +53,7 @@
   const renamingIndex = $derived(pendingRename?.index ?? null)
   let editing = $state('')
   let renameTrigger: HTMLButtonElement | null = null
-  let pendingDelete = $state<{ index: number; name: string } | null>(null)
+  let pendingDelete = $state.raw<(LayerDraft & { name: string }) | null>(null)
   let editingWhen = $state(false)
   let operationMessage = $state('')
   let pendingMove = $state.raw<LayerDraft | null>(null)
@@ -63,8 +63,8 @@
   let panelEl: HTMLDivElement | undefined = $state()
   let confirmDeleteBtn: HTMLButtonElement | undefined = $state()
   onDestroy(editor.registerLayerOperationGuard(() => {
-    if (pendingRename && isCurrentRename(pendingRename)) return 'layer name'
-    if (pendingDelete != null) return 'layer deletion'
+    if (pendingRename && isCurrentLayerDraft(pendingRename)) return 'layer name'
+    if (pendingDelete && isCurrentLayerDraft(pendingDelete)) return 'layer deletion'
     if (editingWhen) return 'conditional rule'
     if (pendingMove) return 'layer move'
     return null
@@ -109,8 +109,8 @@
     editing = layerNames[index]
   }
 
-  function isCurrentRename(rename: LayerDraft) {
-    return rename.document === editor.draftKeymap && !!rename.document.layers[rename.index]
+  function isCurrentLayerDraft(draft: LayerDraft) {
+    return draft.document === editor.draftKeymap && !!draft.document.layers[draft.index]
   }
 
   function cancelRename(restoreFocus = true) {
@@ -121,13 +121,13 @@
   }
 
   $effect(() => {
-    if (pendingRename && !isCurrentRename(pendingRename)) cancelRename(false)
+    if (pendingRename && !isCurrentLayerDraft(pendingRename)) cancelRename(false)
   })
 
   function applyRename() {
     const rename = pendingRename
     if (!rename) return
-    if (!isCurrentRename(rename)) {
+    if (!isCurrentLayerDraft(rename)) {
       cancelRename(false)
       return
     }
@@ -251,16 +251,26 @@
     node.focus()
   }
 
+  function startDelete(index: number, name: string) {
+    const document = editor.draftKeymap
+    if (!document?.layers[index]) return
+    cancelRename(false)
+    pendingDelete = { index, name, document }
+  }
+
   function confirmDelete() {
-    if (!pendingDelete) return
-    const index = pendingDelete.index
-    pendingDelete = null
-    editor.deleteLayer(index)
+    const deletion = pendingDelete
+    cancelDelete()
+    if (deletion && isCurrentLayerDraft(deletion)) editor.deleteLayer(deletion.index)
   }
 
   function cancelDelete() {
     pendingDelete = null
   }
+
+  $effect(() => {
+    if (pendingDelete && !isCurrentLayerDraft(pendingDelete)) cancelDelete()
+  })
 
   $effect(() => {
     if (!pendingDelete || !confirmDeleteBtn) return
@@ -440,10 +450,7 @@
                         variant="danger"
                         class="delete-layer"
                         aria-label={`Delete layer ${row.name}`}
-                        onclick={() => {
-                          cancelRename(false)
-                          pendingDelete = { index: row.index, name: row.name }
-                        }}
+                        onclick={() => startDelete(row.index, row.name)}
                       >Delete</Button>
                     {/if}
                   </div>

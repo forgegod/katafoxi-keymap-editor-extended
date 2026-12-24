@@ -432,10 +432,6 @@
     align-items: center;
   }
 
-  .source-fields :global(.source-popover:has(.demo-picker)) {
-    max-height: min(92vh, var(--legend-popover-max-height, calc(100vh - 40px)));
-  }
-
   .local-source {
     display: inline-flex;
     align-items: center;
