@@ -135,6 +135,60 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('Escape')
       await expect(page.getByRole('button', { name: '&kestrel LCTRL A, layer 0', exact: true })).toBeFocused()
     })
+
+    test(`Consumer selection outlines fit in ${theme} at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+      await page.goto('/')
+      if (theme === 'light') await page.getByRole('button', { name: 'Color theme: Dark' }).click()
+      await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
+      await loadClipboard(page, SOURCE.replace('base {', 'base { sensor-bindings = <&inc_dec_kp C_VOL_UP C_MUTE>;'))
+      await page.evaluate(() => document.fonts.ready)
+
+      const dialog = page.getByRole('dialog', { name: 'Edit encoder', exact: true })
+      for (const [direction, code] of [['cw', 'C_VOL_UP'], ['ccw', 'C_MUTE']]) {
+        await page.locator(`[data-encoder-turn="${direction}"]`).click()
+        await expect(dialog.getByRole('tab', { name: 'Consumer', exact: true })).toHaveAttribute('aria-selected', 'true')
+        const values = dialog.locator('.key-editor-values')
+        const selected = values.locator(`.key-editor-choice.active[title^="${code} —"]`)
+        await expect(selected).toBeVisible()
+        const layout = await selected.evaluate(chip => {
+          const group = chip.closest('.key-editor-group')!.getBoundingClientRect()
+          const port = chip.closest<HTMLElement>('.key-editor-values')!
+          const legend = port.parentElement!.querySelector('.key-editor-legend')!
+          const swatch = legend.querySelector('.key-editor-legend-swatch.selected')!
+          const bounds = port.getBoundingClientRect()
+          const portLeft = bounds.left + port.clientLeft
+          const portTop = bounds.top + port.clientTop
+          const choice = chip.getBoundingClientRect()
+          const legendBottom = Math.max(legend.getBoundingClientRect().bottom, swatch.getBoundingClientRect().bottom + 3)
+          const style = getComputedStyle(chip)
+          return {
+            firstRow: choice.top === group.top,
+            firstColumn: choice.left === group.left,
+            outlineStyle: style.outlineStyle,
+            outlineWidth: style.outlineWidth,
+            outlineOffset: style.outlineOffset,
+            clearance: {
+              top: choice.top - 3 - portTop,
+              left: choice.left - 3 - portLeft,
+              right: portLeft + port.clientWidth - (choice.right + 3),
+              bottom: portTop + port.clientHeight - (choice.bottom + 3),
+              legend: choice.top - 3 - legendBottom
+            },
+            scrollWidth: port.scrollWidth,
+            clientWidth: port.clientWidth
+          }
+        })
+        expect(layout, code).toMatchObject({ outlineStyle: 'solid', outlineWidth: '2px', outlineOffset: '1px' })
+        expect(layout, code).toMatchObject(code === 'C_VOL_UP' ? { firstRow: true } : { firstColumn: true })
+        for (const [edge, clearance] of Object.entries(layout.clearance)) {
+          expect(clearance, `${code} ${edge} clearance`).toBeGreaterThanOrEqual(0)
+        }
+        expect(layout.scrollWidth, `${code} values width`).toBeLessThanOrEqual(layout.clientWidth)
+        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+      }
+    })
   }
 }
 

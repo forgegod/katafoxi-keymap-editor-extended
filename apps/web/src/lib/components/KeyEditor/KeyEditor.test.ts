@@ -201,6 +201,10 @@ describe('KeyEditor value catalog', () => {
     expect(legend?.textContent).toContain('Already used elsewhere')
     expect(legend?.textContent).toContain('Limited OS support')
     expect(legend?.textContent).toContain('Alias / alternate name')
+    const values = legend?.nextElementSibling
+    expect(values?.matches('.key-editor-values')).toBe(true)
+    const selected = values?.querySelector('.key-editor-group .key-editor-choice.active')
+    expect(selected?.textContent?.trim()).toBe('A')
 
     const instant = target.querySelector('[data-behaviour-group="instant"]')
     expect(instant?.querySelector('.key-editor-chip-note')?.textContent?.trim()).toBe(

@@ -291,11 +291,12 @@
 
   .key-editor-legend {
     display: flex;
+    flex-shrink: 0;
     flex-wrap: wrap;
     align-items: center;
     gap: 10px 14px;
     margin: 0;
-    padding: 0;
+    padding: 4px 0;
     list-style: none;
     color: var(--text-muted);
     font-size: var(--font-xs);
@@ -342,9 +343,12 @@
   }
 
   .key-editor-values {
+    --outline-clearance: 4px;
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+    padding: var(--outline-clearance);
+    scroll-padding: var(--outline-clearance);
   }
 
   .key-editor-group + .key-editor-group {
@@ -505,9 +509,10 @@
   }
 
   .key-editor-grid {
+    --choice-gap: 3px;
     display: flex;
     flex-wrap: wrap;
-    gap: 3px;
+    gap: var(--choice-gap);
     min-width: 0;
     flex: 1 1 auto;
   }
@@ -548,13 +553,14 @@
   .key-editor-grid.codes {
     display: grid;
     grid-auto-flow: column;
-    justify-content: start;
     grid-template-rows: repeat(var(--code-rows, 1), auto);
-    /* Fixed tracks — do not stretch empty space across the modal. */
-    grid-template-columns: repeat(
-      var(--code-cols, 10),
-      var(--code-col-min, 64px)
+    /* Keep the preferred track widths when they fit the scrollport. */
+    width: calc(
+      var(--code-cols, 10) * var(--code-col-min, 64px) +
+      (var(--code-cols, 10) - 1) * var(--choice-gap)
     );
+    max-width: 100%;
+    grid-template-columns: repeat(var(--code-cols, 10), minmax(0, 1fr));
   }
 
   .key-editor-choice {

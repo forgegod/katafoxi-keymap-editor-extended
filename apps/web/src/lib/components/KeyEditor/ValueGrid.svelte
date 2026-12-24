@@ -44,13 +44,10 @@
 
   $effect(() => {
     if (!valuesEl) return
-    const node = valuesEl
-    const sync = () => {
-      valuesWidth = node.clientWidth
-    }
-    sync()
-    const observer = new ResizeObserver(sync)
-    observer.observe(node)
+    const observer = new ResizeObserver(([entry]) => {
+      valuesWidth = entry.contentRect.width
+    })
+    observer.observe(valuesEl)
     return () => observer.disconnect()
   })
 </script>
