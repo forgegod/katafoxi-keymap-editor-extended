@@ -191,7 +191,8 @@
       "compatibleAddons": [
         "modifiers",
         "hid_indicators",
-        "raw_hid_telemetry"
+        "raw_hid_telemetry",
+        "rgb_control_overlay"
       ],
       "options": [],
       "preview": {
@@ -220,7 +221,9 @@
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA",
       "implemented": true,
       "usesWpm": false,
-      "compatibleAddons": [],
+      "compatibleAddons": [
+        "rgb_control_overlay"
+      ],
       "options": [
         {
           "id": "base_layer_second",
@@ -405,7 +408,8 @@
       "compatibleAddons": [
         "modifiers",
         "hid_indicators",
-        "raw_hid_telemetry"
+        "raw_hid_telemetry",
+        "rgb_control_overlay"
       ],
       "options": [],
       "preview": {
@@ -434,7 +438,9 @@
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_WPM_GAUGE",
       "implemented": true,
       "usesWpm": true,
-      "compatibleAddons": [],
+      "compatibleAddons": [
+        "rgb_control_overlay"
+      ],
       "options": [],
       "preview": {
         "assetPath": "display-previews/central-wpm-gauge.svg",
@@ -462,7 +468,9 @@
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_BATTERY_MINIMAL",
       "implemented": true,
       "usesWpm": false,
-      "compatibleAddons": [],
+      "compatibleAddons": [
+        "rgb_control_overlay"
+      ],
       "options": [
         {
           "id": "hide_base_layer",
@@ -498,7 +506,9 @@
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_BOLD_TYPE",
       "implemented": true,
       "usesWpm": false,
-      "compatibleAddons": [],
+      "compatibleAddons": [
+        "rgb_control_overlay"
+      ],
       "options": [
         {
           "id": "dither_bg",
@@ -642,6 +652,41 @@
         "cleared": true
       },
       "notes": "The clean-room widget implements the MIT qmk-hid-host wire format. It remains unmounted and disabled under the AGENTS.md USB rule."
+    },
+    {
+      "id": "rgb_control_overlay",
+      "label": "RGB Control Overlay",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY",
+      "defaultEnabled": false,
+      "implemented": true,
+      "compatibleStyles": [
+        "default",
+        "strata",
+        "compact",
+        "wpm_gauge",
+        "battery_minimal",
+        "bold_type"
+      ],
+      "subOptions": [
+        {
+          "id": "timeout_ms",
+          "label": "Overlay timeout (ms)",
+          "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS",
+          "type": "int",
+          "default": 2000,
+          "min": 500,
+          "max": 10000
+        }
+      ],
+      "sourceFork": null,
+      "pinnedRef": null,
+      "license": {
+        "code": "MIT",
+        "fonts": "Existing LVGL 8 bundled fonts only",
+        "artwork": "Original procedural drawing",
+        "cleared": true
+      },
+      "notes": "Shows RGB underglow controls temporarily after direct effect or H/S/B keymap bindings."
     }
   ]
 }

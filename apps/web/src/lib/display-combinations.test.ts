@@ -126,6 +126,46 @@ describe('central status settings', () => {
       inverted: true
     })
   })
+
+  it('keeps the RGB control overlay across compatible styles and removes both settings when disabled', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    const overlay = catalog.centralAddons!.find(addon => addon.id === 'rgb_control_overlay')!
+    const timeout = overlay.subOptions[0]!
+    const enabled = toggleCentralAddon(catalog, initial, overlay.id)
+    const overlayLine = 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY=y'
+    const timeoutSymbol = 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS'
+
+    for (const style of catalog.centralStyles!) {
+      if (['gem', 'battery', 'elemental'].includes(style.id)) {
+        expect(centralAddonAvailability(style, overlay)).toBe(`Incompatible with ${style.label}`)
+        continue
+      }
+      expect(centralAddonAvailability(style, overlay)).toBe('Available')
+      const selected = selectCentralStyle(catalog, enabled, style.id)
+      expect(previewCentralStyleConfig(catalog, selected)?.lines)
+        .toEqual(expect.arrayContaining([overlayLine, `${timeoutSymbol}=2000`]))
+    }
+
+    for (const value of [500, 10000]) {
+      const configured = setCentralOption(enabled, timeout, value)
+      expect(previewCentralStyleConfig(catalog, configured)?.lines).toContain(`${timeoutSymbol}=${value}`)
+    }
+    for (const value of [499, 10001]) {
+      const configured = setCentralOption(enabled, timeout, value)
+      expect(() => previewCentralStyleConfig(catalog, configured))
+        .toThrow('Invalid value for central add-on option "timeout_ms".')
+    }
+
+    const currentLines = previewCentralStyleConfig(catalog, enabled)!.lines
+    const disabled = toggleCentralAddon(catalog, enabled, overlay.id)
+    expect(previewCentralStyleConfig(catalog, disabled, currentLines)).toMatchObject({
+      lines: ['CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y'],
+      diffLines: expect.arrayContaining([
+        { kind: 'remove', text: overlayLine },
+        { kind: 'remove', text: `${timeoutSymbol}=2000` }
+      ])
+    })
+  })
 })
 
 function makeCatalog(): DisplayCatalog {

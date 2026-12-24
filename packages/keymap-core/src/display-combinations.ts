@@ -142,7 +142,7 @@ export interface CentralAddon {
   defaultEnabled: boolean
   implemented: boolean
   compatibleStyles: string[]
-  subOptions: CentralAddonSubOption[]
+  subOptions: CentralStyleOption[]
   companionApp?: CentralAddonCompanionApp
   sourceFork: string | null
   pinnedRef: string | null
@@ -489,7 +489,7 @@ function readCentralAddon(raw: Record<string, unknown>, path: string): CentralAd
     ...readCentralMetadata(raw, path),
     defaultEnabled,
     compatibleStyles: readCentralIds(raw.compatibleStyles, `${path}.compatibleStyles`),
-    subOptions: readCentralEntries(raw.subOptions, `${path}.subOptions`, (option, field) => readCentralOption(option, field, false))
+    subOptions: readCentralEntries(raw.subOptions, `${path}.subOptions`, (option, field) => readCentralOption(option, field, true))
   }
   if (companionApp !== undefined) {
     const field = `${path}.companionApp`

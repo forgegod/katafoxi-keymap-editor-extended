@@ -299,7 +299,8 @@ describe('DisplayCombinationsPanel', () => {
     for (const [label, status] of [
       ['Modifiers', 'Available'],
       ['HID locks', 'Available'],
-      ['Raw HID host telemetry', 'Pending firmware']
+      ['Raw HID host telemetry', 'Pending firmware'],
+      ['RGB Control Overlay', 'Available']
     ]) {
       const input = centralInput(label)
       expect(input.disabled).toBe(status !== 'Available')
@@ -312,6 +313,41 @@ describe('DisplayCombinationsPanel', () => {
     selectStyle('Default')
     expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y')
     expect(centralDiff()).toContain('CONFIG_SHARP_MIP_DISPLAY_PRESET_')
+  })
+
+  it('describes the RGB control overlay and previews the timeout only when enabled', () => {
+    openCentralPicker()
+    selectStyle('Strata')
+    const overlay = centralInput('RGB Control Overlay')
+    const description = document.getElementById(overlay.getAttribute('aria-describedby')!)!
+    expect(description.closest('label')).toBeNull()
+    for (const text of [
+      'CONFIG_ZMK_RGB_UNDERGLOW', '&rgb_ug', 'H/S/B', 'RGB_TOG', 'RGB_ON', 'RGB_OFF',
+      'RGB_SPI', 'RGB_SPD', 'auto-off', 'combos', 'hold-taps', 'macros', 'ZMK Studio', 'configured timeout'
+    ]) expect(description.textContent).toContain(text)
+
+    const timeoutInput = () => modalRoot.querySelector('.display-central-addons input[type="number"]')
+    const symbol = 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY'
+    expect(timeoutInput()).toBeNull()
+    expect(centralDiff()).not.toContain(symbol)
+    overlay.click()
+    flushSync()
+    const timeout = centralInput('Overlay timeout (ms)')
+    expect(timeout).toBe(timeoutInput())
+    expect(timeout.value).toBe('2000')
+    expect(timeout.min).toBe('500')
+    expect(timeout.max).toBe('10000')
+    expect(centralDiff()).toContain(`+ ${symbol}=y`)
+    expect(centralDiff()).toContain(`+ ${symbol}_TIMEOUT_MS=2000`)
+
+    timeout.value = '10000'
+    timeout.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+    expect(centralDiff()).toContain(`+ ${symbol}_TIMEOUT_MS=10000`)
+    overlay.click()
+    flushSync()
+    expect(timeoutInput()).toBeNull()
+    expect(centralDiff()).not.toContain(symbol)
   })
 
   it('applies the existing mounting baseline and widget polarity to the central SVG', () => {

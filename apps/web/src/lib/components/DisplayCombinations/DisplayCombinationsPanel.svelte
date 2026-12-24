@@ -84,6 +84,7 @@
     onStage,
     onClose
   }: Props = $props()
+  const rgbOverlayNoteId = $props.id()
 
   let isOpen = $state(false)
   let activeFilter = $state<DisplayFilterTab>('all')
@@ -600,6 +601,7 @@
                         type="checkbox"
                         checked={enabled}
                         disabled={status !== 'Available'}
+                        aria-describedby={addon.id === 'rgb_control_overlay' ? rgbOverlayNoteId : undefined}
                         onchange={() => {
                           centralStyleSelection = toggleCentralAddon(currentCatalog, centralStyleSelection, addon.id)
                           centralPresetId = null
@@ -610,6 +612,14 @@
                         {status}
                       </span>
                     </label>
+                    {#if addon.id === 'rgb_control_overlay'}
+                      <p id={rgbOverlayNoteId} class="display-preset-meta">
+                        Requires <code>CONFIG_ZMK_RGB_UNDERGLOW</code>. Wakes only on direct <code>&amp;rgb_ug</code>
+                        effect and hue, saturation, or brightness (H/S/B) keymap bindings. Ignores
+                        <code>RGB_TOG</code>, <code>RGB_ON</code>, <code>RGB_OFF</code>, <code>RGB_SPI</code>,
+                        <code>RGB_SPD</code>, auto-off, combos, hold-taps, macros, and ZMK Studio. Hides after the configured timeout.
+                      </p>
+                    {/if}
                     {#if enabled}
                       {#each addon.subOptions as option (option.id)}
                         {@render centralOption(option)}

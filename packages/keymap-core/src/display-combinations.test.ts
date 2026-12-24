@@ -75,6 +75,7 @@ describe('Sharp MiP central catalog', () => {
   const strataStyle = catalog.centralStyles![1]!
   const modifiers = catalog.centralAddons![0]!
   const telemetry = catalog.centralAddons![2]!
+  const rgbOverlay = catalog.centralAddons!.find(addon => addon.id === 'rgb_control_overlay')!
 
   it('validates all bundled styles and add-ons and keeps Bongo Cat disabled', () => {
     expect(catalog.schemaVersion).toBe(1)
@@ -98,7 +99,8 @@ describe('Sharp MiP central catalog', () => {
     )).toEqual([
       ['modifiers', true, false, true],
       ['hid_indicators', true, false, true],
-      ['raw_hid_telemetry', false, false, true]
+      ['raw_hid_telemetry', false, false, true],
+      ['rgb_control_overlay', true, false, true]
     ])
     expect(strataStyle.options[0]).toMatchObject({
       kconfigSymbol: 'CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND',
@@ -125,6 +127,26 @@ describe('Sharp MiP central catalog', () => {
     const bongoCat = catalog.presets.find(preset => preset.id === 'central_bongo_cat')!
     expect(bongoCat).toMatchObject({ implemented: false, license: { cleared: false } })
     expect(isDisplayPresetAvailable(bongoCat)).toBe(false)
+  })
+
+  it('limits the RGB control overlay to the six implemented central styles', () => {
+    const compatibleIds = ['default', 'strata', 'compact', 'wpm_gauge', 'battery_minimal', 'bold_type']
+    expect(isCentralAddonAvailable(rgbOverlay)).toBe(true)
+    expect(rgbOverlay).toMatchObject({
+      kconfigSymbol: 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY',
+      license: { code: 'MIT' },
+      compatibleStyles: compatibleIds
+    })
+    expect(rgbOverlay.subOptions).toMatchObject([{
+      id: 'timeout_ms',
+      kconfigSymbol: 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS',
+      type: 'int',
+      default: 2000,
+      min: 500,
+      max: 10000
+    }])
+    expect(catalog.centralStyles!.filter(style => style.compatibleAddons.includes(rgbOverlay.id))
+      .map(style => style.id)).toEqual(compatibleIds)
   })
 
   it('accepts either optional array on its own and preserves existing presets', () => {
@@ -376,6 +398,25 @@ describe('Sharp MiP central catalog', () => {
       ]))
     } finally {
       Object.assign(telemetry, { implemented, license })
+    }
+  })
+
+  it('emits the RGB control overlay only when enabled and enforces the timeout bounds', () => {
+    const styleLine = 'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y'
+    const options = { addonIds: ['rgb_control_overlay'] }
+    expect(emitCentralStyleKconfig(defaultStyle)).toEqual([styleLine])
+    expect(emitCentralStyleKconfig(defaultStyle, options)).toEqual([
+      'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY=y',
+      'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS=2000',
+      styleLine
+    ])
+    for (const timeout_ms of [500, 10000]) {
+      expect(emitCentralStyleKconfig(defaultStyle, { ...options, addonOptions: { timeout_ms } }))
+        .toContain(`CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS=${timeout_ms}`)
+    }
+    for (const timeout_ms of [499, 10001]) {
+      expect(() => emitCentralStyleKconfig(defaultStyle, { ...options, addonOptions: { timeout_ms } }))
+        .toThrow('Invalid value for central add-on option "timeout_ms".')
     }
   })
 
