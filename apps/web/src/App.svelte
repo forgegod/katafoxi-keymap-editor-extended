@@ -819,6 +819,7 @@
   }
 
   .app-release {
+    color: light-dark(#555, var(--text-muted));
     font-variant-numeric: tabular-nums;
   }
 </style>

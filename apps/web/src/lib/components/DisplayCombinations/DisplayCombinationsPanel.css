@@ -291,6 +291,10 @@
   accent-color: var(--accent);
 }
 
+#app-root .display-combinations-panel .display-central-option > :is(input[type='number'], input[type='text']) {
+  border-color: var(--border-strong);
+}
+
 .mip-screen.display-central-surface {
   background-image: none;
   border-radius: 0;

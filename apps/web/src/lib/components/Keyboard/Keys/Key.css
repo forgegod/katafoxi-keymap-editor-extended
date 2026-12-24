@@ -356,8 +356,46 @@
   padding-inline: 3px;
 }
 
-.key .layer-slot[aria-label^='&mo '] .zmk-row.zmk-raw {
+.key .layer-slot:where([aria-label^='&mo ']) .zmk-row {
+  color: var(--text);
   opacity: 1;
+}
+
+.key .layer-slot[aria-label^='&mo '] .zmk-beh {
+  font-size: max(11px, 0.8rem);
+  opacity: 1;
+}
+
+@supports (font-size: calc(12px * (1px / 1px))) {
+  @property --keyboard-fit-width {
+    syntax: '<length>';
+    inherits: true;
+    initial-value: 0px;
+  }
+
+  @property --keyboard-canvas-width {
+    syntax: '<length>';
+    inherits: true;
+    initial-value: 0px;
+  }
+
+  .keyboard-fit {
+    container-type: inline-size;
+  }
+
+  .keyboard-fit > .keyboard-canvas {
+    --keyboard-fit-width: 100cqw;
+    container-type: inline-size;
+  }
+
+  .keyboard-fit > .keyboard-canvas .key {
+    --keyboard-canvas-width: 100cqw;
+  }
+
+  .keyboard-fit .key .layer-slot[aria-label^='&mo '] .zmk-beh {
+    /* Undo the board scale for the 11px floor, with room for rounding. */
+    font-size: max(11px, 0.8rem, calc(11.1px * var(--keyboard-canvas-width) / max(1px, var(--keyboard-fit-width))));
+  }
 }
 
 @media (max-width: 30rem) {
@@ -365,9 +403,18 @@
     container-type: size;
   }
 
+  .key .layer-slot[aria-label^='&mo '] .zmk-row {
+    gap: 1px;
+  }
+
+  .key .layer-slot[aria-label^='&mo '] .zmk-beh {
+    letter-spacing: -0.025em;
+  }
+
   .key .layer-slot[aria-label^='&mo '] .zmk-row .code {
     /* Allow for board scaling while keeping the badge inside short layer rows. */
     font-size: clamp(11px, 100cqh, 20px);
+    padding-inline: 0;
   }
 }
 

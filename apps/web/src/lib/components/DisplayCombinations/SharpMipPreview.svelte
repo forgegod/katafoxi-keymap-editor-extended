@@ -292,3 +292,17 @@
     </div>
   {/if}
 </div>
+
+<style>
+  .mip-caption-meta {
+    color: color-mix(in srgb, var(--text-muted) 65%, var(--text));
+  }
+
+  .mip-caption a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+  }
+</style>

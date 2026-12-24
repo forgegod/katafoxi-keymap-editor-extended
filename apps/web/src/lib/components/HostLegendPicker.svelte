@@ -619,6 +619,10 @@
     overflow-x: auto;
   }
 
+  .legend-scroll :global(td.alt) {
+    opacity: 1;
+  }
+
   table {
     table-layout: fixed;
     border-collapse: collapse;

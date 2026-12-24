@@ -102,6 +102,11 @@
     color: var(--on-accent);
   }
 
+  .key-editor-preview-actions button:focus-visible {
+    outline: 2px solid var(--dark-ink);
+    outline-offset: 1px;
+  }
+
   .key-editor-ok:disabled {
     opacity: 0.35;
     cursor: not-allowed;
@@ -229,6 +234,11 @@
     overflow: hidden;
   }
 
+  .key-editor .key-editor-chip {
+    min-width: 24px;
+    min-height: 24px;
+  }
+
   /* Keep every value-taking behavior selectable at narrow widths. */
   .key-editor-behaviour-groups .key-editor-chips[data-behaviour-group='params'] {
     flex-wrap: wrap;
@@ -283,10 +293,17 @@
     height: 28px;
     margin: 0;
     padding: 4px 8px;
-    border: 1px solid var(--border-soft);
+    border: 1px solid var(--border-strong);
     border-radius: 4px;
+    background: var(--surface);
+    color: var(--text);
     font-family: inherit;
     font-size: var(--font-md);
+  }
+
+  .key-editor-filter::placeholder {
+    color: var(--text-muted);
+    opacity: 1;
   }
 
   .key-editor-legend {
