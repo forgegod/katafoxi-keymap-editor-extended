@@ -212,6 +212,12 @@
     "params": []
   },
   {
+    "code": "&sharp_mip_central_style_next",
+    "name": "Central Style Next",
+    "description": "Cycle central Sharp MIP status screen style through the six cleared styles. Opt-in custom shield behavior.",
+    "params": []
+  },
+  {
     "code": "&sys_reset",
     "name": "Reset",
     "params": []

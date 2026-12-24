@@ -61,7 +61,9 @@ const FIRMWARE_NOTES: Record<string, string> = {
   '&soft_off':
     'Firmware: CONFIG_ZMK_PM_SOFT_OFF=y in the keyboard .conf; requires hardware power-off support. Wake-up depends on the keyboard hardware (dedicated wake button or reset). This editor only stages the binding; it does not change firmware configuration or turn off hardware.',
   '&sharp_mip_art_next':
-    'Firmware: requires local sharp_mip shield with CONFIG_ZMK_DISPLAY=y, CONFIG_SHARP_MIP_WIDGET_STATUS=y, CONFIG_SHARP_MIP_RUNTIME_ART_SWITCH=y, and the sharp_mip_art_next.dtsi include/node (DT node name art_next <= 8 chars for split BLE; incompatible with CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP=y). Non-persistent static switching; physical split-keyboard verification pending. This editor does not add the .dtsi include or change firmware configuration; it only stages the binding.'
+    'Firmware: requires local sharp_mip shield with CONFIG_ZMK_DISPLAY=y, CONFIG_SHARP_MIP_WIDGET_STATUS=y, CONFIG_SHARP_MIP_RUNTIME_ART_SWITCH=y, and the sharp_mip_art_next.dtsi include/node (DT node name art_next <= 8 chars for split BLE; incompatible with CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP=y). Non-persistent static switching; physical split-keyboard verification pending. This editor does not add the .dtsi include or change firmware configuration; it only stages the binding.',
+  '&sharp_mip_central_style_next':
+    'Firmware: requires local sharp_mip shield with CONFIG_ZMK_DISPLAY=y, CONFIG_SHARP_MIP_WIDGET_STATUS=y, CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y, and the sharp_mip_central_style_next.dtsi include/node (DT node name csty_nxt <= 8 chars; central-only, no split BLE traffic). Optional CONFIG_SHARP_MIP_CENTRAL_RUNTIME_PERSIST=y saves sharp_mip/style/idx after 1s; cycles default, strata, compact, wpm_gauge, battery_minimal, and bold_type. This editor does not add the .dtsi include or change firmware configuration; it only stages the binding.'
 }
 
 export function behaviorFirmwareNote(

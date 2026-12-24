@@ -161,6 +161,71 @@ ${definition}
   })
 })
 
+describe('&sharp_mip_central_style_next custom shield behavior', () => {
+  it.each(['&uc', '&studio_unlock'])('sorts &sharp_mip_central_style_next after %s', code => {
+    const codes = sortBehaviorsByRole(getBehaviorCatalog().list).map(behavior => behavior.code)
+    expect(codes).toContain(code)
+    expect(codes.indexOf('&sharp_mip_central_style_next')).toBeGreaterThan(codes.indexOf(code))
+  })
+
+  it('exposes &sharp_mip_central_style_next as zero-arg custom behavior with firmware prerequisite note and docs link', () => {
+    const behavior = getBehaviorCatalog().byCode['&sharp_mip_central_style_next']
+    expect(behavior).toMatchObject({
+      code: '&sharp_mip_central_style_next',
+      name: 'Central Style Next',
+      description: 'Cycle central Sharp MIP status screen style through the six cleared styles. Opt-in custom shield behavior.',
+      params: []
+    })
+    expect(isInstantBehavior(behavior!)).toBe(true)
+    expect(BEHAVIOR_ROLE_ORDER).not.toContain('&sharp_mip_central_style_next')
+    expect(behaviorFirmwareNote('&sharp_mip_central_style_next')).toBe(
+      'Firmware: requires local sharp_mip shield with CONFIG_ZMK_DISPLAY=y, CONFIG_SHARP_MIP_WIDGET_STATUS=y, CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y, and the sharp_mip_central_style_next.dtsi include/node (DT node name csty_nxt <= 8 chars; central-only, no split BLE traffic). Optional CONFIG_SHARP_MIP_CENTRAL_RUNTIME_PERSIST=y saves sharp_mip/style/idx after 1s; cycles default, strata, compact, wpm_gauge, battery_minimal, and bold_type. This editor does not add the .dtsi include or change firmware configuration; it only stages the binding.'
+    )
+    expect(zmkBehaviorDocsUrl('&sharp_mip_central_style_next')).toBe(
+      'https://github.com/forgegod/keebart-zmk-config/blob/main/docs/display-combinations.md#runtime-central-style-switcher'
+    )
+    const { code, json } = generateKeymap(
+      [{ x: 0, y: 0 }],
+      parseKeymap({ layers: [['&sharp_mip_central_style_next']] })
+    )
+    expect(code).toContain('&sharp_mip_central_style_next')
+    expect(JSON.parse(json).layers).toEqual([['&sharp_mip_central_style_next']])
+  })
+
+  it.each([
+    ['shield include', '#include <behaviors/sharp_mip_central_style_next.dtsi>'],
+    ['inline node', `/ {
+    behaviors {
+        sharp_mip_central_style_next: csty_nxt {
+            compatible = "zmk,behavior-sharp-mip-central-style-next";
+            #binding-cells = <0>;
+        };
+    };
+};`]
+  ])('preserves the %s when splicing a .keymap', (_, definition) => {
+    const preamble = `#include <behaviors.dtsi>
+#include <dt-bindings/zmk/keys.h>
+${definition}
+
+`
+    const originalSource = `${preamble}/ {
+    keymap {
+        compatible = "zmk,keymap";
+        base { bindings = <&sharp_mip_central_style_next &kp A>; };
+    };
+};`
+    const parsed = parseKeymap(parseDtsKeymap(originalSource))
+    parsed.layers[0][1] = parseKeyBinding('&kp B')
+    const built = buildKeymapCode([{ x: 0, y: 0 }, { x: 1, y: 0 }], parsed, { originalSource })
+    expect(built.mode).toBe('splice')
+    expect(built.warnings).toEqual([])
+    expect(built.code.slice(0, built.code.indexOf('/ {\n    keymap'))).toBe(preamble)
+    const layers = [['&sharp_mip_central_style_next', '&kp B']]
+    expect(parseDtsKeymap(built.code).layers).toEqual(layers)
+    expect(JSON.parse(built.json).layers).toEqual(layers)
+  })
+})
+
 describe('sortBehaviorsByRole', () => {
   it('puts &kp first and instant bindings last', () => {
     const sorted = sortBehaviorsByRole([

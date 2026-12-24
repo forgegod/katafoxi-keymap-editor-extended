@@ -90,7 +90,9 @@ describe('zmkBehaviorDocsUrl', () => {
     '&studio_unlock': 'keymaps/behaviors/studio-unlock',
     '&uc': 'https://github.com/urob/zmk-unicode/blob/main/README.md',
     '&sharp_mip_art_next':
-      'https://github.com/forgegod/keebart-zmk-config/blob/main/docs/display-combinations.md#runtime-artwork-switcher'
+      'https://github.com/forgegod/keebart-zmk-config/blob/main/docs/display-combinations.md#runtime-artwork-switcher',
+    '&sharp_mip_central_style_next':
+      'https://github.com/forgegod/keebart-zmk-config/blob/main/docs/display-combinations.md#runtime-central-style-switcher'
   }
 
   it('covers exactly the built-in catalog without changing membership or schemas', () => {
