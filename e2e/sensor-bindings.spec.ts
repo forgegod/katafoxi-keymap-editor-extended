@@ -200,12 +200,11 @@ for (const theme of ['light', 'dark']) {
       await expect(keyHighlight).toHaveCount(0)
       await row(left, 2).hover()
       const empty = await contrast(row(left, 2).locator('.sensor-empty'), '.sensor-row')
-      console.log(`${theme} ${viewport.width}×${viewport.height} contrast ratios`, {
-        tags: tags.map(value => value.toFixed(2)), empty: empty.toFixed(2), adapter: adapter.toFixed(2),
-        hover: hover.toFixed(2), focused: focused.toFixed(2)
-      })
-      expect(Math.min(...tags, empty, adapter, hover, focused)).toBeGreaterThanOrEqual(4.5)
-      expect(empty).toBeGreaterThanOrEqual(4.76)
+      expect(Math.min(...tags), 'Layer tag contrast').toBeGreaterThanOrEqual(4.5)
+      expect(adapter, 'Zero-argument hint contrast').toBeGreaterThanOrEqual(4.5)
+      expect(hover, 'Hovered turn button contrast').toBeGreaterThanOrEqual(4.5)
+      expect(focused, 'Focused turn button contrast').toBeGreaterThanOrEqual(4.5)
+      expect(empty, 'Empty binding contrast').toBeGreaterThanOrEqual(4.76)
 
       await cw.press('Enter')
       const editor = page.getByRole('dialog', { name: 'Edit encoder', exact: true })

@@ -29,6 +29,8 @@
     : deriveSensorMetadata(sensorCount))
   const headingId = $props.id()
   let editing = $state<{ layer: number; index: number } | null>(null)
+  let hoveredLayer: number | null = null
+  let focusedLayer: number | null = null
 
   const activeBinding = $derived(
     editing ? rows[editing.layer]?.[editing.index] ?? null : null
@@ -89,9 +91,9 @@
     editor.setLegendHover({ kind: 'layer', layer })
   }
 
-  function clearLayer(layer: number) {
+  function restoreLayer(layer: number, fallback: number | null) {
     if (editor.legendHover?.kind === 'layer' && editor.legendHover.layer === layer) {
-      editor.setLegendHover(null)
+      editor.setLegendHover(fallback === null ? null : { kind: 'layer', layer: fallback })
     }
   }
 
@@ -138,8 +140,14 @@
               class:highlighted={isHighlighted(layer)}
               data-layer={layer}
               style={layerToneStyle(layer)}
-              onmouseenter={() => highlightLayer(layer)}
-              onmouseleave={() => clearLayer(layer)}
+              onmouseenter={() => {
+                hoveredLayer = layer
+                highlightLayer(layer)
+              }}
+              onmouseleave={() => {
+                hoveredLayer = null
+                restoreLayer(layer, focusedLayer)
+              }}
             >
               <div class="sensor-summary">
                 <span class="layer-tag" title={layerName}>L{layer}</span>
@@ -158,8 +166,14 @@
                       class="turn-btn"
                       data-encoder-turn={direction.short.toLowerCase()}
                       aria-label={`${direction.short} ${param} (${direction.name}), ${label}, layer ${layer}`}
-                      onfocus={() => highlightLayer(layer)}
-                      onblur={() => clearLayer(layer)}
+                      onfocus={() => {
+                        focusedLayer = layer
+                        highlightLayer(layer)
+                      }}
+                      onblur={() => {
+                        focusedLayer = null
+                        restoreLayer(layer, hoveredLayer)
+                      }}
                       onclick={() => openTurn(layer, sensorIndex, index + 1)}
                     >
                       <span class="turn-direction">{direction.short}</span>

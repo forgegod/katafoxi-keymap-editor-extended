@@ -289,7 +289,7 @@ export async function selectKeyboard(this: EditorState, event: KeyboardSelection
   this.activeComboId = null
   this.comboNotice = null
   const km = event.keymap ?? null
-  this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(km), event.info, event.layoutDiscoveryInput)
+  this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(km), event.info)
   if (!keepLiveDraft) {
     this.layerOperationSnapshot = km ? initialLayerSnapshot(km, this.clipboardOriginalSource) : null
     this._baselineLayerIds = [...(this.layerOperationSnapshot?.ids ?? [])]
@@ -406,7 +406,7 @@ export async function _preserveGithubSession(this: EditorState,
     this.baselineLayout = cloneLayout(event.layout)
   }
   this.baselineKeymap = cloneParsedKeymap(km)
-  this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(km), event.info, event.layoutDiscoveryInput)
+  this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(km), event.info)
   const adopted = adoptSensorBindings(
     adoptHoldTaps(this.draftKeymap, this.baselineKeymap),
     this.baselineKeymap
@@ -497,7 +497,7 @@ async function preserveSelectedGithubSession(this: EditorState, event: GithubKey
   this.saveNotice = loadBranchDisplayConfig(this, event.displayConfig)
   this._dropUnavailableHostLayouts()
   this.baselineKeymap = cloneParsedKeymap(event.keymap)
-  this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(event.keymap), event.info, event.layoutDiscoveryInput)
+  this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(event.keymap), event.info)
   this.layout = cloneLayout(event.layout)
   this.baselineLayout = cloneLayout(event.layout)
   this._handledDraftIdentityKey = nextKey

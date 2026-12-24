@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadKeymap, loadLayout } from '../../api'
 import github from '../../github/api.svelte.js'
 import * as demoCatalog from '../../demo/catalog'
+import { editor } from '../../editor.svelte.js'
+import type { KeyboardSelection } from '../../editor/types'
 import KeyboardPicker from './KeyboardPicker.svelte'
 
 vi.mock('../../config', () => ({
@@ -49,6 +51,7 @@ describe('KeyboardPicker', () => {
     if (view) unmount(view)
     view = undefined
     target?.remove()
+    editor.resetForTests()
     localStorage.clear()
     vi.restoreAllMocks()
     github.initialized = false
@@ -205,6 +208,49 @@ describe('KeyboardPicker', () => {
     expect(target.querySelector('.source-trigger-accent')).toBeNull()
     expect(loadLayout).not.toHaveBeenCalled()
     expect(loadKeymap).not.toHaveBeenCalled()
+  })
+
+  it('passes GitHub info.json sensors to the editor in display order', async () => {
+    localStorage.setItem('selectedSource', 'github')
+    github.authorized = true
+    github.installations = [{ id: 1 }]
+    github.repositories = [{ id: 11, full_name: 'example/board', default_branch: 'main' }]
+    github.repoInstallationMap = { 'example/board': '1' }
+    vi.spyOn(github, 'fetchRepoBranches').mockResolvedValue([{ name: 'main' }])
+    vi.spyOn(github, 'fetchKeymaps').mockResolvedValue({
+      headSha: 'sensor-head',
+      candidates: [{ name: 'board.keymap', path: 'config/board.keymap' }]
+    })
+    const binding = {
+      value: '&inc_dec_kp',
+      params: [{ value: 'A', params: [] }, { value: 'B', params: [] }]
+    }
+    vi.spyOn(github, '_request').mockResolvedValueOnce({
+      data: {
+        info: {
+          layouts: { default: { layout: [{ x: 0, y: 0 }] } },
+          sensors: [
+            { label: 'Right', compatible: 'alps,ec11' },
+            { label: 'Left', compatible: 'alps,ec11' }
+          ]
+        },
+        keymap: {
+          layers: [[{ value: '&none', params: [] }]],
+          sensorBindings: [[binding, binding]]
+        },
+        keymapPath: 'config/board.keymap',
+        ownershipMode: 'scoped',
+        headSha: 'sensor-head'
+      }
+    })
+    const onSelect = open(vi.fn((event: KeyboardSelection) => editor.selectKeyboard(event)))
+
+    await vi.waitFor(() => expect(onSelect).toHaveBeenCalledOnce())
+    await onSelect.mock.results[0].value
+    expect(editor.sensorMetadata).toEqual([
+      { sensorIndex: 1, label: 'Left', side: 'left', rotary: true },
+      { sensorIndex: 0, label: 'Right', side: 'right', rotary: true }
+    ])
   })
 
   it('reads legacy demo and stores start in localStorage', async () => {

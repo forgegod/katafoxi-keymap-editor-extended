@@ -90,8 +90,9 @@ describe('sensor metadata', () => {
   })
 
   it('uses matching discovery labels and requires an explicit compatible', () => {
-    expect(deriveSensorMetadata(2, { sensors: [{ label: 'Wrong count' }] }, {
-      sensorLabels: ['encoder_right', 'encoder_left']
+    expect(deriveSensorMetadata(2, {
+      sensors: [{ label: 'Wrong count' }],
+      discovery: { sensorLabels: ['encoder_right', 'encoder_left'] }
     })).toEqual([
       { sensorIndex: 1, label: 'encoder_left', side: 'left', rotary: false },
       { sensorIndex: 0, label: 'encoder_right', side: 'right', rotary: false }
@@ -314,6 +315,29 @@ describe('EncoderBar', () => {
     expect(editor.legendHover).toEqual({ kind: 'layer', layer: 0 })
     turn.blur()
     flushSync()
+    expect(editor.legendHover).toBeNull()
+  })
+
+  it('restores focus on mouseleave and restores hover on blur', () => {
+    open([[volPair('A', 'B')], [volPair('C', 'D')], []])
+    const turn = byRole('button', /^CW A/)
+    const raise = byRole('group', 'Layer 1, Raise')
+    const enter = () => raise.dispatchEvent(new MouseEvent('mouseenter'))
+    const leave = () => raise.dispatchEvent(new MouseEvent('mouseleave'))
+
+    flushSync(() => turn.focus())
+    flushSync(enter)
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 1 })
+    flushSync(leave)
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 0 })
+
+    flushSync(() => turn.blur())
+    flushSync(enter)
+    flushSync(() => turn.focus())
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 0 })
+    flushSync(() => turn.blur())
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 1 })
+    flushSync(leave)
     expect(editor.legendHover).toBeNull()
   })
 })

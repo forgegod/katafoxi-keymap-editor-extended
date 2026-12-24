@@ -15,6 +15,7 @@ import type { HostSnapshotLoadError } from '../editor/types.js'
 
 export interface KeyboardFilesResult {
   displayConfig?: import('../display-combinations').DisplayConfigReport
+  info?: unknown
   layoutDiscoveryInput?: import('../layout-discovery').LayoutDiscoveryInput
   keymapPath?: string
   ownershipMode?: RepositoryKeymapMode
@@ -360,6 +361,7 @@ export class API extends EventEmitter {
           ...(data.jsonSource ? { jsonSource: data.jsonSource } : {}),
           ...(data.jsonChoiceRequired !== undefined ? { jsonChoiceRequired: data.jsonChoiceRequired } : {}),
           ...(data.displayConfig ? { displayConfig: data.displayConfig } : {}),
+          info: data.info,
           layout: bundle.layout,
           layoutDiscoveryInput: { explicit: data.info != null, code: typeof data.layoutSource === 'string' ? data.layoutSource : null,
             sourceId: JSON.stringify([repo, branch, data.keymapPath]), sourceRevision: headSha },

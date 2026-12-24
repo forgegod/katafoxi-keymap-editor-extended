@@ -24,14 +24,12 @@ const sideOrder = { left: 0, neutral: 1, right: 2 }
 /** Match metadata to firmware slots before sorting for display. */
 export function deriveSensorMetadata(
   count: number,
-  info?: unknown,
-  layoutDiscovery?: unknown
+  info?: unknown
 ): readonly SensorMetadata[] {
   const geometry = record(info)
   const sensors = geometry.sensors
   // Layout discovery exports its metadata under `discovery` in layout JSON.
-  const labels = record(layoutDiscovery).sensorLabels ??
-    record(geometry.layoutDiscovery ?? geometry.discovery).sensorLabels
+  const labels = record(geometry.discovery).sensorLabels
   const slots = Array.isArray(sensors) && sensors.length === count ? sensors : []
   const discovered = Array.isArray(labels) && labels.length === count ? labels : []
 

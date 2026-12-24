@@ -259,6 +259,7 @@
         source: 'github',
         github: event.github,
         displayConfig: event.displayConfig,
+        info: event.info,
         layoutDiscoveryInput: event.layoutDiscoveryInput,
         layout,
         keymap,

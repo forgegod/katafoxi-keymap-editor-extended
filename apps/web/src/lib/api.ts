@@ -25,5 +25,5 @@ export async function reloadLocalKeyboard() {
   const [layout, keymap] = await Promise.all([loadLayout(), loadKeymap()])
   return Array.isArray(layout)
     ? { layout, keymap }
-    : { layout: layout.layout, keymap, info: layout.info, displayConfig: displayConfigFromInfo(layout.info) ?? undefined }
+    : { layout: layout.layout, keymap, displayConfig: displayConfigFromInfo(layout.info) ?? undefined }
 }
