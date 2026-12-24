@@ -159,7 +159,10 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
         checkUI(contrast(painted(el, color(edge)), painted(el, transparent)), `Mark ${describe(el)}`)
       }
 
-      for (const attribute of ['aria-expanded', 'aria-pressed', 'aria-controls', 'aria-describedby']) {
+      for (const attribute of [
+        'aria-expanded', 'aria-pressed', 'aria-controls', 'aria-describedby', 'aria-labelledby',
+        'aria-owns', 'aria-activedescendant', 'aria-details', 'aria-errormessage'
+      ]) {
         const value = el.getAttribute(attribute)
         if (value === null) continue
         coverage.aria++
@@ -211,7 +214,10 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
       const focused = el.matches(':focus-visible')
       if (focused || el.matches('.key-editor-choice.active')) {
         if (focused) coverage.focus++
-        if (['none', 'hidden'].includes(style.outlineStyle) || parseFloat(style.outlineWidth) === 0) {
+        if (style.outlineStyle === 'auto') {
+          const indicator = focused ? 'focus' : 'selection'
+          violations.focus.add(`Missing authored ${indicator} style on ${describe(el)} (outline-style: auto)`)
+        } else if (['none', 'hidden'].includes(style.outlineStyle) || parseFloat(style.outlineWidth) === 0) {
           violations.focus.add(`Missing ${focused ? 'focus' : 'selection'} outline on ${describe(el)}`)
         } else {
           const outside = parseFloat(style.outlineOffset) >= 0
@@ -236,12 +242,61 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
 }
 
 async function noPageOverflow(page: Page, state: string) {
-  const widths = await page.evaluate(() => ({
-    viewport: document.documentElement.clientWidth,
-    root: document.documentElement.scrollWidth,
-    body: document.body.scrollWidth
-  }))
-  expect.soft(Math.max(widths.root, widths.body), `${state} page width`).toBeLessThanOrEqual(widths.viewport)
+  const layout = await page.evaluate(() => {
+    const root = document.documentElement
+    const viewport = { width: root.clientWidth, height: root.clientHeight }
+    const dialog = 'dialog, [role="dialog"]'
+    const sensorColumn = '.keyboard-column.with-sensors'
+
+    function ownerWidths(element: Element) {
+      const readWidths = () => ({ scrollWidth: element.scrollWidth, clientWidth: element.clientWidth })
+      const stage = element.matches(sensorColumn) ? element.querySelector<HTMLElement>(':scope > .keyboard-stage') : null
+      const stageMinimum = stage ? parseFloat(getComputedStyle(stage).minWidth) || 0 : 0
+      if (!stage || stageMinimum <= element.clientWidth ||
+        !['auto', 'scroll'].includes(getComputedStyle(element).overflowX)) return readWidths()
+
+      // The sensor column also provides the narrow board's horizontal scrollport.
+      // Measure with just the stage's intentional minimum width removed so it cannot mask other overflow.
+      const style = stage.getAttribute('style')
+      const scrollPositions = [element, stage].map(node => ({ node, left: node.scrollLeft, top: node.scrollTop }))
+      try {
+        stage.style.setProperty('min-width', '0', 'important')
+        return readWidths()
+      } finally {
+        if (style === null) stage.removeAttribute('style')
+        else stage.setAttribute('style', style)
+        for (const { node, left, top } of scrollPositions) node.scrollTo({ left, top, behavior: 'instant' })
+      }
+    }
+
+    // Measure the owning boxes. Descendant scrollers such as .legend-scroll
+    // and .keyboard-stage can be wider internally than their scrollports.
+    const owners = document.querySelectorAll(
+      `.app-top, ${sensorColumn}, ${dialog}, ` +
+      '.modal-wrapper > .modal-content, .modal-wrapper > .modal-content > *, .modal-content .key-editor-body'
+    )
+    const horizontalOverflow: string[] = []
+    const outsideViewport: string[] = []
+    for (const element of owners) {
+      if (!element.checkVisibility({ visibilityProperty: true })) continue
+      const label = element.classList[0] ? `.${element.classList[0]}` : element.localName
+      const { scrollWidth, clientWidth } = ownerWidths(element)
+      if (scrollWidth > clientWidth) {
+        horizontalOverflow.push(`${label}: ${scrollWidth}px > ${clientWidth}px`)
+      }
+      const wrapper = element.closest(dialog)
+      if (wrapper && getComputedStyle(wrapper).position === 'fixed') {
+        const { top, right, bottom, left } = element.getBoundingClientRect()
+        if (top < 0 || left < 0 || bottom > viewport.height || right > viewport.width) {
+          outsideViewport.push(`${label}: (${left}, ${top})–(${right}, ${bottom})`)
+        }
+      }
+    }
+    return { viewport, pageWidth: Math.max(root.scrollWidth, document.body.scrollWidth), horizontalOverflow, outsideViewport }
+  })
+  expect.soft(layout.pageWidth, `${state} page width`).toBeLessThanOrEqual(layout.viewport.width)
+  expect.soft(layout.horizontalOverflow, `${state} owning container width`).toEqual([])
+  expect.soft(layout.outsideViewport, `${state} fixed dialog bounds in ${layout.viewport.width}×${layout.viewport.height}`).toEqual([])
 }
 
 async function focusWithKeyboard(page: Page, control: Locator) {
@@ -446,6 +501,7 @@ for (const theme of ['light', 'dark'] as const) {
       const error = footer.getByRole('alert').filter({ hasText: stageError })
       await expectPinnedFooter(panel, error)
       await audit(footer, 'Display staging error', info)
+      await noPageOverflow(page, 'Display staging error')
       await capture(page, directory, '07-display-staging-error')
 
       await stage.click()
@@ -455,6 +511,7 @@ for (const theme of ['light', 'dark'] as const) {
       const unstaged = footer.getByRole('status').filter({ hasText: /Unstaged changes/ })
       await expectPinnedFooter(panel, unstaged)
       await audit(footer, 'Display unstaged feedback', info)
+      await noPageOverflow(page, 'Display unstaged feedback')
       await capture(page, directory, '08-display-unstaged')
 
       await page.evaluate(async editorModule => {
