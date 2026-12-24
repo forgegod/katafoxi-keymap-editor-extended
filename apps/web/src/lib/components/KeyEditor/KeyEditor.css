@@ -180,7 +180,7 @@
     line-height: 1.2;
     color: var(--text);
     background: transparent;
-    border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
     padding: 0 8px;
   }
@@ -422,6 +422,7 @@
 
   .key-editor-codes-toggle {
     cursor: pointer;
+    min-height: 24px;
     margin: 0;
     padding: 2px 8px;
     border: 1px dashed var(--border);
@@ -612,7 +613,8 @@
     border-color: transparent;
     box-shadow: none;
     background: var(--keypad-wash);
-    min-width: 1.35em;
+    min-width: 24px;
+    min-height: 24px;
     padding: 2px 5px;
     text-align: center;
   }

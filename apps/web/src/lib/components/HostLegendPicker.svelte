@@ -619,7 +619,7 @@
     overflow-x: auto;
   }
 
-  .legend-scroll :global(td.alt) {
+  .legend-scroll :global(tr:not(.off, .raw) > td.alt:not(.off)) {
     opacity: 1;
   }
 
