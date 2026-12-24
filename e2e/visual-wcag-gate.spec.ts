@@ -1,0 +1,488 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { parseDtsKeymap, parseKeymap } from '../packages/keymap-core/dist/index.js'
+import { HEAD_SHA, REPO_FULL_NAME, installGithubMocks } from './github-mock'
+import { openSource, skipCoachAndOpenEditor } from './helpers'
+
+const TARGET_SIZE = 24
+const FONT_FLOOR = 11
+const UI_CONTRAST = 3
+const TEXT_CONTRAST = 4.5
+const encoderKeymap = parseKeymap(parseDtsKeymap(`
+  / {
+    keymap {
+      compatible = "zmk,keymap";
+      base {
+        bindings = <&kp Q &kp E &mo 1 &mo 2 &mo 3>;
+        sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN>;
+      };
+      raise {
+        bindings = <&kp N1 &trans &trans &trans &trans>;
+        sensor-bindings = <&inc_dec_kp C_MUTE C_VOL_DN>;
+      };
+      adjust { bindings = <&kp N2 &trans &trans &trans &trans>; };
+      extra { bindings = <&kp N3 &trans &trans &trans &trans>; };
+    };
+  };
+`))
+
+test.use({ reducedMotion: 'reduce', deviceScaleFactor: 1, serviceWorkers: 'block' })
+
+async function capture(page: Page, directory: string, name: string) {
+  await page.evaluate(() => document.fonts.ready)
+  let previous: Buffer | undefined
+  await expect.poll(async () => {
+    const current = await page.screenshot({ animations: 'disabled', caret: 'hide', scale: 'css' })
+    const settled = previous?.equals(current)
+    previous = current
+    return settled
+  }, { message: `${name} capture should settle after layout and scrolling` }).toBe(true)
+  const output = `test-results/visual-wcag-gate/${directory}`
+  await mkdir(output, { recursive: true })
+  await writeFile(`${output}/${name}.png`, previous!)
+}
+
+async function audit(surface: Locator, state: string, info: TestInfo, textOnly = false) {
+  const result = await surface.evaluate((root, limits) => {
+    type Color = [r: number, g: number, b: number, alpha: number]
+    const transparent: Color = [0, 0, 0, 0]
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const context = canvas.getContext('2d', { willReadFrequently: true })!
+    const colors = new Map<string, Color>()
+    const styles = new Map<Element, CSSStyleDeclaration>()
+    const css = (element: Element) => {
+      if (!styles.has(element)) styles.set(element, getComputedStyle(element))
+      return styles.get(element)!
+    }
+    const color = (value: string): Color => {
+      if (!colors.has(value)) {
+        context.clearRect(0, 0, 1, 1)
+        context.fillStyle = value
+        context.fillRect(0, 0, 1, 1)
+        const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data
+        colors.set(value, [r / 255, g / 255, b / 255, a / 255])
+      }
+      return colors.get(value)!
+    }
+    function over(ink: Color, fill: Color): Color {
+      const alpha = ink[3] + fill[3] * (1 - ink[3])
+      const channel = (i: 0 | 1 | 2) => (ink[i] * ink[3] + fill[i] * fill[3] * (1 - ink[3])) / alpha
+      return alpha === 0 ? transparent : [channel(0), channel(1), channel(2), alpha]
+    }
+    const opacity = (value: Color, multiplier: number): Color =>
+      [value[0], value[1], value[2], value[3] * multiplier]
+
+    // Compose inside each ancestor's opacity group, then over its parent's paint.
+    // Transparent backgrounds therefore use the actual surface behind them.
+    function painted(element: Element, foreground: Color, outside = false): Color {
+      let paint = foreground
+      let ancestor = outside ? element.parentElement : element
+      if (outside) paint = opacity(paint, Number(css(element).opacity))
+      for (; ancestor; ancestor = ancestor.parentElement) {
+        const style = css(ancestor)
+        paint = opacity(over(paint, color(style.backgroundColor)), Number(style.opacity))
+      }
+      return over(paint, color('Canvas'))
+    }
+
+    function luminance(value: Color) {
+      const [r, g, b] = value.slice(0, 3).map(channel =>
+        channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    function contrast(ink: Color, fill: Color) {
+      const a = luminance(ink)
+      const b = luminance(fill)
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+    }
+
+    const controls = 'button, a[href], input:not([type="hidden"]), select, textarea, summary, ' +
+      '[role="button"], [role="tab"], [role="link"], [role="checkbox"], [role="switch"], ' +
+      '[role="radio"], [role="option"], [role^="menuitem"], [contenteditable="true"], [tabindex]:not([tabindex="-1"])'
+    const inactive = ':disabled, [aria-disabled="true"], [inert]'
+    const visible = (el: Element) =>
+      el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+      !el.closest('.sr-only, .visually-hidden')
+    const describe = (el: Element, text?: string) => {
+      const label = text || el.getAttribute('aria-label') || el.getAttribute('title') ||
+        (el instanceof HTMLInputElement && el.labels?.[0]?.textContent) || el.textContent
+      const selector = el.classList.value.split(/\s+/).filter(name => name && !/^(?:svelte-|s-[\w-]{11,}$)/.test(name)).join('.')
+      return `${el.localName}${selector ? '.' + selector : ''} "${label?.replace(/\s+/g, ' ').trim().slice(0, 90) ?? ''}"`
+    }
+    const violations = {
+      textContrast: new Set<string>(), uiContrast: new Set<string>(), targetSize: new Set<string>(),
+      fontSize: new Set<string>(), aria: new Set<string>(), focus: new Set<string>()
+    }
+    const coverage = { text: 0, activeText: 0, targets: 0, aria: 0, ui: 0, focus: 0 }
+    const all = [root, ...root.querySelectorAll('*')]
+    const ids = new Map<string, number>()
+    for (const element of document.querySelectorAll('[id]')) ids.set(element.id, (ids.get(element.id) ?? 0) + 1)
+
+    function checkText(el: Element, text: string, style = css(el)) {
+      const size = parseFloat(style.fontSize)
+      const label = describe(el, text)
+      coverage.text++
+      if (size < limits.font) violations.fontSize.add(`${label}: ${size}px`)
+      if (el.closest(inactive)) return
+      coverage.activeText++
+      const large = size >= 24 || (size >= 56 / 3 && Number(style.fontWeight) >= 700)
+      const minimum = large ? limits.ui : limits.text
+      const ratio = contrast(painted(el, color(style.color)), painted(el, transparent))
+      if (ratio < minimum) violations.textContrast.add(`${label}: ${ratio.toFixed(2)}:1 < ${minimum}:1`)
+    }
+
+    function checkUI(ratio: number, label: string) {
+      coverage.ui++
+      if (ratio < limits.ui) violations.uiContrast.add(`${label}: ${ratio.toFixed(2)}:1 < ${limits.ui}:1`)
+    }
+
+    for (const el of all) {
+      if (el.closest('svg') || !visible(el)) continue
+      for (const node of el.childNodes) {
+        if (node instanceof Text && node.data.trim()) {
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          if ([...range.getClientRects()].some(rect => rect.width > 0 && rect.height > 0)) checkText(el, node.data.trim())
+        }
+      }
+      if (el instanceof HTMLInputElement && !['checkbox', 'radio', 'hidden', 'color', 'range'].includes(el.type)) {
+        if (el.value) checkText(el, el.value)
+        else if (el.placeholder) checkText(el, el.placeholder, getComputedStyle(el, '::placeholder'))
+      }
+      if (el instanceof HTMLSelectElement && el.selectedOptions[0]?.text) checkText(el, el.selectedOptions[0].text)
+      if (limits.textOnly) continue
+
+      if (el.matches('.mini-keycap')) {
+        const style = css(el)
+        const edge = el.matches('.win') ? style.borderTopColor : style.borderBottomColor
+        checkUI(contrast(painted(el, color(edge)), painted(el, transparent)), `Mark ${describe(el)}`)
+      }
+
+      for (const attribute of ['aria-expanded', 'aria-pressed', 'aria-controls', 'aria-describedby']) {
+        const value = el.getAttribute(attribute)
+        if (value === null) continue
+        coverage.aria++
+        const valid = attribute === 'aria-expanded' ? ['true', 'false', 'undefined']
+          : attribute === 'aria-pressed' ? ['true', 'false', 'mixed', 'undefined'] : null
+        if (valid ? !valid.includes(value) : !value.trim() || value.trim().split(/\s+/).some(id => ids.get(id) !== 1)) {
+          violations.aria.add(`${describe(el)}: ${attribute}="${value}"`)
+        }
+      }
+
+      if (!el.matches(controls) || el.closest(inactive)) continue
+      coverage.targets++
+      const boxes = [el.getBoundingClientRect()]
+      // Native checkbox/radio labels activate their control and contribute real hit area.
+      if (el instanceof HTMLInputElement && ['radio', 'checkbox'].includes(el.type)) {
+        for (const label of el.labels ?? []) if (visible(label)) boxes.push(label.getBoundingClientRect())
+      }
+      if (!boxes.some(box => box.width >= limits.target && box.height >= limits.target)) {
+        const sizes = boxes.map(box => `${box.width.toFixed(2)}×${box.height.toFixed(2)}px`)
+        violations.targetSize.add(`${describe(el)}: ${sizes.join(' or ')}`)
+      }
+
+      const style = css(el)
+      if (el.matches('select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"])')) {
+        const outside = painted(el, transparent, true)
+        const fill = painted(el, transparent)
+        const border = color(style.borderTopColor)
+        const edge = parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== 'none'
+          ? painted(el, border, !style.backgroundClip.startsWith('border-box')) : fill
+        checkUI(Math.max(contrast(fill, outside), contrast(edge, outside)), `Field boundary ${describe(el)}`)
+      }
+      if (el.matches('.display-tab[aria-selected="true"]')) {
+        checkUI(contrast(painted(el, transparent), painted(el, transparent, true)), `Selected tab ${describe(el)}`)
+      }
+
+      // An icon-only control needs its graphic to identify the action. SVG text
+      // embedded in the Sharp MiP illustrations belongs to the artwork.
+      if (!el.textContent?.trim()) {
+        for (const shape of el.querySelectorAll('svg :is(path, line, polyline, polygon, rect, circle, use)')) {
+          if (!visible(shape)) continue
+          const icon = css(shape)
+          for (const [ink, alpha] of [[icon.fill, icon.fillOpacity], [icon.stroke, icon.strokeOpacity]]) {
+            if (ink === 'none') continue
+            const ratio = contrast(painted(shape, opacity(color(ink), Number(alpha))), painted(shape, transparent))
+            checkUI(ratio, `Icon ${describe(el)}`)
+          }
+        }
+      }
+      const focused = el.matches(':focus-visible')
+      if (focused || el.matches('.key-editor-choice.active')) {
+        if (focused) coverage.focus++
+        if (['none', 'hidden'].includes(style.outlineStyle) || parseFloat(style.outlineWidth) === 0) {
+          violations.focus.add(`Missing ${focused ? 'focus' : 'selection'} outline on ${describe(el)}`)
+        } else {
+          const outside = parseFloat(style.outlineOffset) >= 0
+          const ratio = contrast(painted(el, color(style.outlineColor), outside), painted(el, transparent, outside))
+          checkUI(ratio, `${focused ? 'Focus' : 'Selection'} outline ${describe(el)}`)
+        }
+      }
+    }
+
+    return {
+      coverage,
+      violations: Object.fromEntries(Object.entries(violations).map(([name, issues]) => [name, [...issues].sort()]))
+    }
+  }, { target: TARGET_SIZE, font: FONT_FLOOR, ui: UI_CONTRAST, text: TEXT_CONTRAST, textOnly })
+
+  await info.attach(state, { body: JSON.stringify(result, null, 2), contentType: 'application/json' })
+  expect(result.coverage.activeText, `${state} active text samples`).toBeGreaterThan(0)
+  if (!textOnly) expect(result.coverage.targets, `${state} active targets`).toBeGreaterThan(0)
+  for (const [kind, violations] of Object.entries(result.violations)) {
+    expect.soft(violations, `${state} · ${kind}`).toEqual([])
+  }
+}
+
+async function noPageOverflow(page: Page, state: string) {
+  const widths = await page.evaluate(() => ({
+    viewport: document.documentElement.clientWidth,
+    root: document.documentElement.scrollWidth,
+    body: document.body.scrollWidth
+  }))
+  expect.soft(Math.max(widths.root, widths.body), `${state} page width`).toBeLessThanOrEqual(widths.viewport)
+}
+
+async function focusWithKeyboard(page: Page, control: Locator) {
+  await page.keyboard.press('Tab')
+  await control.focus()
+  await expect(control).toBeFocused()
+  expect(await control.evaluate(element => element.matches(':focus-visible'))).toBe(true)
+}
+
+async function enableDifferences(page: Page, layer: Locator) {
+  await layer.getByRole('button', { name: 'Computer language', exact: true }).click()
+  await layer.getByRole('option', { name: 'German', exact: true }).click()
+  await layer.getByRole('button', { name: 'Profile English: System', exact: true }).click()
+  await layer.getByRole('menu', { name: 'Profile English', exact: true })
+    .getByRole('menuitem', { name: 'Import xkb…', exact: true }).click()
+  const profile = layer.getByRole('dialog', { name: 'Import xkb', exact: true })
+  await profile.getByRole('textbox', { name: 'xkb text' }).fill(`
+    xkb_symbols "visual-gate" {
+      key <AD01> { [ q, Q, section ] };
+      key <AD03> { [ e, E, cent ] };
+    };
+  `)
+  await profile.getByRole('button', { name: 'Import', exact: true }).click()
+  await expect(profile).toBeHidden()
+
+  const differences = page.getByRole('button', { name: 'Highlight symbol differences' })
+  await expect(differences).toBeEnabled()
+  if (await differences.getAttribute('aria-pressed') === 'false') await differences.click()
+  await expect(differences).toHaveAttribute('aria-pressed', 'true')
+}
+
+async function loadMockBoard(page: Page) {
+  await openSource(page, 'GitHub')
+  const files = page.getByLabel('Keymap file', { exact: true })
+  await files.selectOption('config/gate.keymap')
+  await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName(`${REPO_FULL_NAME} · main`)
+}
+
+async function expectPinnedFooter(panel: Locator, feedback: Locator) {
+  const gallery = panel.locator('.display-gallery')
+  const footer = panel.locator('.display-footer')
+  const cancel = footer.getByRole('button', { name: 'Cancel', exact: true })
+  const stage = footer.getByRole('button', { name: 'Stage display config' })
+  for (const edge of ['top', 'bottom'] as const) {
+    const scrollTop = await gallery.evaluate((el, edge) => {
+      el.scrollTop = edge === 'top' ? 0 : el.scrollHeight
+      return el.scrollTop
+    }, edge)
+    if (edge === 'bottom') expect(scrollTop).toBeGreaterThan(0)
+    await expect(feedback).toBeInViewport({ ratio: 1 })
+    await expect(cancel).toBeInViewport({ ratio: 1 })
+    await expect(stage).toBeInViewport({ ratio: 1 })
+    await cancel.click({ trial: true })
+    for (const action of await footer.getByRole('button', { disabled: false }).all()) {
+      await expect(action).toBeInViewport({ ratio: 1 })
+      await action.click({ trial: true })
+    }
+    expect(await gallery.evaluate(el => el.scrollTop)).toBe(scrollTop)
+  }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
+    const directory = `${theme}-${viewport.width}x${viewport.height}`
+    test(`visual and WCAG gate · ${directory}`, async ({ page, context, baseURL }, info) => {
+      await page.setViewportSize(viewport)
+      await page.emulateMedia({ colorScheme: theme })
+      await page.addInitScript(scheme => localStorage.setItem('color-scheme-preference', scheme), theme)
+      const origin = new URL(baseURL!).origin
+      await context.route(url => url.origin !== origin, route => route.abort('blockedbyclient'))
+      await installGithubMocks(page, { paths: ['config/gate.keymap'] })
+      await page.route(url => url.pathname.startsWith('/github/') && url.pathname.includes('/keyboard-files/'), route =>
+        route.request().method() === 'GET' ? route.fulfill({ json: {
+          info: {
+            layouts: { default: { layout: Array.from({ length: 5 }, (_, x) => ({ x, y: 0, row: 0, col: x })) } },
+            sensors: [{ label: 'Left encoder', compatible: 'alps,ec11' }]
+          },
+          keymap: encoderKeymap,
+          headSha: HEAD_SHA,
+          keymapPath: 'config/gate.keymap',
+          ownershipMode: 'scoped',
+          jsonChoiceRequired: false,
+          displayConfig: {
+            supported: true, driver: 'sharp_mip', confPath: 'config/gate.conf', slots: null,
+            confLines: ['CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y']
+          }
+        } }) : route.fallback())
+
+      await skipCoachAndOpenEditor(page)
+      await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
+      await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Start with layout: Corne')
+      const toolbar = page.getByRole('group', { name: 'ZMK editor controls' })
+      const layer = page.getByRole('region', { name: 'Layer', exact: true })
+      const unfold = layer.getByRole('button', { name: 'Unfold table & actions' })
+      const fold = layer.getByRole('button', { name: 'Fold table & actions' })
+      await expect(toolbar.getByText('ZMKee', { exact: true })).toBeVisible()
+      await expect(unfold).toHaveAttribute('aria-expanded', 'false')
+      await expect(unfold).toHaveAttribute('aria-controls', 'layer-details-area')
+      await focusWithKeyboard(page, page.getByTestId('source-menu-trigger'))
+      await audit(toolbar, 'ZMKee lane', info)
+      await audit(layer, 'Layer folded', info)
+      await audit(page.locator('.app-release'), 'Release label', info, true)
+      for (const index of [1, 2]) {
+        const badge = page.getByRole('button', { name: `&mo ${index}, layer 0`, exact: true }).locator('.code')
+        await expect(badge).toHaveText(/^L\d+$/)
+        await audit(badge, `Layer key badge for &mo ${index}`, info, true)
+      }
+      await noPageOverflow(page, 'Layer folded')
+      await capture(page, directory, '01-layer-folded')
+
+      await unfold.press('Enter')
+      await expect(fold).toHaveAttribute('aria-expanded', 'true')
+      await enableDifferences(page, layer)
+      await audit(layer, 'Layer unfolded', info)
+      await noPageOverflow(page, 'Layer unfolded')
+      await capture(page, directory, '02-layer-unfolded')
+      await fold.click()
+
+      const marks = page.getByRole('region', { name: 'Symbol difference marks' })
+      await expect(marks.locator('.mini-keycap')).toHaveCount(3)
+      await expect(marks.locator('.mini-keycap.moved')).toHaveCSS('border-bottom-style', 'dashed')
+      await expect(marks.locator('.mini-keycap.basic')).toHaveCSS('background-image', /repeating-linear-gradient/)
+      await expect(marks.locator('.mini-keycap.win')).toHaveCSS('border-top-style', 'solid')
+      const realMarks = page.locator('.keyboard-stage')
+      const positionMark = realMarks.locator('.layer-slot.symbol-moved').first()
+      await expect(positionMark).toBeVisible()
+      expect(await positionMark.evaluate(el => getComputedStyle(el, '::before').borderBottomStyle)).toBe('dashed')
+      await expect(realMarks.locator('.layer-slot.symbol-basic').first()).toHaveCSS('background-image', /repeating-linear-gradient/)
+      const conflictMark = realMarks.locator('.layer-slot.altgr-conflict').first()
+      await expect(conflictMark).toHaveCSS('box-shadow', /inset/)
+      expect(await conflictMark.evaluate(el => getComputedStyle(el, '::after').content)).toBe('"!"')
+      const explanations = marks.getByRole('button', { name: 'Full explanations' })
+      await expect(explanations).toHaveAttribute('aria-expanded', 'false')
+      await page.mouse.move(0, 0)
+      await marks.locator('.mini-keycap.moved').scrollIntoViewIfNeeded()
+      await expect(positionMark).toBeInViewport()
+      await capture(page, directory, '03-symbol-difference-marks')
+      await explanations.press('Enter')
+      await expect(marks.getByRole('button', { name: 'Hide details' })).toHaveAttribute('aria-expanded', 'true')
+      await audit(marks, 'Symbol difference marks', info)
+      await noPageOverflow(page, 'Symbol difference marks')
+
+      await loadMockBoard(page)
+      const dock = page.getByRole('region', { name: 'Sensor bindings' })
+      const turn = dock.getByRole('button', { name: /^CW C_VOL_UP/ })
+      await expect(turn).toBeVisible()
+      await turn.scrollIntoViewIfNeeded()
+      await focusWithKeyboard(page, turn)
+      await audit(dock, 'Sensor bindings', info)
+      await noPageOverflow(page, 'Sensor bindings')
+      await capture(page, directory, '04-sensor-bindings')
+
+      await turn.press('Enter')
+      const editor = page.getByRole('dialog', { name: 'Edit encoder', exact: true })
+      await expect(editor.locator('.binding')).toContainText('&inc_dec_kp')
+      await expect(editor.getByRole('tab', { name: 'Consumer', exact: true })).toHaveAttribute('aria-selected', 'true')
+      const selected = editor.locator('.key-editor-choice.active[title^="C_VOL_UP —"]')
+      await expect(selected).toBeInViewport()
+      await audit(editor, 'KeyEditor Consumer C_VOL_UP at rest', info)
+      const filter = editor.getByPlaceholder('Filter values…')
+      await focusWithKeyboard(page, filter)
+      await audit(filter, 'KeyEditor filter keyboard focus', info)
+      await noPageOverflow(page, 'KeyEditor')
+      await capture(page, directory, '05-key-editor-consumer')
+      await page.keyboard.press('Escape')
+      await expect(turn).toBeFocused()
+
+      const launcher = toolbar.getByRole('button', { name: 'Displays', exact: true })
+      await launcher.press('Enter')
+      const panel = page.getByRole('dialog', { name: 'Display combinations' })
+      const footer = panel.locator('.display-footer')
+      const stage = footer.getByRole('button', { name: 'Stage display config' })
+      await expect(stage).toBeEnabled()
+      const overlay = panel.getByRole('checkbox', { name: /^RGB Control Overlay/ })
+      await overlay.check()
+      await expect(overlay).toBeChecked()
+      await expect(overlay).toHaveAccessibleDescription(/Hides after the configured timeout/)
+      await focusWithKeyboard(page, footer.getByRole('button', { name: 'Cancel', exact: true }))
+      await audit(panel, 'Display combinations', info)
+      await noPageOverflow(page, 'Display combinations')
+      await panel.locator('.display-gallery').evaluate(el => { el.scrollTop = 0 })
+      await capture(page, directory, '06-display-combinations')
+      const mip = panel.locator('.mip-preview[data-role="peripheral"]')
+      await expect(mip).toHaveAttribute('data-playing', 'false')
+      await mip.locator('.mip-screen').scrollIntoViewIfNeeded()
+      await expect(mip.locator('.mip-screen')).toBeInViewport({ ratio: 1 })
+      await capture(page, directory, '06a-display-mip-preview')
+
+      // The public staging action delegates to a synchronous editor callback.
+      // Inject one failure there and let the application render its real feedback.
+      const editorModule = '/src/lib/editor.svelte.ts'
+      const stageError = 'Synthetic companion config could not be staged.'
+      await page.evaluate(async ({ editorModule, stageError }) => {
+        const { editor } = await import(editorModule)
+        const stage = editor.stageDisplayConfig
+        editor.stageDisplayConfig = () => {
+          editor.stageDisplayConfig = stage
+          throw new Error(stageError)
+        }
+      }, { editorModule, stageError })
+      await stage.click()
+      const error = footer.getByRole('alert').filter({ hasText: stageError })
+      await expectPinnedFooter(panel, error)
+      await audit(footer, 'Display staging error', info)
+      await capture(page, directory, '07-display-staging-error')
+
+      await stage.click()
+      const success = footer.getByRole('status', { name: 'Display config staged' })
+      await expectPinnedFooter(panel, success)
+      await panel.getByRole('button', { name: 'Rotate 180°', exact: true }).click()
+      const unstaged = footer.getByRole('status').filter({ hasText: /Unstaged changes/ })
+      await expectPinnedFooter(panel, unstaged)
+      await audit(footer, 'Display unstaged feedback', info)
+      await capture(page, directory, '08-display-unstaged')
+
+      await page.evaluate(async editorModule => {
+        const { editor } = await import(editorModule)
+        editor.hasPendingFirmwareRecovery = true
+      }, editorModule)
+      const blocker = footer.getByRole('alert').filter({ hasText: /Firmware editing is blocked.*recovery/ })
+      await expect(stage).toBeDisabled()
+      await expectPinnedFooter(panel, blocker)
+      await audit(footer, 'Display staging blocker', info)
+      await noPageOverflow(page, 'Display staging blocker')
+      await capture(page, directory, '09-display-staging-blocker')
+
+      await page.evaluate(async editorModule => {
+        const { editor } = await import(editorModule)
+        editor.hasPendingFirmwareRecovery = false
+      }, editorModule)
+      await stage.click()
+      await footer.getByRole('button', { name: 'Done', exact: true }).click()
+      await expect(panel).toBeHidden()
+      await expect(toolbar.getByRole('button', { name: 'Displays · Staged' })).toBeFocused()
+      const publish = toolbar.locator('[data-variant="publish"].ready')
+      await expect(publish).toBeEnabled()
+      await audit(toolbar, 'ZMKee publish ready', info)
+      await noPageOverflow(page, 'ZMKee publish ready')
+      await capture(page, directory, '10-publish-ready')
+      await publish.hover()
+      await audit(publish, 'Publish ready hover', info)
+    })
+  }
+}

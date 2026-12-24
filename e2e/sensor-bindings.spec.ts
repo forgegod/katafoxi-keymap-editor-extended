@@ -3,6 +3,11 @@ import { openSource } from './helpers'
 
 test.use({ actionTimeout: 5000 })
 
+test.beforeEach(async ({ context, baseURL }) => {
+  const origin = new URL(baseURL!).origin
+  await context.route(url => url.origin !== origin, route => route.abort('blockedbyclient'))
+})
+
 const combos = [
   [0, 1], [0, 2], [0, 3], [0, 4], [1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4],
   [0, 1, 2], [0, 1, 3]
@@ -133,13 +138,16 @@ for (const theme of ['light', 'dark']) {
         const stageBox = stage.getBoundingClientRect()
         const dockBox = el.getBoundingClientRect()
         const scrollBox = el.parentElement!.getBoundingClientRect()
+        // The narrow keyboard stage can be wider than its visible scrollport.
+        const visibleStageLeft = Math.max(stageBox.left, scrollBox.left)
+        const visibleStageRight = Math.min(stageBox.right, scrollBox.right)
         const cardsBox = el.querySelector('.sensor-cards')!.getBoundingClientRect()
         const [left, right] = Array.from(el.querySelectorAll('.sensor-card'), card => card.getBoundingClientRect())
         const elements = Array.from(el.querySelectorAll<HTMLElement>('.sensor-card, .sensor-row, .turn-btn, code, .sensor-empty'))
         return {
           ordered: stage.matches('.keyboard-stage') && dictionary.matches('.dictionary-slot') &&
             stageBox.bottom === dockBox.top && dockBox.bottom === dictionary.getBoundingClientRect().top,
-          centered: Math.abs((cardsBox.left + cardsBox.right - stageBox.left - stageBox.right) / 2),
+          centered: Math.abs((cardsBox.left + cardsBox.right - visibleStageLeft - visibleStageRight) / 2),
           sideBySide: left.right < right.left && left.top === right.top && left.height === right.height,
           dockEdges: [dockBox.top, dockBox.bottom],
           scrollEdges: [scrollBox.top, scrollBox.bottom],

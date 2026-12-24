@@ -2,6 +2,11 @@ import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import { clickAndDownload, openSource, skipCoachAndOpenEditor } from './helpers'
 
+test.beforeEach(async ({ context, baseURL }) => {
+  const origin = new URL(baseURL!).origin
+  await context.route(url => url.origin !== origin, route => route.abort('blockedbyclient'))
+})
+
 for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
   test(`Display gallery scrolls with persistent actions at ${viewport.width}×${viewport.height}`, async ({ page }) => {
     await page.setViewportSize(viewport)
