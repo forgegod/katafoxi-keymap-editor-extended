@@ -1,6 +1,11 @@
 import { flushSync, mount, unmount } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { addHostLanguage, primarySystemLayoutId, type ParsedKeymap } from '@keymap-editor/keymap-core'
+import {
+  addHostLanguage,
+  effectiveShownLayers,
+  primarySystemLayoutId,
+  type ParsedKeymap
+} from '@keymap-editor/keymap-core'
 
 import { buildDraftIdentity, deleteStoredDraft } from '../../draft-storage'
 import { editor } from '../../editor.svelte.js'
@@ -276,8 +281,9 @@ describe('Keyboard layers', () => {
     return view
   }
 
-  it('shows the hovered legend layer on the encoder strip and the base layer at rest', () => {
-    open({
+  it('keeps the sensor dock stacked while syncing layer highlights with the legend', () => {
+    editor.layerView = { ...editor.layerView, shown: [1] }
+    const harness = open({
       layer_names: ['Base', 'Raise'],
       layers: [
         [
@@ -311,24 +317,63 @@ describe('Keyboard layers', () => {
       ]
     })
 
-    const clockwise = () =>
-      target.querySelector('[data-encoder-turn="cw"]')?.getAttribute('aria-label')
+    const dock = target.querySelector<HTMLElement>('section.encoder-bar')!
+    expect(dock.previousElementSibling).toBe(target.querySelector('.keyboard-stage'))
+    expect(document.getElementById(dock.getAttribute('aria-labelledby')!)?.textContent)
+      .toBe('Sensor bindings')
+    const rows = () => [...dock.querySelectorAll<HTMLElement>('.sensor-row')]
+    const shownLayers = () => rows().map(row => Number(row.dataset.layer))
+    const expectedLayers = () => effectiveShownLayers(editor.layerView, harness.getKeymap().layers.length)
+    const highlightedLayers = () => rows()
+      .filter(row => row.classList.contains('highlighted'))
+      .map(row => Number(row.dataset.layer))
+    const clockwiseTurns = () =>
+      [...dock.querySelectorAll<HTMLButtonElement>('[data-encoder-turn="cw"]')]
+    const [baseTurn, raiseTurn] = clockwiseTurns()
+    expect(expectedLayers()).toEqual([0, 1])
+    expect(shownLayers()).toEqual(expectedLayers())
+    expect(baseTurn.getAttribute('aria-label')).toBe('CW C_VOL_UP (Clockwise), Encoder 1, layer 0')
+    expect(raiseTurn.getAttribute('aria-label')).toBe('CW C_MUTE (Clockwise), Encoder 1, layer 1')
+    expect(dock.querySelector('[aria-label="Encoder layer"]')).toBeNull()
+    expect(highlightedLayers()).toEqual([])
 
-    expect(target.querySelector('[aria-label="Encoder layer"]')).toBeNull()
-    expect(clockwise()).toBe('Clockwise 🔊')
+    function expectStableDock() {
+      expect(shownLayers()).toEqual([0, 1])
+      expect(clockwiseTurns()[0]).toBe(baseTurn)
+      expect(clockwiseTurns()[1]).toBe(raiseTurn)
+      expect(document.querySelector('[role="dialog"][aria-label="Edit encoder"]')).toBeNull()
+    }
 
     unfoldLayerDetails(target)
-    layerItem(target, 1).dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
+    const raiseLegend = layerItem(target, 1)
+    raiseLegend.dispatchEvent(new MouseEvent('mouseenter'))
     flushSync()
-    expect(clockwise()).toBe('Clockwise 🔇')
+    expect(highlightedLayers()).toEqual([1])
+    expectStableDock()
 
-    layerItem(target, 1).dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }))
+    raiseLegend.dispatchEvent(new MouseEvent('mouseleave'))
     flushSync()
-    expect(clockwise()).toBe('Clockwise 🔊')
+    expect(highlightedLayers()).toEqual([])
+
+    raiseTurn.focus()
+    flushSync()
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 1 })
+    expect(highlightedLayers()).toEqual([1])
+    expectStableDock()
+
+    raiseTurn.blur()
+    flushSync()
+    expect(editor.legendHover).toBeNull()
+    expect(highlightedLayers()).toEqual([])
 
     editor.legendHover = { kind: 'layers', layers: [0], source: 1 }
     flushSync()
-    expect(clockwise()).toBe('Clockwise 🔇')
+    expect(highlightedLayers()).toEqual([0, 1])
+    expectStableDock()
+
+    clickButton(target, 'button[aria-label="Show Raise"]')
+    expect(expectedLayers()).toEqual([0])
+    expect(shownLayers()).toEqual(expectedLayers())
   })
 
   it('adds a transparent Layer #2 when Add Layer is clicked', () => {
