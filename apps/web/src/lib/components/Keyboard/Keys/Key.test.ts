@@ -1196,6 +1196,30 @@ describe('Key click editor', () => {
     expect(slot?.classList.contains('symbol-basic')).toBe(true)
   })
 
+  it('marks Position and Win AltGr on the same row while preserving its key label', () => {
+    const us = hostLayout('system-us')!
+    const english = { id: 'user:unicode-en', language: 'en', name: 'English test', flag: '', origin: 'user' } as const
+    const national = { id: 'user:unicode-national', language: 'de', name: 'German test', flag: '', origin: 'user' } as const
+    registerHostLayout(english, { ...withHostKey(us, 'A', 2, 'section')!, id: english.id })
+    registerHostLayout(national, { ...withHostKey(us, 'A', 2, 'paragraph')!, id: national.id })
+    editor.hostLegend = assignHostLanguageLayout(
+      assignHostLanguageLayout(addHostLanguage(editor.hostLegend, 'de'), 'de', national.id),
+      'en', english.id
+    )
+    editor.symbolAlignOn = true
+    open({ hostView: editor.hostLegend })
+
+    const [slot] = stackRows()
+    expect(slot.matches('.symbol-moved.altgr-conflict')).toBe(true)
+    expect(slot.getAttribute('aria-label')).toBe('&kp A, layer 0')
+    expect(slot.querySelector('.glyph')?.textContent).toBe('a')
+    expect(slot.getAttribute('title')).toMatch(/Windows/)
+
+    editor.symbolAlignOn = false
+    flushSync()
+    expect(slot.matches('.symbol-moved, .altgr-conflict')).toBe(false)
+  })
+
   it('compares two national keycap languages without English', () => {
     let view = addHostLanguage(addHostLanguage(editor.hostLegend, 'ru'), 'fr')
     view = toggleHostLanguage(view, 'en')

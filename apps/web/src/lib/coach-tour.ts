@@ -38,7 +38,7 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
   {
     id: 'legend',
     title: 'Layers and languages',
-    body: 'This strip is the host legend: ZMK layers down the side, computer languages across the top. The sample column matches the key highlighted earlier. After the tour, hover the strip to expand every layer.',
+    body: 'The Layer table shows ZMK layers down the side and computer languages across the top. The sample column matches the key highlighted earlier. After the tour, click Unfold table & actions to open the Layer table and its controls.',
     selector: '[data-tour="legend-main"]',
     expandLegend: true
   },

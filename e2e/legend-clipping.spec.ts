@@ -75,6 +75,39 @@ async function expectReachable(control: Locator, hasText = true) {
   }), 'Exposed control must be painted and hit-testable').toBe(true)
 }
 
+for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 }]) {
+  test(`Clipboard source menu stays fully exposed after switching from Demo · ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+    await page.goto('/')
+    const trigger = page.getByTestId('source-menu-trigger')
+    await expect(trigger).toHaveAccessibleName('Start with layout: Corne')
+    await trigger.click()
+    await page.getByRole('radio', { name: /^Clipboard/ }).click()
+
+    const menu = page.locator('.source-popover')
+    const load = menu.getByRole('button', { name: 'Load', exact: true })
+    const keymap = menu.getByPlaceholder(/Paste your board \.keymap/)
+    for (const reopen of [false, true]) {
+      if (reopen) await trigger.click()
+      await expect(keymap).toBeVisible()
+      await expect(menu).toHaveCSS('position', 'fixed')
+      // Check the painted bounds before Playwright scrolls any menu content.
+      await expect.poll(() => menu.evaluate(element => {
+        const { left, top, right, bottom } = element.getBoundingClientRect()
+        return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight &&
+          [[left + 6, top + 6], [right - 6, bottom - 6]].every(([x, y]) =>
+            element.contains(document.elementFromPoint(x, y)))
+      })).toBe(true)
+      await expectReachable(keymap, false)
+      await expectReachable(load)
+      await page.keyboard.press('Escape')
+      await expect(menu).toBeHidden()
+      await expect(trigger).toBeFocused()
+    }
+  })
+}
+
 for (const theme of ['light', 'dark'] as const) {
   for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 }]) {
     test(`Demo Corne legend controls are reachable · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }, info) => {
@@ -256,7 +289,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
     })
 
-    test(`difference marks stay on the keyboard stage · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    test(`difference marks stay on the keyboard stage · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }, info) => {
       await page.setViewportSize(viewport)
       await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
       await page.goto('/')
@@ -266,6 +299,18 @@ for (const theme of ['light', 'dark'] as const) {
       await layer.getByRole('button', { name: 'Unfold table & actions' }).click()
       await layer.getByRole('button', { name: 'Computer language', exact: true }).click()
       await layer.getByRole('option', { name: 'German', exact: true }).click()
+      await layer.getByRole('button', { name: 'Profile English: System', exact: true }).click()
+      await layer.getByRole('menu', { name: 'Profile English', exact: true })
+        .getByRole('menuitem', { name: 'Import xkb…', exact: true }).click()
+      const profileImport = layer.getByRole('dialog', { name: 'Import xkb', exact: true })
+      await profileImport.getByRole('textbox', { name: 'xkb text' }).fill(`
+        xkb_symbols "altgr-test" {
+          key <AD01> { [ q, Q, section ] };
+          key <AD03> { [ e, E, cent ] };
+        };
+      `)
+      await profileImport.getByRole('button', { name: 'Import', exact: true }).click()
+      await expect(profileImport).toHaveCount(0)
       await layer.getByRole('button', { name: 'Fold table & actions' }).click()
       const differences = page.getByRole('button', { name: 'Highlight symbol differences' })
       if (await differences.getAttribute('aria-pressed') === 'false') await differences.click()
@@ -280,6 +325,29 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(marks.locator('.moved')).toHaveCSS('border-bottom-style', 'dashed')
       await expect(marks.locator('.basic')).toHaveCSS('background-image', /repeating-linear-gradient/)
       await expect(marks.locator('.win')).toHaveCSS('border-top-style', 'solid')
+      const positionMark = page.locator('.keyboard-stage .layer-slot.symbol-moved').first()
+      const basicMark = page.locator('.keyboard-stage .layer-slot.symbol-basic').first()
+      const windowsMark = page.locator('.keyboard-stage .layer-slot.altgr-conflict').first()
+      await expect(basicMark).toHaveCSS('background-image', /repeating-linear-gradient\(45deg/)
+      await expect(basicMark).toHaveCSS('box-shadow', /-3px| -5px/)
+      await expect(windowsMark).toHaveCSS('box-shadow', /0px 0px 0px 2px inset/)
+      await expect.poll(() => positionMark.evaluate(slot => {
+        const style = getComputedStyle(slot, '::before')
+        return [style.content, style.borderBottomStyle, style.pointerEvents]
+      })).toEqual(['"●"', 'dashed', 'none'])
+      await expect.poll(() => windowsMark.evaluate(slot => {
+        const style = getComputedStyle(slot, '::after')
+        const font = parseFloat(style.fontSize)
+        const right = parseFloat(style.right)
+        const top = parseFloat(style.top)
+        return {
+          glyph: style.content,
+          pointerEvents: style.pointerEvents,
+          inside: right >= 0 && top >= 0 && top + font <= slot.clientHeight,
+          gutter: right + parseFloat(style.width) <= parseFloat(getComputedStyle(slot).paddingRight)
+        }
+      })).toEqual({ glyph: '"!"', pointerEvents: 'none', inside: true, gutter: true })
+      await page.screenshot({ path: info.outputPath('keyboard-difference-marks.png') })
       const full = marks.getByRole('button', { name: 'Full explanations' })
       await expectReachable(full)
       await full.press('Enter')

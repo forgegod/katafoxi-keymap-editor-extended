@@ -137,7 +137,7 @@
   border: 0;
   /* Soft wash from --layer-tone (set on the slot). Draft / hover replace it. */
   background-color: color-mix(in srgb, var(--layer-tone, transparent) 18%, transparent);
-  padding: 0 1px;
+  padding: 0 var(--mark-gutter, 1px) 0 1px;
   margin: 0;
   font: inherit;
   font-size: inherit;
@@ -154,11 +154,12 @@
   text-decoration-thickness: 1px;
   text-decoration-color: var(--text-disabled);
   text-decoration-skip-ink: none;
-  background-image: repeating-linear-gradient(
+  --held-hatch: repeating-linear-gradient(
     -45deg,
     transparent 0 3px,
     color-mix(in srgb, var(--text-disabled) 70%, transparent) 3px 4px
   );
+  background-image: var(--held-hatch);
 }
 .key .layer-slot.combo-peek {
   outline: 2px solid var(--combo, #c9a227);
@@ -166,30 +167,56 @@
   background-color: color-mix(in srgb, var(--combo, #c9a227) 28%, var(--key-face));
   z-index: 1;
 }
-.key .layer-slot.symbol-moved:not(.symbol-basic) {
+.key .layer-slot:is(.symbol-moved, .altgr-conflict) {
   position: relative;
 }
-.key .layer-slot.symbol-moved:not(.symbol-basic)::after {
-  content: '';
-  position: absolute;
-  inset: auto 1px 0;
-  border-bottom: 2px dashed var(--mark-diff);
-  pointer-events: none;
-}
-.key .layer-slot.symbol-basic {
-  box-shadow: inset 0 -2px 0 var(--mark-basic);
-  background-color: color-mix(in srgb, var(--mark-basic) 14%, var(--key-face));
-}
-.key .layer-slot.symbol-basic:not(.when-held) {
-  background-image: var(--mark-basic-hatch);
+.key .layer-slot.symbol-moved {
+  --mark-gutter: 11px;
+  isolation: isolate;
 }
 .key .layer-slot.altgr-conflict {
-  box-shadow: inset 0 0 0 1px var(--mark-altgr);
+  --mark-gutter: 9px;
+  --mark-bottom: 2px;
+  box-shadow: inset 0 0 0 2px var(--mark-altgr);
+}
+.key .layer-slot.symbol-moved.altgr-conflict {
+  --mark-gutter: 17px;
+}
+.key .layer-slot.symbol-moved::before,
+.key .layer-slot.altgr-conflict::after {
+  position: absolute;
+  font: 700 9px/1 system-ui, sans-serif;
+  pointer-events: none;
+}
+.key .layer-slot.symbol-moved::before {
+  content: '●';
+  /* The gutter keeps the dot clear of labels; paint the dashed line behind them. */
+  inset: 1px 2px var(--mark-bottom, 0px);
+  z-index: -1;
+  border-bottom: 2.5px dashed currentColor;
+  color: var(--mark-diff);
+  text-align: right;
+}
+.key .layer-slot.symbol-moved.altgr-conflict::before {
+  inset-inline: 3px;
+  padding-inline-end: 6px;
+}
+.key .layer-slot.altgr-conflict::after {
+  content: '!';
+  inset: 2px 3px auto auto;
+  color: var(--mark-altgr);
+}
+.key .layer-slot.symbol-basic {
+  --mark-bottom: 3px;
+  box-shadow: inset 0 -3px 0 var(--mark-basic);
+  background-color: color-mix(in srgb, var(--mark-basic) 14%, var(--key-face));
+  background-image: var(--mark-basic-hatch), var(--held-hatch, none);
 }
 .key .layer-slot.symbol-basic.altgr-conflict {
+  --mark-bottom: 5px;
   box-shadow:
-    inset 0 0 0 1px var(--mark-altgr),
-    inset 0 -2px 0 var(--mark-basic);
+    inset 0 0 0 2px var(--mark-altgr),
+    inset 0 -5px 0 var(--mark-basic);
 }
 .key .layer-slot:hover,
 .key .layer-slot:focus-visible {
@@ -267,12 +294,9 @@
   padding: 0;
 }
 
-/* Differences marks sit on the whole key. In a language stack they need a gap
-   so the line and the ring stay off the glyphs. */
-.key .layer-slot.multilang-face.symbol-moved,
-.key .layer-slot.multilang-face.symbol-basic,
-.key .layer-slot.multilang-face.altgr-conflict {
-  padding: 2px 3px 3px;
+/* Reserve space around the language stack for the frame, bars and badges. */
+.key .layer-slot.multilang-face:is(.symbol-moved, .symbol-basic, .altgr-conflict) {
+  padding: 2px var(--mark-gutter, 3px) calc(2px + var(--mark-bottom, 0px)) 3px;
 }
 
 .key .lang-line {

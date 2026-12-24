@@ -94,6 +94,28 @@ describe('layer actions and rules', () => {
     expect(target.querySelector('[role="status"]')?.textContent).toMatch(/priority/i)
   })
 
+  it('cancels a rename and releases its guard when Undo moves the layer back', async () => {
+    expect(editor.reorderLayers([0, 2, 1]).ok).toBe(true)
+    flushSync()
+    await click('Rename layer Lower (2)')
+    const input = actions().querySelector('input')!
+    input.value = 'Navigation'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+    expect(editor.layerOperationBlocker()).toMatch(/layer name/)
+
+    editor.undo()
+    flushSync()
+
+    expect(input.isConnected).toBe(false)
+    expect(actions().querySelector('input')).toBeNull()
+    expect(editor.hostLegendLayerNames).toEqual(['Base', 'Lower', 'Raise'])
+    expect(editor.layerOperationBlocker()).toBeNull()
+    expect(editor.canRedo).toBe(true)
+    expect(editor.duplicateLayer(1).ok).toBe(true)
+    expect(editor.hostLegendLayerNames).toEqual(['Base', 'Lower', 'Raise', 'Lower copy'])
+  })
+
   function dragEvent(type: string, dataTransfer = new DataTransfer()) {
     // happy-dom's DragEvent omits dataTransfer from its constructor options.
     const event = new Event(type, { bubbles: true, cancelable: true })

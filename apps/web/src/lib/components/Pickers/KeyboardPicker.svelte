@@ -360,7 +360,7 @@
       busy={sourceBusy}
       accent={source === 'demo'}
       popup={gate === null}
-      viewportBound={source === 'usb' || source === 'demo'}
+      viewportBound
       bind:open={menuOpen}
       onActivate={runGate}
     >
@@ -430,6 +430,10 @@
   .source-fields {
     display: flex;
     align-items: center;
+  }
+
+  .source-fields :global(.source-popover:has(.demo-picker)) {
+    max-height: min(92vh, var(--legend-popover-max-height, calc(100vh - 40px)));
   }
 
   .local-source {

@@ -47,22 +47,23 @@
   let openProfile = $state<HostLanguageId | null>(null)
   let pickingNew = $state(false)
   let pickingFor = $state<HostLanguageId | null>(null)
-  let renamingIndex = $state<number | null>(null)
+  // Capture the draft identity alongside the index for staged layer actions.
+  type LayerDraft = { index: number; document: ParsedKeymap }
+  let pendingRename = $state.raw<LayerDraft | null>(null)
+  const renamingIndex = $derived(pendingRename?.index ?? null)
   let editing = $state('')
   let renameTrigger: HTMLButtonElement | null = null
   let pendingDelete = $state<{ index: number; name: string } | null>(null)
   let editingWhen = $state(false)
   let operationMessage = $state('')
-  // Capture the actual draft, not just an index that another edit could retarget.
-  type MoveDraft = { index: number; document: ParsedKeymap }
-  let pendingMove = $state.raw<MoveDraft | null>(null)
-  let draggedMove = $state.raw<MoveDraft | null>(null)
+  let pendingMove = $state.raw<LayerDraft | null>(null)
+  let draggedMove = $state.raw<LayerDraft | null>(null)
   let dropTarget = $state<number | null>(null)
   let moveTarget = $state(1)
   let panelEl: HTMLDivElement | undefined = $state()
   let confirmDeleteBtn: HTMLButtonElement | undefined = $state()
   onDestroy(editor.registerLayerOperationGuard(() => {
-    if (renamingIndex != null) return 'layer name'
+    if (pendingRename && isCurrentRename(pendingRename)) return 'layer name'
     if (pendingDelete != null) return 'layer deletion'
     if (editingWhen) return 'conditional rule'
     if (pendingMove) return 'layer move'
@@ -100,25 +101,39 @@
   }
 
   function startRename(index: number, trigger: HTMLButtonElement) {
+    const document = editor.draftKeymap
+    if (!document?.layers[index]) return
     renameTrigger = trigger
     pendingDelete = null
-    renamingIndex = index
+    pendingRename = { index, document }
     editing = layerNames[index]
+  }
+
+  function isCurrentRename(rename: LayerDraft) {
+    return rename.document === editor.draftKeymap && !!rename.document.layers[rename.index]
   }
 
   function cancelRename(restoreFocus = true) {
     if (restoreFocus) renameTrigger?.focus()
     renameTrigger = null
-    renamingIndex = null
+    pendingRename = null
     editing = ''
   }
 
+  $effect(() => {
+    if (pendingRename && !isCurrentRename(pendingRename)) cancelRename(false)
+  })
+
   function applyRename() {
-    const index = renamingIndex
-    if (index == null) return
+    const rename = pendingRename
+    if (!rename) return
+    if (!isCurrentRename(rename)) {
+      cancelRename(false)
+      return
+    }
     const name = editing.trim()
     if (!name) return
-    if (name !== layerNames[index]) editor.renameLayer(index, name)
+    if (name !== layerNames[rename.index]) editor.renameLayer(rename.index, name)
     cancelRename()
   }
 
@@ -167,7 +182,7 @@
     if (restoreFocus) void focusLayerAction(index, 'move')
   }
 
-  function performMove(move: MoveDraft, target: number) {
+  function performMove(move: LayerDraft, target: number) {
     if (editor.draftKeymap !== move.document) {
       operationMessage = 'The document changed. Choose the layer again before moving it.'
       void focusLayerAction(move.index, 'move')

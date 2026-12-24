@@ -50,6 +50,10 @@ describe('SymbolAlignKey', () => {
     expect(samples[1]?.querySelector('.mini-keycap.basic')).toBeTruthy()
     expect(samples[2]?.textContent).toContain('Windows pairing conflict')
     expect(samples[2]?.querySelector('.mini-keycap.win')?.textContent).toBe('!')
+    for (const [index, label] of ['Position', 'Basic', 'Win AltGr'].entries()) {
+      expect(samples[index]?.querySelector('strong')?.textContent).toBe(label)
+      expect(samples[index]?.querySelector('.mini-keycap')?.getAttribute('aria-hidden')).toBe('true')
+    }
     expect(region.querySelector('[title]')).toBeNull()
 
     const toggle = region.querySelector<HTMLButtonElement>('button[aria-expanded]')!
