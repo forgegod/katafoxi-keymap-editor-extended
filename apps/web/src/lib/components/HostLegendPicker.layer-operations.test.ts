@@ -16,7 +16,7 @@ const fixture = (): ParsedKeymap => ({
   layers: ['&mo 2', '&to 1', '&kp E'].map(binding => [parseKeyBinding(binding)])
 })
 
-describe('layer row operations', () => {
+describe('layer actions and rules', () => {
   let target: HTMLDivElement
   let view: ReturnType<typeof mount>
 
@@ -27,7 +27,7 @@ describe('layer row operations', () => {
     document.body.append(target)
     view = mount(HostLegendPicker, { target })
     flushSync()
-    button('Show host legend Base').focus()
+    disclosure().click()
     flushSync()
   })
   afterEach(() => {
@@ -37,14 +37,27 @@ describe('layer row operations', () => {
     editor.resetForTests()
   })
 
+  function disclosure() {
+    const found = target.querySelector('button[aria-controls="layer-details-area"]')
+    expect(found).toBeInstanceOf(HTMLButtonElement)
+    return found as HTMLButtonElement
+  }
+
+  function actions() {
+    const found = target.querySelector('section[aria-labelledby="layer-actions-title"]')
+    expect(found).toBeInstanceOf(HTMLElement)
+    return found as HTMLElement
+  }
+
   function button(label: string) {
-    const found = target.querySelector(`button[aria-label="${label}"]`)
+    const found = actions().querySelector(`button[aria-label="${label}"]`)
     expect(found, label).toBeInstanceOf(HTMLButtonElement)
     return found as HTMLButtonElement
   }
   async function click(label: string) {
-    button(label).focus()
-    button(label).click()
+    const control = button(label)
+    control.focus()
+    control.click()
     flushSync()
     await tick()
   }
@@ -202,7 +215,8 @@ describe('layer row operations', () => {
   it.each(['keyboard', 'drag'])('keeps a stale %s move refusal visible through focusout and restores source focus', async mode => {
     const source = button('Move layer Lower (1)')
     const strip = target.querySelector('.host-legend-strip')!
-    const status = target.querySelector('[role="status"]')!
+    const panel = actions()
+    const status = panel.querySelector('[role="status"]')!
     if (mode === 'keyboard') {
       await click('Move layer Lower (1)')
       choosePosition('2')
@@ -224,20 +238,20 @@ describe('layer row operations', () => {
     control.blur()
     strip.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }))
     flushSync()
-    expect(target.querySelector('[role="status"]')).toBe(status)
-    expect(strip.classList.contains('expanded')).toBe(true)
+    expect(panel.querySelector('[role="status"]')).toBe(status)
+    expect(disclosure().getAttribute('aria-expanded')).toBe('true')
     await tick()
     flushSync()
     expect(editor.draftKeymap).toBe(updated)
     expect(button('Move layer New name (1)')).toBe(source)
     await vi.waitFor(() => expect(document.activeElement).toBe(source))
     flushSync()
-    expect(target.querySelector('[role="status"]')).toBe(status)
+    expect(actions().querySelector('[role="status"]')).toBe(status)
     expect(status.textContent).toBe('The document changed. Choose the layer again before moving it.')
     expect(status.getAttribute('aria-live')).toBe('polite')
-    expect(strip.classList.contains('expanded')).toBe(true)
+    expect(disclosure().getAttribute('aria-expanded')).toBe('true')
+    expect(panel.closest('#layer-details-area')?.hasAttribute('hidden')).toBe(false)
     expect(status.isConnected).toBe(true)
-    expect(status.closest('.legend-panel.overlay')).not.toBeNull()
   })
 
   it('rechecks other mounted draft guards on Apply and does not discard them', async () => {
@@ -251,11 +265,32 @@ describe('layer row operations', () => {
     unregister()
   })
 
-  it('does not blur a keyboard-focused operation when the pointer leaves the overlay', async () => {
-    button('Move layer Lower (1)').focus()
+  it('keeps action focus on pointer exit and hides the panel when explicitly folded', () => {
+    const move = button('Move layer Lower (1)')
+    const toggle = disclosure()
+    const details = target.querySelector<HTMLDivElement>('#layer-details-area')
+    expect(actions().querySelector('h2')?.textContent).toBe('Layer actions & rules')
+    move.focus()
     target.querySelector('.host-legend-strip')!.dispatchEvent(new MouseEvent('mouseleave'))
     flushSync()
-    expect(document.activeElement).toBe(button('Move layer Lower (1)'))
+    expect(document.activeElement).toBe(move)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.textContent?.trim()).toBe('Fold table & actions')
+
+    toggle.focus()
+    toggle.click()
+    flushSync()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.textContent?.trim()).toBe('Unfold table & actions')
+    expect(details?.hidden).toBe(true)
+    expect(move.isConnected).toBe(false)
+    expect(target.querySelector('button[aria-label="Show Lower"]')).toBeInstanceOf(HTMLButtonElement)
+
+    toggle.click()
+    flushSync()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(details?.hidden).toBe(false)
+    expect(button('Move layer Lower (1)').isConnected).toBe(true)
   })
 
   it('appends an independent copy in one transaction and keeps focus on its source control', async () => {

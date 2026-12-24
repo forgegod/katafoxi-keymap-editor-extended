@@ -1,6 +1,6 @@
 import { flushSync, mount, unmount } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { primarySystemLayoutId, type ParsedKeymap } from '@keymap-editor/keymap-core'
+import { addHostLanguage, primarySystemLayoutId, type ParsedKeymap } from '@keymap-editor/keymap-core'
 
 import { buildDraftIdentity, deleteStoredDraft } from '../../draft-storage'
 import { editor } from '../../editor.svelte.js'
@@ -30,23 +30,19 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
 }
 
-function hoverLegend(root: ParentNode) {
-  const strip = root.querySelector('.host-legend-strip')
-  if (!(strip instanceof HTMLElement)) {
-    throw new Error('missing host legend')
-  }
-  strip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
-  flushSync()
-}
-
-function clickAddLayer(root: ParentNode) {
-  hoverLegend(root)
-  const button = root.querySelector('.legend-panel .add-layer')
+function clickButton(root: ParentNode, selector: string) {
+  const button = root.querySelector(selector)
   if (!(button instanceof HTMLButtonElement)) {
-    throw new Error('missing Add Layer')
+    throw new Error(`missing button ${selector}`)
   }
   button.click()
   flushSync()
+  return button
+}
+
+function unfoldLayerDetails(root: ParentNode) {
+  const toggle = clickButton(root, 'button[aria-controls="layer-details-area"]')
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
 }
 
 function layerItem(root: ParentNode, index: number) {
@@ -58,21 +54,29 @@ function layerItem(root: ParentNode, index: number) {
 }
 
 function renameField(root: ParentNode) {
-  return root.querySelector('.legend-panel input.layer-name')
+  return root.querySelector('.layer-actions .action-form input')
 }
 
-function startRename(root: ParentNode, index = 0) {
-  const name = layerItem(root, index).querySelector('.layer-name')
-  if (!(name instanceof HTMLButtonElement)) {
-    throw new Error(`missing layer name ${index}`)
-  }
-  name.click()
-  flushSync()
+function startRename(root: ParentNode) {
+  unfoldLayerDetails(root)
+  const trigger = clickButton(root, '.layer-actions button[aria-label="Rename layer Base (0)"]')
   const input = renameField(root)
   if (!(input instanceof HTMLInputElement)) {
     throw new Error('rename field did not appear')
   }
-  return input
+  expect(document.activeElement).toBe(input)
+  return { input, trigger }
+}
+
+function clickRenameButton(input: HTMLInputElement, label: 'Apply' | 'Cancel') {
+  const form = input.closest('.action-form')
+  const button = [...(form?.querySelectorAll('button') ?? [])].find(
+    control => control.textContent?.trim() === label
+  )
+  if (!button) throw new Error(`missing rename button ${label}`)
+  button.focus()
+  button.click()
+  flushSync()
 }
 
 function layerSlot(root: ParentNode, keyIndex: number, layer = 0) {
@@ -82,11 +86,6 @@ function layerSlot(root: ParentNode, keyIndex: number, layer = 0) {
     throw new Error(`missing layer-slot ${layer} on key ${keyIndex}`)
   }
   return slot
-}
-
-function clickNode(node: EventTarget) {
-  node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-  flushSync()
 }
 
 function pickChoice(root: ParentNode, label: string) {
@@ -213,6 +212,24 @@ describe('Keyboard host legend redraw', () => {
     expect(keycapFace(target, 0)).toBe(keycapFace(target, 1))
   })
 
+  it('mounts Symbol difference marks directly below the keys in the keyboard stage', () => {
+    open(twinAKeymap)
+    const selector = '[aria-label="Symbol difference marks"]'
+    expect(target.querySelector(selector)).toBeNull()
+
+    editor.hostLegend = addHostLanguage(editor.hostLegend, 'de')
+    editor.symbolAlignOn = true
+    flushSync()
+
+    const marks = target.querySelector(selector)
+    expect(marks?.parentElement).toBe(target.querySelector('.keyboard-stage'))
+    expect(marks?.previousElementSibling?.classList.contains('keyboard-fit')).toBe(true)
+
+    editor.symbolAlignOn = false
+    flushSync()
+    expect(target.querySelector(selector)).toBeNull()
+  })
+
   it('does not bump hostLayoutRevision when the pointer only hovers a key', async () => {
     open(twinAKeymap)
     const before = editor.hostLayoutRevision
@@ -300,7 +317,7 @@ describe('Keyboard layers', () => {
     expect(target.querySelector('[aria-label="Encoder layer"]')).toBeNull()
     expect(clockwise()).toBe('Clockwise 🔊')
 
-    hoverLegend(target)
+    unfoldLayerDetails(target)
     layerItem(target, 1).dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
     flushSync()
     expect(clockwise()).toBe('Clockwise 🔇')
@@ -316,7 +333,8 @@ describe('Keyboard layers', () => {
 
   it('adds a transparent Layer #2 when Add Layer is clicked', () => {
     const harness = open()
-    clickAddLayer(target)
+    unfoldLayerDetails(target)
+    clickButton(target, '.layer-actions .add-layer')
 
     const keymap = harness.getKeymap()
     expect(keymap.layers).toHaveLength(3)
@@ -359,26 +377,35 @@ describe('Keyboard layers', () => {
     })
   })
 
-  it('renames the active layer when Enter is pressed', () => {
+  it.each(['Apply', 'Enter'])('renames the active layer through %s', action => {
     const harness = open()
-    const input = startRename(target, 0)
+    const { input, trigger } = startRename(target)
 
     input.value = 'Lower'
     input.dispatchEvent(new Event('input', { bubbles: true }))
     flushSync()
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    )
-    flushSync()
+    expect(harness.getKeymap().layer_names).toEqual(['Base', 'Raise'])
+    expect(harness.getUpdateCount()).toBe(0)
+    if (action === 'Apply') {
+      clickRenameButton(input, 'Apply')
+    } else {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      )
+      flushSync()
+    }
 
     expect(renameField(target)).toBeNull()
     expect(harness.getKeymap().layer_names).toEqual(['Lower', 'Raise'])
     expect(harness.getUpdateCount()).toBe(1)
+    expect(layerItem(target, 0).querySelector('th')?.textContent?.trim()).toBe('Lower')
+    expect(trigger.getAttribute('aria-label')).toBe('Rename layer Lower (0)')
+    expect(document.activeElement).toBe(trigger)
   })
 
   it('cancels rename on Escape without calling onUpdate', () => {
     const harness = open()
-    const input = startRename(target, 0)
+    const { input, trigger } = startRename(target)
 
     input.value = 'Lower'
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -391,11 +418,12 @@ describe('Keyboard layers', () => {
     expect(renameField(target)).toBeNull()
     expect(harness.getKeymap().layer_names).toEqual(['Base', 'Raise'])
     expect(harness.getUpdateCount()).toBe(0)
+    expect(document.activeElement).toBe(trigger)
   })
 
-  it('cancels rename when clicking document.body', () => {
+  it('keeps the staged name on an outside click and discards it through Cancel', () => {
     const harness = open()
-    const input = startRename(target, 0)
+    const { input, trigger } = startRename(target)
 
     input.value = 'Lower'
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -403,25 +431,29 @@ describe('Keyboard layers', () => {
     document.body.click()
     flushSync()
 
+    expect(renameField(target)).toBe(input)
+    expect(input.value).toBe('Lower')
+    expect(harness.getKeymap().layer_names).toEqual(['Base', 'Raise'])
+    expect(harness.getUpdateCount()).toBe(0)
+
+    clickRenameButton(input, 'Cancel')
     expect(renameField(target)).toBeNull()
     expect(harness.getKeymap().layer_names).toEqual(['Base', 'Raise'])
     expect(harness.getUpdateCount()).toBe(0)
+    expect(document.activeElement).toBe(trigger)
   })
 
   it('keeps the layer when delete is cancelled', () => {
     const harness = open()
 
-    const del = target.querySelector('.delete')
-    expect(del).toBeInstanceOf(SVGElement)
-    clickNode(del as SVGElement)
+    unfoldLayerDetails(target)
+    clickButton(target, '.layer-actions button[aria-label="Delete layer Base"]')
 
     const dialog = target.querySelector('[role=alertdialog][aria-label="Delete layer"]')
     expect(dialog).toBeInstanceOf(HTMLElement)
     expect(dialog?.textContent).toContain('Delete layer Base?')
 
-    const cancel = target.querySelector('.cancel-delete')
-    expect(cancel).toBeInstanceOf(HTMLButtonElement)
-    clickNode(cancel as HTMLButtonElement)
+    clickButton(target, '.cancel-delete')
 
     expect(target.querySelector('[role=alertdialog]')).toBeNull()
     expect(harness.getKeymap().layers).toHaveLength(2)
@@ -432,14 +464,9 @@ describe('Keyboard layers', () => {
   it('removes the last layer and keeps an active remaining layer', () => {
     const harness = open()
 
-    hoverLegend(target)
-    const del = layerItem(target, 1).querySelector('.delete')
-    expect(del).toBeInstanceOf(SVGElement)
-    clickNode(del as SVGElement)
-
-    const confirm = target.querySelector('.confirm-delete')
-    expect(confirm).toBeInstanceOf(HTMLButtonElement)
-    clickNode(confirm as HTMLButtonElement)
+    unfoldLayerDetails(target)
+    clickButton(target, '.layer-actions button[aria-label="Delete layer Raise"]')
+    clickButton(target, '.confirm-delete')
 
     expect(target.querySelector('[role=alertdialog]')).toBeNull()
     expect(harness.getKeymap().layers).toHaveLength(1)
@@ -466,9 +493,9 @@ describe('Keyboard layers', () => {
     )
     flushSync()
 
-    hoverLegend(target)
-    clickNode(layerItem(target, 1).querySelector('.delete') as SVGElement)
-    clickNode(target.querySelector('.confirm-delete') as HTMLButtonElement)
+    unfoldLayerDetails(target)
+    clickButton(target, '.layer-actions button[aria-label="Delete layer Raise"]')
+    clickButton(target, '.confirm-delete')
 
     expect(document.querySelector('[role="dialog"][aria-label="Edit key"]')).toBeNull()
     layerSlot(target, 0, 0).click()
@@ -572,8 +599,9 @@ describe('Keyboard layers', () => {
   it('shows the former next layer after the active first layer is deleted', () => {
     open()
 
-    clickNode(layerItem(target, 0).querySelector('.delete') as SVGElement)
-    clickNode(target.querySelector('.confirm-delete') as HTMLButtonElement)
+    unfoldLayerDetails(target)
+    clickButton(target, '.layer-actions button[aria-label="Delete layer Base"]')
+    clickButton(target, '.confirm-delete')
 
     expect(target.querySelector('[role=alertdialog]')).toBeNull()
     expect(layerItem(target, 0).textContent).toContain('Raise')
