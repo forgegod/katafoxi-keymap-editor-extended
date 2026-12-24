@@ -521,347 +521,355 @@
         </div>
       </div>
 
-      {#if sandbox}
-        <p class="display-warnings">This preview sandbox shows displays only in the dialog because the layout has no verified x_displays coordinates.</p>
-      {/if}
-
-      {#if !match.eligible}
-        <div class="display-unavailable" role="alert" aria-label="Display presets unavailable">
-          <p><strong>Display presets are unavailable for this layout.</strong></p>
-          <ul>
-            {#each unavailableReason ? [unavailableReason] : match.reasons as reason}
-              <li>{reason}</li>
-            {/each}
-          </ul>
-          <p>Hardware capabilities must be declared explicitly; filenames are never used to guess display support.</p>
-        </div>
-      {:else}
-        {#if match.warnings.length > 0}
-          <div class="display-warnings" role="status" aria-label="Display compatibility warnings">
-            {#each match.warnings as warning}
-              <p>{warning}</p>
-            {/each}
-          </div>
+      <div class="display-gallery">
+        {#if sandbox}
+          <p class="display-warnings">This preview sandbox shows displays only in the dialog because the layout has no verified x_displays coordinates.</p>
         {/if}
 
-        <div class="display-tabs" role="tablist" aria-label="Filter display presets">
-          {#each DISPLAY_FILTER_TABS as tab, tabIndex}
-            <button
-              type="button"
-              role="tab"
-              id={`display-tab-${tab.id}`}
-              aria-controls="display-preset-tabpanel"
-              tabindex={activeFilter === tab.id ? 0 : -1}
-              class="display-tab"
-              aria-selected={activeFilter === tab.id}
-              onclick={() => { activeFilter = tab.id }}
-              onkeydown={e => handleTabKeydown(e, tabIndex)}
-            >
-              {tab.label}
-            </button>
-          {/each}
-        </div>
-
-        <div class="display-body" id="display-preset-tabpanel" role="tabpanel" aria-labelledby={`display-tab-${activeFilter}`}>
-          <div class="display-presets-column">
-            {#if catalog && centralStyle}
-              {@const currentCatalog = catalog}
-              <section class="display-central-picker" aria-labelledby="central-status-title">
-                <h3 id="central-status-title">Central status screen</h3>
-                <div class="display-central-styles" role="group" aria-label="Central status style">
-                  {#each currentCatalog.centralStyles ?? [] as style (style.id)}
-                    {@const status = centralStyleAvailability(style)}
-                    <button
-                      type="button"
-                      class="display-central-style"
-                      aria-pressed={centralStyle.id === style.id && !selectedCentral}
-                      disabled={status !== 'Available'}
-                      onclick={() => chooseCentralStyle(style.id)}
-                    >
-                      <span class="display-preset-title">{style.label}</span>
-                      <span class="display-chip" class:is-ok={status === 'Available'} class:is-warn={status !== 'Available'}>
-                        {status}
-                      </span>
-                    </button>
-                  {/each}
-                </div>
-                {#if centralStyle.usesWpm}
-                  <p class="display-preset-meta">WPM tracking uses extra RAM and can increase battery use.</p>
-                {/if}
-                {#each centralStyle.options as option (option.id)}
-                  {@render centralOption(option)}
-                {/each}
-                <fieldset class="display-central-addons">
-                  <legend class="display-role-heading">Add-ons</legend>
-                  {#each currentCatalog.centralAddons ?? [] as addon (addon.id)}
-                    {@const status = centralAddonAvailability(centralStyle, addon)}
-                    {@const enabled = status === 'Available' && centralStyleSelection.addonIds.includes(addon.id)}
-                    {@const descriptionId = addon.description ? `display-addon-desc-${addon.id}` : undefined}
-                    {@const companionNoticeId = addon.companionApp ? `display-addon-companion-${addon.id}` : undefined}
-                    {@const overlayNoteId = addon.id === 'rgb_control_overlay' ? rgbOverlayNoteId : undefined}
-                    <label class="display-central-addon">
-                      <input
-                        type="checkbox"
-                        checked={enabled}
-                        disabled={status !== 'Available'}
-                        aria-describedby={[descriptionId, companionNoticeId, overlayNoteId].filter(Boolean).join(' ') || undefined}
-                        onchange={() => {
-                          centralStyleSelection = toggleCentralAddon(currentCatalog, centralStyleSelection, addon.id)
-                          centralPresetId = null
-                        }}
-                      />
-                      {addon.id === 'hid_indicators' ? 'HID locks' : addon.id === 'raw_hid_telemetry' ? 'Raw HID host telemetry' : addon.label}
-                      <span class="display-chip" class:is-ok={status === 'Available'} class:is-warn={status !== 'Available'}>
-                        {status}
-                      </span>
-                    </label>
-                    {#if descriptionId}
-                      <p id={descriptionId} class="display-preset-meta">{addon.description}</p>
-                    {/if}
-                    {#if addon.companionApp}
-                      <p id={companionNoticeId} class="display-preset-meta">
-                        Host telemetry requires {addon.companionApp.name}. See <code>{addon.companionApp.docsPath}</code> in the firmware repository.
-                      </p>
-                    {/if}
-                    {#if overlayNoteId}
-                      <p id={overlayNoteId} class="display-preset-meta">
-                        Requires <code>CONFIG_ZMK_RGB_UNDERGLOW</code>. Wakes only on direct <code>&amp;rgb_ug</code>
-                        effect-cycle (<code>EFF</code>/<code>EFR</code>) and hue, saturation, or brightness step
-                        (<code>HUI</code>/<code>HUD</code>/<code>SAI</code>/<code>SAD</code>/<code>BRI</code>/<code>BRD</code>) bindings. Ignores
-                        <code>RGB_TOG</code>, <code>RGB_ON</code>, <code>RGB_OFF</code>, <code>RGB_SPI</code>,
-                        <code>RGB_SPD</code>, <code>RGB_COLOR_HSB</code>, auto-off, combos, hold-taps, macros, and ZMK Studio.
-                        Hides after the configured timeout.
-                      </p>
-                    {/if}
-                    {#if enabled}
-                      {#each addon.subOptions as option (option.id)}
-                        {@render centralOption(option)}
-                      {/each}
-                    {/if}
-                  {/each}
-                </fieldset>
-                {#if currentCatalog.centralStyles?.some(style => style.id === 'compact')}
-                  <p class="display-preset-meta">Compact reuses Modifiers and HID locks in its reserved slot.</p>
-                {/if}
-              </section>
-            {/if}
-
-            <div class="display-role-section" aria-label="Central presets">
-              <div class="display-role-heading">Central presets</div>
-              <div class="display-preset-list">
-                <button
-                  type="button"
-                  class="display-preset-card"
-                  data-role-none="central"
-                  aria-pressed={centralPresetId === null}
-                  onclick={() => clearRole('central')}
-                >
-                  <div class="display-preset-title-row">
-                    <span class="display-preset-title">No change (keep current)</span>
-                  </div>
-                </button>
-              {#if pairedFiltered.central.length === 0}
-                <div class="display-empty-note">No central presets match this filter.</div>
-              {:else}
-                  {#each pairedFiltered.central as preset (preset.id)}
-                    <button
-                      type="button"
-                      class="display-preset-card"
-                      aria-pressed={centralPresetId === preset.id}
-                      disabled={!isDisplayPresetAvailable(preset)}
-                      onclick={() => selectPreset(preset)}
-                    >
-                      <div class="display-preset-title-row">
-                        <span class="display-preset-title">{preset.label}</span>
-                        <div class="display-preset-badges">
-                          <span class="display-chip is-accent">{displayModeLabel(preset.mode)}</span>
-                          <span class="display-chip" class:is-warn={preset.flashWarning}>
-                            {formatFlashBytes(preset.estimatedFlashBytes)}{preset.flashWarning ? ' · High flash' : ''}
-                          </span>
-                          {#if !isDisplayPresetAvailable(preset)}
-                            <span class="display-chip is-warn">{preset.implemented === false ? 'Not implemented' : 'License pending'}</span>
-                          {/if}
-                          {#if preset.reflashRequired}
-                            <span class="display-chip is-warn">Reflash required</span>
-                          {/if}
-                        </div>
-                      </div>
-                      <span class="display-preset-meta">
-                        {preset.frameCount} {preset.frameCount === 1 ? 'frame' : 'frames'} · LVGL {preset.requiresLvgl} · <code>{preset.kconfigSymbol}</code>
-                      </span>
-                      <span class="display-preset-meta">{presetAttribution(preset)}</span>
-                    </button>
-                  {/each}
-              {/if}
-              </div>
+        {#if !match.eligible}
+          <div class="display-unavailable" role="alert" aria-label="Display presets unavailable">
+            <p><strong>Display presets are unavailable for this layout.</strong></p>
+            <ul>
+              {#each unavailableReason ? [unavailableReason] : match.reasons as reason}
+                <li>{reason}</li>
+              {/each}
+            </ul>
+            <p>Hardware capabilities must be declared explicitly; filenames are never used to guess display support.</p>
+          </div>
+        {:else}
+          {#if match.warnings.length > 0}
+            <div class="display-warnings" role="status" aria-label="Display compatibility warnings">
+              {#each match.warnings as warning}
+                <p>{warning}</p>
+              {/each}
             </div>
+          {/if}
 
-            <div class="display-role-section" aria-label="Peripheral presets">
-              <div class="display-role-heading">Peripheral presets</div>
-              <div class="display-preset-list">
-                <button
-                  type="button"
-                  class="display-preset-card"
-                  data-role-none="peripheral"
-                  aria-pressed={peripheralPresetId === null}
-                  onclick={() => clearRole('peripheral')}
-                >
-                  <div class="display-preset-title-row">
-                    <span class="display-preset-title">No change (keep current)</span>
-                  </div>
-                </button>
-              {#if pairedFiltered.peripheral.length === 0}
-                <div class="display-empty-note">No peripheral presets match this filter.</div>
-              {:else}
-                  {#each pairedFiltered.peripheral as preset (preset.id)}
-                    <button
-                      type="button"
-                      class="display-preset-card"
-                      aria-pressed={peripheralPresetId === preset.id}
-                      disabled={!isDisplayPresetAvailable(preset)}
-                      onclick={() => selectPreset(preset)}
-                    >
-                      <div class="display-preset-title-row">
-                        <span class="display-preset-title">{preset.label}</span>
-                        <div class="display-preset-badges">
-                          <span class="display-chip is-accent">{displayModeLabel(preset.mode)}</span>
-                          <span class="display-chip" class:is-warn={preset.flashWarning}>
-                            {formatFlashBytes(preset.estimatedFlashBytes)}{preset.flashWarning ? ' · High flash' : ''}
-                          </span>
-                          {#if !isDisplayPresetAvailable(preset)}
-                            <span class="display-chip is-warn">{preset.implemented === false ? 'Not implemented' : 'License pending'}</span>
-                          {/if}
-                          {#if preset.reflashRequired}
-                            <span class="display-chip is-warn">Reflash required</span>
-                          {/if}
-                        </div>
-                      </div>
-                      <span class="display-preset-meta">
-                        {preset.frameCount} {preset.frameCount === 1 ? 'frame' : 'frames'} · LVGL {preset.requiresLvgl} · <code>{preset.kconfigSymbol}</code>
-                      </span>
-                      <span class="display-preset-meta">{presetAttribution(preset)}</span>
-                    </button>
-                  {/each}
-              {/if}
-              </div>
-            </div>
+          <div class="display-tabs" role="tablist" aria-label="Filter display presets">
+            {#each DISPLAY_FILTER_TABS as tab, tabIndex}
+              <button
+                type="button"
+                role="tab"
+                id={`display-tab-${tab.id}`}
+                aria-controls="display-preset-tabpanel"
+                tabindex={activeFilter === tab.id ? 0 : -1}
+                class="display-tab"
+                aria-selected={activeFilter === tab.id}
+                onclick={() => { activeFilter = tab.id }}
+                onkeydown={e => handleTabKeydown(e, tabIndex)}
+              >
+                {tab.label}
+              </button>
+            {/each}
           </div>
 
-          <div class="display-preview-column">
-            <div class="display-stage-pair" aria-label="Paired display previews">
-              {#if previewedCentralStyle}
-                {#key previewedCentralStyle.id}
-                  <CentralStatusPreview style={previewedCentralStyle} rotationDeg={visualPreviewRotation} {inverted} {playing} />
-                {/key}
-              {:else}
+          <div class="display-body" id="display-preset-tabpanel" role="tabpanel" aria-labelledby={`display-tab-${activeFilter}`}>
+            <div class="display-presets-column">
+              {#if catalog && centralStyle}
+                {@const currentCatalog = catalog}
+                <section class="display-central-picker" aria-labelledby="central-status-title">
+                  <h3 id="central-status-title">Central status screen</h3>
+                  <div class="display-central-styles" role="group" aria-label="Central status style">
+                    {#each currentCatalog.centralStyles ?? [] as style (style.id)}
+                      {@const status = centralStyleAvailability(style)}
+                      {@const selected = centralStyle.id === style.id && !selectedCentral}
+                      <button
+                        type="button"
+                        class="display-central-style"
+                        aria-pressed={selected}
+                        disabled={status !== 'Available'}
+                        onclick={() => chooseCentralStyle(style.id)}
+                      >
+                        <span class="display-preset-title">{style.label}</span>
+                        <span class="display-preset-badges">
+                          <span class="display-chip" class:is-ok={status === 'Available'} class:is-warn={status !== 'Available'}>
+                            {status}
+                          </span>
+                          {#if selected}
+                            <span class="display-chip is-accent" aria-hidden="true">✓ Selected</span>
+                          {/if}
+                        </span>
+                      </button>
+                    {/each}
+                  </div>
+                  {#if centralStyle.usesWpm}
+                    <p class="display-preset-meta">WPM tracking uses extra RAM and can increase battery use.</p>
+                  {/if}
+                  {#each centralStyle.options as option (option.id)}
+                    {@render centralOption(option)}
+                  {/each}
+                  <fieldset class="display-central-addons">
+                    <legend class="display-role-heading">Add-ons</legend>
+                    {#each currentCatalog.centralAddons ?? [] as addon (addon.id)}
+                      {@const status = centralAddonAvailability(centralStyle, addon)}
+                      {@const enabled = status === 'Available' && centralStyleSelection.addonIds.includes(addon.id)}
+                      {@const descriptionId = addon.description ? `display-addon-desc-${addon.id}` : undefined}
+                      {@const companionNoticeId = addon.companionApp ? `display-addon-companion-${addon.id}` : undefined}
+                      {@const overlayNoteId = addon.id === 'rgb_control_overlay' ? rgbOverlayNoteId : undefined}
+                      <label class="display-central-addon">
+                        <input
+                          type="checkbox"
+                          checked={enabled}
+                          disabled={status !== 'Available'}
+                          aria-describedby={[descriptionId, companionNoticeId, overlayNoteId].filter(Boolean).join(' ') || undefined}
+                          onchange={() => {
+                            centralStyleSelection = toggleCentralAddon(currentCatalog, centralStyleSelection, addon.id)
+                            centralPresetId = null
+                          }}
+                        />
+                        {addon.id === 'hid_indicators' ? 'HID locks' : addon.id === 'raw_hid_telemetry' ? 'Raw HID host telemetry' : addon.label}
+                        <span class="display-chip" class:is-ok={status === 'Available'} class:is-warn={status !== 'Available'}>
+                          {status}
+                        </span>
+                      </label>
+                      {#if descriptionId}
+                        <p id={descriptionId} class="display-preset-meta">{addon.description}</p>
+                      {/if}
+                      {#if addon.companionApp}
+                        <p id={companionNoticeId} class="display-preset-meta">
+                          Host telemetry requires {addon.companionApp.name}. See <code>{addon.companionApp.docsPath}</code> in the firmware repository.
+                        </p>
+                      {/if}
+                      {#if overlayNoteId}
+                        <p id={overlayNoteId} class="display-preset-meta">
+                          Requires <code>CONFIG_ZMK_RGB_UNDERGLOW</code>. Wakes only on direct <code>&amp;rgb_ug</code>
+                          effect-cycle (<code>EFF</code>/<code>EFR</code>) and hue, saturation, or brightness step
+                          (<code>HUI</code>/<code>HUD</code>/<code>SAI</code>/<code>SAD</code>/<code>BRI</code>/<code>BRD</code>) bindings. Ignores
+                          <code>RGB_TOG</code>, <code>RGB_ON</code>, <code>RGB_OFF</code>, <code>RGB_SPI</code>,
+                          <code>RGB_SPD</code>, <code>RGB_COLOR_HSB</code>, auto-off, combos, hold-taps, macros, and ZMK Studio.
+                          Hides after the configured timeout.
+                        </p>
+                      {/if}
+                      {#if enabled}
+                        {#each addon.subOptions as option (option.id)}
+                          {@render centralOption(option)}
+                        {/each}
+                      {/if}
+                    {/each}
+                  </fieldset>
+                  {#if currentCatalog.centralStyles?.some(style => style.id === 'compact')}
+                    <p class="display-preset-meta">Compact reuses Modifiers and HID locks in its reserved slot.</p>
+                  {/if}
+                </section>
+              {/if}
+
+              <div class="display-role-section" aria-label="Central presets">
+                <div class="display-role-heading">Central presets</div>
+                <div class="display-preset-list">
+                  <button
+                    type="button"
+                    class="display-preset-card"
+                    data-role-none="central"
+                    aria-pressed={centralPresetId === null}
+                    onclick={() => clearRole('central')}
+                  >
+                    <div class="display-preset-title-row">
+                      <span class="display-preset-title">No change (keep current)</span>
+                    </div>
+                  </button>
+                {#if pairedFiltered.central.length === 0}
+                  <div class="display-empty-note">No central presets match this filter.</div>
+                {:else}
+                    {#each pairedFiltered.central as preset (preset.id)}
+                      <button
+                        type="button"
+                        class="display-preset-card"
+                        aria-pressed={centralPresetId === preset.id}
+                        disabled={!isDisplayPresetAvailable(preset)}
+                        onclick={() => selectPreset(preset)}
+                      >
+                        <div class="display-preset-title-row">
+                          <span class="display-preset-title">{preset.label}</span>
+                          <div class="display-preset-badges">
+                            <span class="display-chip is-accent">{displayModeLabel(preset.mode)}</span>
+                            <span class="display-chip" class:is-warn={preset.flashWarning}>
+                              {formatFlashBytes(preset.estimatedFlashBytes)}{preset.flashWarning ? ' · High flash' : ''}
+                            </span>
+                            {#if !isDisplayPresetAvailable(preset)}
+                              <span class="display-chip is-warn">{preset.implemented === false ? 'Not implemented' : 'License pending'}</span>
+                            {/if}
+                            {#if preset.reflashRequired}
+                              <span class="display-chip is-warn">Reflash required</span>
+                            {/if}
+                          </div>
+                        </div>
+                        <span class="display-preset-meta">
+                          {preset.frameCount} {preset.frameCount === 1 ? 'frame' : 'frames'} · LVGL {preset.requiresLvgl} · <code>{preset.kconfigSymbol}</code>
+                        </span>
+                        <span class="display-preset-meta">{presetAttribution(preset)}</span>
+                      </button>
+                    {/each}
+                {/if}
+                </div>
+              </div>
+
+              <div class="display-role-section" aria-label="Peripheral presets">
+                <div class="display-role-heading">Peripheral presets</div>
+                <div class="display-preset-list">
+                  <button
+                    type="button"
+                    class="display-preset-card"
+                    data-role-none="peripheral"
+                    aria-pressed={peripheralPresetId === null}
+                    onclick={() => clearRole('peripheral')}
+                  >
+                    <div class="display-preset-title-row">
+                      <span class="display-preset-title">No change (keep current)</span>
+                    </div>
+                  </button>
+                {#if pairedFiltered.peripheral.length === 0}
+                  <div class="display-empty-note">No peripheral presets match this filter.</div>
+                {:else}
+                    {#each pairedFiltered.peripheral as preset (preset.id)}
+                      <button
+                        type="button"
+                        class="display-preset-card"
+                        aria-pressed={peripheralPresetId === preset.id}
+                        disabled={!isDisplayPresetAvailable(preset)}
+                        onclick={() => selectPreset(preset)}
+                      >
+                        <div class="display-preset-title-row">
+                          <span class="display-preset-title">{preset.label}</span>
+                          <div class="display-preset-badges">
+                            <span class="display-chip is-accent">{displayModeLabel(preset.mode)}</span>
+                            <span class="display-chip" class:is-warn={preset.flashWarning}>
+                              {formatFlashBytes(preset.estimatedFlashBytes)}{preset.flashWarning ? ' · High flash' : ''}
+                            </span>
+                            {#if !isDisplayPresetAvailable(preset)}
+                              <span class="display-chip is-warn">{preset.implemented === false ? 'Not implemented' : 'License pending'}</span>
+                            {/if}
+                            {#if preset.reflashRequired}
+                              <span class="display-chip is-warn">Reflash required</span>
+                            {/if}
+                          </div>
+                        </div>
+                        <span class="display-preset-meta">
+                          {preset.frameCount} {preset.frameCount === 1 ? 'frame' : 'frames'} · LVGL {preset.requiresLvgl} · <code>{preset.kconfigSymbol}</code>
+                        </span>
+                        <span class="display-preset-meta">{presetAttribution(preset)}</span>
+                      </button>
+                    {/each}
+                {/if}
+                </div>
+              </div>
+            </div>
+
+            <div class="display-preview-column">
+              <div class="display-stage-pair" aria-label="Paired display previews">
+                {#if previewedCentralStyle}
+                  {#key previewedCentralStyle.id}
+                    <CentralStatusPreview style={previewedCentralStyle} rotationDeg={visualPreviewRotation} {inverted} {playing} />
+                  {/key}
+                {:else}
+                  <SharpMipPreview
+                    role="central"
+                    preset={selectedCentral}
+                    orientation="portrait"
+                    inverted={Boolean(selectedCentral?.supportsInvert && inverted)}
+                    rotationDeg={visualPreviewRotation}
+                    firmwareRotationDeg={previewRotation}
+                    {hasRotationBaseline}
+                    durationMs={centralPreviewDurationMs}
+                    {playing}
+                  />
+                {/if}
                 <SharpMipPreview
-                  role="central"
-                  preset={selectedCentral}
+                  role="peripheral"
+                  preset={selectedPeripheral}
                   orientation="portrait"
-                  inverted={Boolean(selectedCentral?.supportsInvert && inverted)}
+                  inverted={Boolean(selectedPeripheral?.supportsInvert && inverted)}
                   rotationDeg={visualPreviewRotation}
                   firmwareRotationDeg={previewRotation}
                   {hasRotationBaseline}
-                  durationMs={centralPreviewDurationMs}
+                  durationMs={peripheralPreviewDurationMs}
                   {playing}
                 />
-              {/if}
-              <SharpMipPreview
-                role="peripheral"
-                preset={selectedPeripheral}
-                orientation="portrait"
-                inverted={Boolean(selectedPeripheral?.supportsInvert && inverted)}
-                rotationDeg={visualPreviewRotation}
-                firmwareRotationDeg={previewRotation}
-                {hasRotationBaseline}
-                durationMs={peripheralPreviewDurationMs}
-                {playing}
-              />
-            </div>
+              </div>
 
-            <div class="display-controls" aria-label="Preview controls">
-              <Button
-                variant="outline"
-                aria-label={playing ? 'Pause preview' : 'Play preview'}
-                onclick={() => { playing = !playing }}
-              >
-                {playing ? 'Pause' : 'Play'}
-              </Button>
-              <Button
-                variant="outline"
-                aria-pressed={canInvert ? inverted : false}
-                disabled={!canInvert}
-                onclick={() => { inverted = !inverted; touchedInverted = true }}
-              >
-                Dark background
-              </Button>
-              <Button
-                variant="outline"
-                aria-label="Rotate 180°"
-                aria-pressed={canRotate180 ? rotate180 : false}
-                disabled={!canRotate180}
-                onclick={() => { rotate180 = !rotate180 }}
-              >
-                180°
-              </Button>
-              {#if supportsDuration}
-                <label class="display-duration-field">
-                  Total duration (ms)
-                  <input
-                    type="text"
-                    inputmode="numeric"
-                    aria-label="Total duration (ms)"
-                    bind:value={durationMsText}
-                  />
-                </label>
-              {/if}
-            </div>
-
-            {#if reducedMotion}
-              <p class="display-reflash-notice">Reduced motion is active; previews start paused.</p>
-            {/if}
-            {#if durationInputInvalid}
-              <p role="alert">Total duration must be an integer between 300 and 600000 ms.</p>
-            {/if}
-
-            <div class="display-diff-box" aria-label="Staged Kconfig diff section">
-              <div class="display-diff-header">
-                <h3>{sandbox || previewOnly || centralPreview?.config || !previewConfig ? 'Kconfig preview' : 'Staged Kconfig diff'}</h3>
-                {#if hasAnyReflash}
-                  <span class="display-chip is-warn">Reflash required</span>
+              <div class="display-controls" aria-label="Preview controls">
+                <Button
+                  variant="outline"
+                  aria-label={playing ? 'Pause preview' : 'Play preview'}
+                  onclick={() => { playing = !playing }}
+                >
+                  {playing ? 'Pause' : 'Play'}
+                </Button>
+                <Button
+                  variant="outline"
+                  aria-pressed={canInvert ? inverted : false}
+                  disabled={!canInvert}
+                  onclick={() => { inverted = !inverted; touchedInverted = true }}
+                >
+                  Dark background
+                </Button>
+                <Button
+                  variant="outline"
+                  aria-label="Rotate 180°"
+                  aria-pressed={canRotate180 ? rotate180 : false}
+                  disabled={!canRotate180}
+                  onclick={() => { rotate180 = !rotate180 }}
+                >
+                  180°
+                </Button>
+                {#if supportsDuration}
+                  <label class="display-duration-field">
+                    Total duration (ms)
+                    <input
+                      type="text"
+                      inputmode="numeric"
+                      aria-label="Total duration (ms)"
+                      bind:value={durationMsText}
+                    />
+                  </label>
                 {/if}
               </div>
-              <pre class="display-diff-pre" aria-label="Staged Kconfig diff">{#if diffLines.length}{#each diffLines as line}<span
-                      class="display-diff-line"
-                      class:is-add={line.kind === 'add'}
-                      class:is-remove={line.kind === 'remove'}
-                    >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}{:else}Select a preset to preview Kconfig changes.{/if}</pre>
-              {#if centralPreview?.error}
-                <p role="alert">{centralPreview.error}</p>
-              {:else if centralPreview?.config}
-                <p class="display-reflash-notice">Apply central style and add-on changes directly in the firmware <code>.conf</code> file.</p>
+
+              {#if reducedMotion}
+                <p class="display-reflash-notice">Reduced motion is active; previews start paused.</p>
               {/if}
-              {#if canInvert && !canInvertPresets}
-                <p class="display-reflash-notice">Apply central screen polarity changes directly in the firmware <code>.conf</code> file using <code>{invertedChange === undefined ? invertedSymbol : `${invertedSymbol}=${invertedChange ? 'y' : 'n'}`}</code>.</p>
+              {#if durationInputInvalid}
+                <p role="alert">Total duration must be an integer between 300 and 600000 ms.</p>
               {/if}
-              <p class="display-reflash-notice">{sandbox || previewOnly
-                ? 'Preview only. Staging requires a GitHub keymap with a matching .conf file.'
-                : DISPLAY_REFLASH_NOTICE}</p>
+
+              <div class="display-diff-box" aria-label="Staged Kconfig diff section">
+                <div class="display-diff-header">
+                  <h3>{sandbox || previewOnly || centralPreview?.config || !previewConfig ? 'Kconfig preview' : 'Staged Kconfig diff'}</h3>
+                  {#if hasAnyReflash}
+                    <span class="display-chip is-warn">Reflash required</span>
+                  {/if}
+                </div>
+                <pre class="display-diff-pre" aria-label="Staged Kconfig diff">{#if diffLines.length}{#each diffLines as line}<span
+                        class="display-diff-line"
+                        class:is-add={line.kind === 'add'}
+                        class:is-remove={line.kind === 'remove'}
+                      >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}{:else}Select a preset to preview Kconfig changes.{/if}</pre>
+                {#if centralPreview?.error}
+                  <p role="alert">{centralPreview.error}</p>
+                {:else if centralPreview?.config}
+                  <p class="display-reflash-notice">Apply central style and add-on changes directly in the firmware <code>.conf</code> file.</p>
+                {/if}
+                {#if canInvert && !canInvertPresets}
+                  <p class="display-reflash-notice">Apply central screen polarity changes directly in the firmware <code>.conf</code> file using <code>{invertedChange === undefined ? invertedSymbol : `${invertedSymbol}=${invertedChange ? 'y' : 'n'}`}</code>.</p>
+                {/if}
+                <p class="display-reflash-notice">{sandbox || previewOnly
+                  ? 'Preview only. Staging requires a GitHub keymap with a matching .conf file.'
+                  : DISPLAY_REFLASH_NOTICE}</p>
+              </div>
             </div>
           </div>
-        </div>
-      {/if}
+        {/if}
 
-      {#if stageBlocker || stageError}
-        <p role="alert">{stageBlocker || stageError}</p>
-      {/if}
-      {#if unstagedChanges}
-        <p role="status">Unstaged changes. Stage again to update the display config.</p>
-      {:else if stagedResult}
-        <div role="status" aria-label="Display config staged">
-          <p>Display config staged ({stagedResult.lines.length} Kconfig entries). {stagedResult.notice}</p>
-        </div>
-      {/if}
+        {#if stageBlocker || stageError}
+          <p role="alert">{stageBlocker || stageError}</p>
+        {/if}
+        {#if unstagedChanges}
+          <p role="status">Unstaged changes. Stage again to update the display config.</p>
+        {:else if stagedResult}
+          <div role="status" aria-label="Display config staged">
+            <p>Display config staged ({stagedResult.lines.length} Kconfig entries). {stagedResult.notice}</p>
+          </div>
+        {/if}
+      </div>
 
       <div class="display-footer">
         <div class="display-header-meta">

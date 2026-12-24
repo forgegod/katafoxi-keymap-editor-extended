@@ -1118,6 +1118,21 @@ describe('Key click editor', () => {
     expect(stackRows()[0].querySelector('.zmk-row')?.textContent?.trim()).toBe('&bt CLR')
   })
 
+  it.each([false, true])('renders momentary layer badges in the stack with raw base mode %s', layer0Raw => {
+    const layerBindings = ['&mo 1', '&mo 2', '&trans'].map(parseKeyBinding)
+    editor.draftKeymap = {
+      layer_names: ['Base', 'Lower', 'Raise'],
+      layers: layerBindings.map(binding => [binding])
+    }
+    open({ layerBindings, layerView: { shown: [0, 1], layer0Raw } })
+
+    for (const [layer, target] of [[0, 1], [1, 2]]) {
+      const row = stackRows().find(button => button.dataset.layer === String(layer))
+      expect(row?.getAttribute('aria-label')).toBe(`&mo ${target}, layer ${layer}`)
+      expect(row?.querySelector('.zmk-row .code')?.textContent).toBe(`L${target}`)
+    }
+  })
+
   it('highlights layer activators when hovering a stacked layer row', () => {
     open({
       layerBindings: [

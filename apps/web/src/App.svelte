@@ -564,6 +564,8 @@
     min-height: 0;
     overflow: auto;
     scroll-padding-block: 6px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) var(--stage-bg);
     padding: 6px 8px 4px;
     background: var(--stage-bg);
   }
@@ -624,16 +626,24 @@
     box-shadow: 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent);
   }
 
-  @media (min-width: 72rem) {
+  @media (min-width: 75rem) {
     .chrome-lane.loaded {
-      display: grid;
-      grid-template-columns: minmax(0, auto) auto minmax(0, auto);
+      column-gap: 6px;
+      padding-inline: 6px;
+    }
+
+    .chrome-lane.loaded .chrome-group {
+      column-gap: 4px;
     }
 
     .chrome-lane :global(.legend-view),
     .chrome-host {
-      padding-inline-start: 10px;
+      padding-inline-start: 6px;
       border-inline-start: 1px solid var(--border-soft);
+    }
+
+    .chrome-lane.loaded :global(.ui-btn:not([data-variant='icon'])) {
+      padding-inline: 6px;
     }
   }
 
@@ -697,12 +707,6 @@
     flex-shrink: 0;
   }
 
-  /* Use the theme's success ink as the solid publish fill. */
-  .chrome-lane :global([data-variant='publish']) {
-    --selection: var(--ok);
-    --ok-fill-strong: var(--ok-strong);
-  }
-
   .chrome-source {
     align-items: flex-end;
   }
@@ -735,6 +739,19 @@
   .board-stack :global(.keyboard-root) {
     min-width: 0;
     min-height: 0;
+  }
+
+  @media (max-width: 24rem) {
+    /* Keep the width measured by the board fitter inside a local scrollport. */
+    .board-stack :global(.keyboard-column) {
+      overflow-x: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-strong) var(--stage-bg);
+    }
+
+    .board-stack :global(.keyboard-stage) {
+      min-width: 38rem;
+    }
   }
 
   .host-legend-wrap {
@@ -803,6 +820,5 @@
 
   .app-release {
     font-variant-numeric: tabular-nums;
-    opacity: 0.8;
   }
 </style>

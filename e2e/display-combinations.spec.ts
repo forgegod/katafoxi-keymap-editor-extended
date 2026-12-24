@@ -2,6 +2,59 @@ import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import { clickAndDownload, openSource, skipCoachAndOpenEditor } from './helpers'
 
+for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
+  test(`Display gallery scrolls with persistent actions at ${viewport.width}×${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await skipCoachAndOpenEditor(page)
+    const launcher = page.getByRole('button', { name: 'Displays', exact: true })
+    await launcher.click()
+    const panel = page.getByRole('dialog', { name: 'Display combinations' })
+    const cancel = panel.getByRole('button', { name: 'Cancel', exact: true })
+    const stage = panel.getByRole('button', { name: 'Stage display config' })
+    await expect(cancel).toBeInViewport({ ratio: 1 })
+    await expect(stage).toBeInViewport({ ratio: 1 })
+    await expect(cancel).toBeEnabled()
+
+    const gallery = panel.locator('.display-gallery')
+    expect(await gallery.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
+    await expect(gallery).not.toHaveCSS('scrollbar-color', 'auto')
+    const styles = panel.getByRole('group', { name: 'Central status style' })
+    const selected = styles.getByRole('button', { pressed: true })
+    await expect(selected.getByText('✓ Selected', { exact: true })).toBeVisible()
+    await styles.getByRole('button', { name: 'Compact Available' }).click()
+    await expect(styles.getByRole('button', { name: 'Compact Available', pressed: true })
+      .getByText('✓ Selected', { exact: true })).toBeVisible()
+
+    const overlay = panel.getByRole('checkbox', { name: /^RGB Control Overlay/ })
+    await overlay.check()
+    const overlayNote = panel.getByText(/Hides after the configured timeout/)
+    await overlayNote.scrollIntoViewIfNeeded()
+    await expect(overlayNote).toBeInViewport({ ratio: 1 })
+
+    const caption = panel.locator('.mip-preview[data-role="peripheral"] .mip-caption-label')
+    await expect(caption).toHaveText('Balloon / Mountain (Random boot)')
+    await caption.scrollIntoViewIfNeeded()
+    await expect(caption).toBeInViewport({ ratio: 1 })
+    await expect(caption).toHaveCSS('white-space', 'normal')
+    await expect(caption).toHaveCSS('text-overflow', 'clip')
+    expect(await caption.evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const box = el.getBoundingClientRect()
+      const lines = [...range.getClientRects()]
+      return lines.length > 1 && lines.every(line => line.left >= box.left && line.right <= box.right)
+    })).toBe(true)
+    expect(await gallery.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await expect(cancel).toBeInViewport({ ratio: 1 })
+    await expect(stage).toBeInViewport({ ratio: 1 })
+    if (viewport.width === 360) await cancel.click()
+    else await cancel.press('Enter')
+    await expect(panel).toBeHidden()
+    await expect(launcher).toBeFocused()
+  })
+}
+
 test('Start previews and exports Sharp MiP settings without putting displays on the keyboard', async ({ page, context }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await skipCoachAndOpenEditor(page)

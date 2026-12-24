@@ -347,6 +347,29 @@
   margin: 0;
 }
 
+.key .layer-slot[aria-label^='&mo '] .zmk-row .code {
+  background-color: var(--surface);
+  color: var(--text);
+  font-size: max(11px, 1em);
+  font-weight: 700;
+  padding-inline: 3px;
+}
+
+.key .layer-slot[aria-label^='&mo '] .zmk-row.zmk-raw {
+  opacity: 1;
+}
+
+@media (max-width: 24rem) {
+  .key .layer-slot[aria-label^='&mo '] {
+    container-type: size;
+  }
+
+  .key .layer-slot[aria-label^='&mo '] .zmk-row .code {
+    /* Allow for board scaling while keeping the badge inside short layer rows. */
+    font-size: clamp(11px, 100cqh, 20px);
+  }
+}
+
 .key .zmk-row .code.keypad {
   background: var(--keypad-wash);
   padding: 0 3px;

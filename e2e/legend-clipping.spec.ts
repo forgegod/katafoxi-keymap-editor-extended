@@ -75,6 +75,39 @@ async function expectReachable(control: Locator, hasText = true) {
   }), 'Exposed control must be painted and hit-testable').toBe(true)
 }
 
+async function textContrast(sample: Locator) {
+  return sample.evaluate(element => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const ctx = canvas.getContext('2d')!
+    const styles: CSSStyleDeclaration[] = []
+    for (let layer: Element | null = element; layer; layer = layer.parentElement) {
+      styles.unshift(getComputedStyle(layer))
+    }
+
+    const paint = (color: string) => {
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 1, 1)
+    }
+    const luminance = () => {
+      const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, channel => {
+        const srgb = channel / 255
+        return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    styles.forEach(style => paint(style.backgroundColor))
+    const background = luminance()
+    paint(getComputedStyle(element).color)
+    const foreground = luminance()
+    return {
+      ratio: (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05),
+      opaque: styles.every(style => style.opacity === '1')
+    }
+  })
+}
+
 for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 }]) {
   test(`Clipboard source menu stays fully exposed after switching from Demo · ${viewport.width}x${viewport.height}`, async ({ page }) => {
     await page.setViewportSize(viewport)
@@ -120,6 +153,33 @@ for (const theme of ['light', 'dark'] as const) {
       await page.evaluate(() => document.fonts.ready)
       const legend = page.getByRole('region', { name: 'Layer', exact: true })
       await expect(page.locator('.chrome-lane')).toHaveCount(1)
+      if (viewport.width === 1280) {
+        const rows = await page.locator('.chrome-lane').evaluate(lane => {
+          const controls = Array.from(lane.querySelectorAll('.lane-label, button'))
+            .filter(control => control.checkVisibility())
+          return new Set(controls.map(control => Math.round(control.getBoundingClientRect().top + control.getBoundingClientRect().height / 2))).size
+        })
+        expect(rows, 'ZMKee, Undo/Redo, View and Host sit on one row').toBe(1)
+      }
+
+      const samples = [page.locator('.app-release')]
+      for (const layer of [1, 2]) {
+        const badge = page.getByRole('button', { name: `&mo ${layer}, layer 0`, exact: true }).locator('.code')
+        await expect(badge).toHaveText(`L${layer}`)
+        const renderedFontSize = await badge.evaluate(el => {
+          const canvas = el.closest('.keyboard-canvas')!
+          const scale = new DOMMatrix(getComputedStyle(canvas).transform).a
+          return parseFloat(getComputedStyle(el).fontSize) * scale
+        })
+        expect(renderedFontSize).toBeGreaterThanOrEqual(11)
+        samples.push(badge)
+      }
+      for (const sample of samples) {
+        const { ratio, opaque } = await textContrast(sample)
+        expect(opaque, 'Text contrast must account for opacity on the text and its ancestors').toBe(true)
+        expect(ratio, `Text contrast for ${await sample.innerText()}`).toBeGreaterThanOrEqual(4.5)
+      }
+
       await expect(page.locator('.site-intro .demo-status')).toHaveAttribute('title', /stay in this browser/)
       await expect(page.locator('.app-top').getByRole('region', { name: 'Layer', exact: true })).toHaveCount(1)
       await expect(page.locator('.board-stack').getByRole('region', { name: 'Layer', exact: true })).toHaveCount(0)
@@ -156,6 +216,16 @@ for (const theme of ['light', 'dark'] as const) {
       const fold = legend.getByRole('button', { name: 'Fold table & actions' })
       await expect(fold).toHaveAttribute('aria-expanded', 'true')
       const table = legend.locator('table')
+      const actions = legend.getByRole('region', { name: 'Layer actions & rules' })
+      if (viewport.width === 360) {
+        // Check the unfold result before Playwright scrolls to any table controls.
+        await expect(table.getByRole('columnheader', { name: 'Layer', exact: true })).toBeInViewport({ ratio: 1 })
+        await expect(actions.getByRole('heading')).toBeInViewport({ ratio: 1 })
+        await expect(actions.getByRole('button', { name: /^Rename layer / }).first()).toBeInViewport({ ratio: 1 })
+        const appTop = page.locator('.app-top')
+        expect(await appTop.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+        await expect(appTop).not.toHaveCSS('scrollbar-color', 'auto')
+      }
       await expect(table).toHaveCSS('table-layout', 'fixed')
       const widths = () => table.locator('thead th').evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width))
       const columnsBefore = await widths()
@@ -191,7 +261,6 @@ for (const theme of ['light', 'dark'] as const) {
       expect(alignment.length).toBeGreaterThan(1)
       expect(alignment.every(Boolean)).toBe(true)
       expect(await widths()).toEqual(columnsBefore)
-      const actions = legend.getByRole('region', { name: 'Layer actions & rules' })
       const tableRect = (await table.boundingBox())!
       const actionsRect = (await actions.boundingBox())!
       if (viewport.width >= 1152) expect(actionsRect.x).toBeGreaterThanOrEqual(tableRect.x + tableRect.width)
@@ -206,6 +275,14 @@ for (const theme of ['light', 'dark'] as const) {
       await page.screenshot({ path: info.outputPath('legend-expanded.png') })
       await fold.click()
       await expect(table).toHaveCount(0)
+      if (viewport.width === 360) {
+        const scroller = page.locator('.keyboard-column')
+        expect(await scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0)
+        await samples[2].scrollIntoViewIfNeeded()
+        await expect(samples[2]).toBeInViewport({ ratio: 1 })
+        expect(await scroller.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
+      }
     })
 
     test(`second-language legend menus are reachable · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }, info) => {

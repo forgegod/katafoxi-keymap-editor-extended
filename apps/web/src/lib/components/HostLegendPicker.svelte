@@ -44,6 +44,7 @@
   let { forceOpen = false }: Props = $props()
 
   let unfolded = $state(false)
+  let detailsEl: HTMLDivElement | undefined
   let openProfile = $state<HostLanguageId | null>(null)
   let pickingNew = $state(false)
   let pickingFor = $state<HostLanguageId | null>(null)
@@ -318,10 +319,18 @@
     editingWhen = false
   }
 
-  function toggleDetails() {
+  async function toggleDetails() {
     if (forceOpen) return
     unfolded = !unfolded
-    if (unfolded) return
+    if (unfolded) {
+      await tick()
+      const scrollport = detailsEl?.closest('.app-top')
+      if (open && detailsEl && scrollport &&
+        detailsEl.getBoundingClientRect().bottom > scrollport.getBoundingClientRect().bottom) {
+        detailsEl.scrollIntoView({ block: 'start', inline: 'nearest' })
+      }
+      return
+    }
     dismissStripChrome()
     cancelRename(false)
     cancelDrag()
@@ -374,7 +383,7 @@
     >{open ? 'Fold table & actions' : 'Unfold table & actions'}</Button>
   </div>
 
-  <div id="layer-details-area" hidden={!open}>
+  <div id="layer-details-area" bind:this={detailsEl} hidden={!open}>
     {#if open}
       <div class="legend-main" data-tour="legend-main">
         <HostAssemblyBar />
