@@ -1,7 +1,8 @@
+import type { ParsedKeymap } from '@keymap-editor/keymap-core'
 import { displayConfigFromInfo } from './display-combinations'
 import * as config from './config'
 
-export function loadKeymap() {
+export function loadKeymap(): Promise<ParsedKeymap> {
   return fetch(`${config.apiBaseUrl}/keymap`).then(response => {
     if (!response.ok) {
       throw new Error(`Failed to load keymap (${response.status})`)
@@ -24,5 +25,5 @@ export async function reloadLocalKeyboard() {
   const [layout, keymap] = await Promise.all([loadLayout(), loadKeymap()])
   return Array.isArray(layout)
     ? { layout, keymap }
-    : { layout: layout.layout, keymap, displayConfig: displayConfigFromInfo(layout.info) ?? undefined }
+    : { layout: layout.layout, keymap, info: layout.info, displayConfig: displayConfigFromInfo(layout.info) ?? undefined }
 }

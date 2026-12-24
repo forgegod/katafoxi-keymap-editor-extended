@@ -1,37 +1,35 @@
 <script lang="ts">
   import { flushSync, onDestroy } from 'svelte'
   import {
+    effectiveShownLayers,
     encodeKeyBinding,
     getBehaviorCatalog,
     getKeycodeCatalog,
-    keycapLegend,
     mergeHoldTapCatalog,
-    type KeyBindingNode
+    type LayerView,
+    type ParsedKeymap
   } from '@keymap-editor/keymap-core'
   import { getDefinitionsContext, getSearchContext } from '../../context'
   import { editor } from '../../editor.svelte.js'
   import { createKeyEditSession } from '../../key-edit-session.svelte'
+  import { layerToneStyle } from '../../layer-tone'
+  import { deriveSensorMetadata, sensorSlotCount } from '../../sensor-metadata'
   import KeyEditorHost from '../KeyEditorHost.svelte'
+
+  let { keymap, layerView }: { keymap: ParsedKeymap; layerView?: LayerView } = $props()
 
   const definitionsBox = getDefinitionsContext()
   const searchBox = getSearchContext()
 
-  const rows = $derived(editor.draftKeymap?.sensorBindings ?? [])
-  const visible = $derived(rows.some(row => row.length > 0))
+  const rows = $derived(keymap.sensorBindings ?? [])
+  const shownLayers = $derived(effectiveShownLayers(layerView ?? editor.layerView, keymap.layers.length))
+  const sensorCount = $derived(sensorSlotCount(keymap))
+  const sensors = $derived(editor.sensorMetadata.length === sensorCount
+    ? editor.sensorMetadata
+    : deriveSensorMetadata(sensorCount))
+  const headingId = $props.id()
   let editing = $state<{ layer: number; index: number } | null>(null)
 
-  /** Same preview as a legend-row hover. At rest the strip shows the base layer. */
-  const layerIndex = $derived.by(() => {
-    const hover = editor.legendHover
-    const index =
-      hover?.kind === 'layer'
-        ? hover.layer
-        : hover?.kind === 'layers' && hover.source != null
-          ? hover.source
-          : 0
-    return index >= 0 && index < rows.length ? index : 0
-  })
-  const turns = $derived(rows[layerIndex] ?? [])
   const activeBinding = $derived(
     editing ? rows[editing.layer]?.[editing.index] ?? null : null
   )
@@ -77,27 +75,35 @@
     }
   })
 
-  function glyph(code: string | number | undefined): string {
-    if (code == null || code === '') return '—'
-    const row = getKeycodeCatalog().byCode[String(code)]
-    return keycapLegend(code, row?.symbol)
-  }
   onDestroy(editor.registerLayerOperationGuard(() =>
     editing || session.editing || Object.keys(session.draftByRow).length ? 'encoder binding' : null
   ))
 
-  function turnTitle(binding: KeyBindingNode): string {
-    try {
-      return encodeKeyBinding(binding)
-    } catch {
-      return String(binding.value)
+  function isHighlighted(layer: number): boolean {
+    const hover = editor.legendHover
+    return hover?.kind === 'layer' ? hover.layer === layer
+      : hover?.kind === 'layers' && (hover.source === layer || hover.layers.includes(layer))
+  }
+
+  function highlightLayer(layer: number) {
+    editor.setLegendHover({ kind: 'layer', layer })
+  }
+
+  function clearLayer(layer: number) {
+    if (editor.legendHover?.kind === 'layer' && editor.legendHover.layer === layer) {
+      editor.setLegendHover(null)
     }
   }
 
-  function openTurn(index: number, slot: number) {
-    const binding = turns[index]
-    if (!binding || binding.params.length === 0) return
-    editing = { layer: layerIndex, index }
+  const directions = [
+    { short: 'CW', name: 'Clockwise' },
+    { short: 'CCW', name: 'Counter-clockwise' }
+  ]
+
+  function openTurn(layer: number, index: number, slot: number) {
+    if (rows[layer]?.[index]?.params.length !== 2) return
+    highlightLayer(layer)
+    editing = { layer, index }
     flushSync()
     session.openEditor(slot, 0)
   }
@@ -108,55 +114,69 @@
   }
 </script>
 
-{#if visible}
-  <div class="encoder-bar" aria-label="Encoders">
-    {#if turns.length === 0}
-      <p class="encoder-empty">No encoder on this layer.</p>
-    {:else}
-      <div class="encoder-row">
-        <!-- Index key: sensor-binding slots are positional; no stable encoder id in the keymap. -->
-        {#each turns as binding, index (index)}
-          {@const cw = binding.params[0]}
-          {@const ccw = binding.params[1]}
-          <div
-            class="encoder"
-            data-encoder={index}
-            title={turnTitle(binding)}
-            aria-label={turns.length === 1 ? 'Encoder' : `Encoder ${index + 1}`}
-          >
-            {#if cw}
-              <button
-                type="button"
-                class="encoder-turn"
-                data-encoder-turn="cw"
-                aria-label={`Clockwise ${glyph(cw.value)}`}
-                onclick={() => openTurn(index, 1)}
-              >
-                <span class="encoder-dir" aria-hidden="true">↻</span>
-                <span class="encoder-glyph">{glyph(cw.value)}</span>
-              </button>
-            {/if}
-            <span class="encoder-knob" aria-hidden="true"></span>
-            {#if ccw}
-              <button
-                type="button"
-                class="encoder-turn"
-                data-encoder-turn="ccw"
-                aria-label={`Counter-clockwise ${glyph(ccw.value)}`}
-                onclick={() => openTurn(index, 2)}
-              >
-                <span class="encoder-glyph">{glyph(ccw.value)}</span>
-                <span class="encoder-dir" aria-hidden="true">↺</span>
-              </button>
-            {:else if !cw}
-              <span class="encoder-code">{binding.value}</span>
-            {/if}
-          </div>
-        {/each}
-      </div>
-    {/if}
+<section class="encoder-bar" aria-labelledby={headingId}>
+  <h2 id={headingId}>Sensor bindings</h2>
+  <div class="sensor-cards" style:--dock-width={`${sensors.length * 244}px`}>
+    {#each sensors as { sensorIndex, label, side, rotary } (sensorIndex)}
+      <article class="sensor-card" data-encoder={sensorIndex} data-side={side}>
+        <h3>
+          {#if rotary}
+            <svg class="rotary-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <path d="M12.5 5.5a5 5 0 1 0 .4 4.5M13 2v4H9M8 5.5V8l2 1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          {/if}
+          <span>{label}</span>
+        </h3>
+        <div class="sensor-rows">
+          {#each shownLayers as layer (layer)}
+            {@const binding = rows[layer]?.[sensorIndex]}
+            {@const layerName = keymap.layer_names?.[layer] || `Layer ${layer}`}
+            <div
+              class="sensor-row"
+              role="group"
+              aria-label={`Layer ${layer}, ${layerName}`}
+              class:highlighted={isHighlighted(layer)}
+              data-layer={layer}
+              style={layerToneStyle(layer)}
+              onmouseenter={() => highlightLayer(layer)}
+              onmouseleave={() => clearLayer(layer)}
+            >
+              <div class="sensor-summary">
+                <span class="layer-tag" title={layerName}>L{layer}</span>
+                {#if binding}
+                  <code>{binding.params.length === 2 ? binding.value : encodeKeyBinding(binding)}</code>
+                {:else}
+                  <span class="sensor-empty">— no binding on {layerName}</span>
+                {/if}
+              </div>
+              {#if binding?.params.length === 2}
+                <div class="turns">
+                  {#each directions as direction, index (direction.short)}
+                    {@const param = encodeKeyBinding({ value: '', params: [binding.params[index]] })}
+                    <button
+                      type="button"
+                      class="turn-btn"
+                      data-encoder-turn={direction.short.toLowerCase()}
+                      aria-label={`${direction.short} ${param} (${direction.name}), ${label}, layer ${layer}`}
+                      onfocus={() => highlightLayer(layer)}
+                      onblur={() => clearLayer(layer)}
+                      onclick={() => openTurn(layer, sensorIndex, index + 1)}
+                    >
+                      <span class="turn-direction">{direction.short}</span>
+                      <code>{param}</code>
+                    </button>
+                  {/each}
+                </div>
+              {:else if binding?.params.length === 0}
+                <span class="sensor-hint">0 args · Behaviors</span>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      </article>
+    {/each}
   </div>
-{/if}
+</section>
 
 <KeyEditorHost
   open={!!(session.editing && session.canEdit && session.activeSlot)}
@@ -187,73 +207,133 @@
 <style>
   .encoder-bar {
     flex: none;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 12px;
-    width: 100%;
-    box-sizing: border-box;
-    /* Match the filled turn-row height so layer hover does not shift the board. */
-    min-height: 28px;
-    padding: 2px 8px 6px;
+    padding: 0 8px 5px;
+    color: var(--text);
+    font-size: var(--font-xs);
+    line-height: 1.1;
   }
 
-  .encoder-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
+  h2 {
+    margin: 0 0 4px;
+    font-size: var(--font-sm);
+    text-align: center;
+  }
+
+  .sensor-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
     gap: 8px;
-    min-height: 20px;
+    max-width: var(--dock-width);
+    margin-inline: auto;
   }
 
-  .encoder {
-    display: inline-flex;
+  .sensor-card {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 5px;
+    border: 1px solid var(--border-soft);
+    border-radius: 8px;
+    background: var(--key-face);
+    overflow-wrap: anywhere;
+  }
+
+  h3 {
+    display: flex;
     align-items: center;
+    gap: 5px;
+    margin: 0;
+    padding-inline: 3px;
+    font-size: var(--font-sm);
+  }
+
+  .rotary-icon {
+    flex: none;
+  }
+
+  .sensor-rows {
+    flex: 1;
+    display: grid;
+    grid-auto-rows: 1fr;
+    gap: 3px;
+  }
+
+  .sensor-row {
+    display: grid;
+    align-content: center;
+    gap: 1px;
+    min-width: 0;
+    min-height: 44px;
+    box-sizing: border-box;
+    padding: 2px 4px;
+    border-inline-start: 3px solid var(--layer-tone);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--layer-tone) 4%, var(--key-face));
+  }
+
+  .sensor-row.highlighted {
+    background: color-mix(in srgb, var(--layer-tone) 7%, var(--key-face));
+    box-shadow: inset 0 0 0 1px var(--layer-tone);
+  }
+
+  .sensor-summary {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  code {
+    font-size: inherit;
+    min-width: 0;
+  }
+
+  .layer-tag {
+    color: var(--text);
+    font-weight: 650;
+  }
+
+  .turns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px;
   }
 
-  .encoder-turn {
-    display: inline-flex;
+  .turn-btn {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: center;
     align-items: center;
-    gap: 3px;
-    border: 0;
-    background: transparent;
+    justify-content: center;
+    gap: 0 4px;
+    min-width: 0;
+    min-height: 24px;
+    border: 1px solid color-mix(in srgb, var(--text) 20%, var(--border-strong));
+    border-radius: 4px;
+    background: var(--key-face);
     color: var(--text);
     font: inherit;
-    font-size: var(--font-sm, 12px);
-    line-height: 1.2;
+    overflow-wrap: anywhere;
     cursor: pointer;
-    padding: 2px 4px;
-    border-radius: 6px;
+    padding: 0 3px;
   }
 
-  .encoder-turn:hover {
-    background: color-mix(in srgb, var(--text) 8%, transparent);
+  .turn-btn:hover {
+    background: color-mix(in srgb, var(--text) 12%, var(--key-face));
   }
 
-  .encoder-dir {
-    opacity: 0.7;
+  .turn-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
-  .encoder-knob {
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    border: 2px solid color-mix(in srgb, var(--text) 55%, transparent);
-    box-sizing: border-box;
+  .turn-direction {
+    font-weight: 650;
   }
 
-  .encoder-empty,
-  .encoder-code {
-    margin: 0;
-    font-size: var(--font-sm, 12px);
-    line-height: 1.2;
-    opacity: 0.75;
-  }
-
-  .encoder-empty {
-    display: flex;
-    align-items: center;
-    min-height: 20px;
+  .sensor-empty,
+  .sensor-hint {
+    color: var(--text-muted);
   }
 </style>

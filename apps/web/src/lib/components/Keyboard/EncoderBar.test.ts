@@ -2,6 +2,7 @@ import { encodeKeyBinding, type KeyBindingNode, type ParsedKeymap } from '@keyma
 import { flushSync, mount, unmount } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editor } from '../../editor.svelte.js'
+import { deriveSensorMetadata } from '../../sensor-metadata'
 import Harness from './KeyboardHarness.svelte'
 
 // happy-dom comment nodes are not `instanceof Comment`. Svelte skips empty
@@ -60,16 +61,6 @@ function byRole(
   return match
 }
 
-function named(label: string, root: ParentNode = document): HTMLElement {
-  const match = [...root.querySelectorAll('[aria-label]')].find(
-    el => el.getAttribute('aria-label') === label
-  )
-  if (!(match instanceof HTMLElement)) {
-    throw new Error(`missing named control ${label}`)
-  }
-  return match
-}
-
 function keymapWithSensors(sensorBindings: KeyBindingNode[][]): ParsedKeymap {
   return {
     layer_names: ['Base', 'Raise', 'Adjust'],
@@ -81,6 +72,61 @@ function keymapWithSensors(sensorBindings: KeyBindingNode[][]): ParsedKeymap {
     sensorBindings
   }
 }
+
+describe('sensor metadata', () => {
+  it('sorts by explicit side without changing the firmware indexes', () => {
+    const info = {
+      sensors: [
+        { label: 'Right encoder', compatible: ['vendor,other', 'alps,ec11'] },
+        { label: 'Bright selector', compatible: 'vendor,alps,ec11' },
+        { label: 'Volume', ref: 'encoder_left' }
+      ]
+    }
+    expect(deriveSensorMetadata(3, info)).toEqual([
+      { sensorIndex: 2, label: 'Volume', side: 'left', rotary: false },
+      { sensorIndex: 1, label: 'Bright selector', side: 'neutral', rotary: false },
+      { sensorIndex: 0, label: 'Right encoder', side: 'right', rotary: true }
+    ])
+  })
+
+  it('uses matching discovery labels and requires an explicit compatible', () => {
+    expect(deriveSensorMetadata(2, { sensors: [{ label: 'Wrong count' }] }, {
+      sensorLabels: ['encoder_right', 'encoder_left']
+    })).toEqual([
+      { sensorIndex: 1, label: 'encoder_left', side: 'left', rotary: false },
+      { sensorIndex: 0, label: 'encoder_right', side: 'right', rotary: false }
+    ])
+    expect(deriveSensorMetadata(1, {
+      sensors: [{ label: 'left right rotary ec11', rotary: true }]
+    })).toEqual([
+      { sensorIndex: 0, label: 'left right rotary ec11', side: 'neutral', rotary: false }
+    ])
+  })
+
+  it('falls back to neutral slots for absent or mismatched metadata', () => {
+    const fallback = [
+      { sensorIndex: 0, label: 'Encoder 1', side: 'neutral', rotary: false },
+      { sensorIndex: 1, label: 'Encoder 2', side: 'neutral', rotary: false }
+    ]
+    expect(deriveSensorMetadata(2)).toEqual(fallback)
+    expect(deriveSensorMetadata(2, {
+      sensors: [{ label: 'Left', compatible: 'alps,ec11' }],
+      discovery: { sensorLabels: ['encoder_right'] }
+    })).toEqual(fallback)
+  })
+
+  it('replaces metadata on selection and clears it on reset', async () => {
+    const keymap = keymapWithSensors([[volPair('A', 'B')], [], []])
+    await editor.selectKeyboard({
+      source: 'clipboard', keymap, info: { discovery: { sensorLabels: ['right_encoder'] } }
+    })
+    expect(editor.sensorMetadata[0]).toMatchObject({ label: 'right_encoder', side: 'right' })
+    await editor.selectKeyboard({ source: 'demo', keymap })
+    expect(editor.sensorMetadata[0]).toMatchObject({ label: 'Encoder 1', side: 'neutral' })
+    editor.resetForTests()
+    expect(editor.sensorMetadata).toEqual([])
+  })
+})
 
 describe('EncoderBar', () => {
   let target: HTMLDivElement
@@ -147,7 +193,7 @@ describe('EncoderBar', () => {
 
   it('guards layer operations while an encoder turn is staged', () => {
     open([[volPair('C_VOL_UP', 'C_VOL_DN')], [], []])
-    byRole('button', 'Counter-clockwise 🔉').click()
+    byRole('button', /^CCW C_VOL_DN/).click()
     flushSync()
     expect(editor.layerOperationBlocker?.()).toMatch(/encoder binding/)
     byRole('button', 'Cancel', editDialog()).click()
@@ -155,12 +201,17 @@ describe('EncoderBar', () => {
     expect(editor.layerOperationBlocker?.()).toBeNull()
   })
 
-  it('updates the hovered layer turn when C_VOL_UP is applied', () => {
-    open([[volPair('C_VOL_UP', 'C_VOL_DN')], [], [volPair('C_MUTE', 'C_VOL_DN')]])
+  it('edits the original slot of a visually sorted sensor directly on a non-base layer', () => {
+    editor.sensorMetadata = deriveSensorMetadata(2, { sensors: ['Right', 'Left'] })
+    open([
+      [volPair('A', 'B'), volPair('C', 'D')],
+      [],
+      [volPair('PG_UP', 'PG_DN'), volPair('C_MUTE', 'C_VOL_DN')]
+    ])
     const spy = vi.spyOn(editor, 'updateSensorBinding')
-    hoverLayer(2)
-
-    byRole('button', 'Clockwise 🔇').click()
+    expect([...target.querySelectorAll('.sensor-card')].map(card => card.getAttribute('data-encoder')))
+      .toEqual(['1', '0'])
+    byRole('button', /^CW C_MUTE.*Left, layer 2$/).click()
     flushSync()
     expect(editDialog()).toBeInstanceOf(HTMLElement)
 
@@ -170,24 +221,22 @@ describe('EncoderBar', () => {
     expect(document.querySelector('[role="dialog"][aria-label="Edit encoder"]')).toBeNull()
     expect(spy).toHaveBeenCalledOnce()
     expect(spy.mock.calls[0][0]).toBe(2)
-    expect(spy.mock.calls[0][1]).toBe(0)
+    expect(spy.mock.calls[0][1]).toBe(1)
     expect(encodeKeyBinding(spy.mock.calls[0][2] as KeyBindingNode)).toBe(
       '&inc_dec_kp C_VOL_UP C_VOL_DN'
     )
-    expect(encodeKeyBinding(editor.draftKeymap!.sensorBindings![2][0])).toBe(
+    expect(encodeKeyBinding(editor.draftKeymap!.sensorBindings![2][1])).toBe(
       '&inc_dec_kp C_VOL_UP C_VOL_DN'
     )
-    expect(encodeKeyBinding(editor.draftKeymap!.sensorBindings![0][0])).toBe(
-      '&inc_dec_kp C_VOL_UP C_VOL_DN'
+    expect(encodeKeyBinding(editor.draftKeymap!.sensorBindings![0][1])).toBe(
+      '&inc_dec_kp C D'
     )
   })
 
   it('edits counter-clockwise without changing clockwise, and hides hold-tap presets', () => {
     open([[volPair('C_VOL_UP', 'C_VOL_DN')], [], []])
     const spy = vi.spyOn(editor, 'updateSensorBinding')
-    hoverLayer(0)
-
-    byRole('button', 'Counter-clockwise 🔉').click()
+    byRole('button', /^CCW C_VOL_DN/).click()
     flushSync()
     const dialog = editDialog()
     expect(dialog.querySelector('[data-behavior-presets]')).toBeNull()
@@ -213,9 +262,7 @@ describe('EncoderBar', () => {
     }
     open([[unknown], [], []])
     const spy = vi.spyOn(editor, 'updateSensorBinding')
-    hoverLayer(0)
-
-    byRole('button', 'Clockwise 🔇').click()
+    byRole('button', /^CW C_MUTE/).click()
     flushSync()
     expect(editDialog()).toBeInstanceOf(HTMLElement)
     expect(editDialog().textContent).toContain('&not_a_catalog_enc')
@@ -231,23 +278,42 @@ describe('EncoderBar', () => {
     )
   })
 
-  it('does not open the editor for a turn with no parameters', () => {
-    open([[{ value: '&inc_dec_kp', params: [] }], [], []])
-    hoverLayer(0)
-
-    named('Encoder').click()
-    flushSync()
-    expect(document.querySelector('[role="dialog"][aria-label="Edit encoder"]')).toBeNull()
-    expect(named('Encoders').textContent).toContain('&inc_dec_kp')
+  it('shows zero, one and several arguments without adding edit targets', () => {
+    open([
+      [{ value: '&dial', params: [] }],
+      [{ value: '&one', params: [{ value: 'A', params: [] }] }],
+      [{ value: '&many', params: ['B', 'C', 'D'].map(value => ({ value, params: [] })) }]
+    ])
+    const dock = target.querySelector('.encoder-bar')!
+    expect(dock.textContent).toContain('&dial')
+    expect(dock.textContent).toContain('0 args · Behaviors')
+    expect(dock.textContent).toContain('&one A')
+    expect(dock.textContent).toContain('&many B C D')
+    expect(dock.querySelectorAll('button')).toHaveLength(0)
   })
 
-  it('shows that a hovered layer has no encoder', () => {
+  it('renders only the effective shown layers and highlights in both directions', () => {
+    editor.layerView = { ...editor.layerView, shown: [1] }
     open([[volPair('C_VOL_UP', 'C_VOL_DN')], [], [volPair('C_MUTE', 'C_VOL_DN')]])
+    const bar = target.querySelector('.encoder-bar')!
+    const rows = [...bar.querySelectorAll('.sensor-row')]
+    expect(rows.map(row => row.getAttribute('data-layer'))).toEqual(['0', '1'])
+    expect(rows[1].textContent).toContain('— no binding on Raise')
+    expect(rows[1].querySelector('button')).toBeNull()
     hoverLayer(1)
-
-    const bar = named('Encoders')
-    expect(bar.textContent).toContain('No encoder on this layer.')
-    expect(getComputedStyle(bar).minHeight).toBe('28px')
-    expect(document.querySelector('[role="dialog"][aria-label="Edit encoder"]')).toBeNull()
+    expect(rows[1].classList.contains('highlighted')).toBe(true)
+    rows[0].dispatchEvent(new MouseEvent('mouseenter'))
+    flushSync()
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 0 })
+    rows[0].dispatchEvent(new MouseEvent('mouseleave'))
+    flushSync()
+    expect(editor.legendHover).toBeNull()
+    const turn = byRole('button', /^CW C_VOL_UP/, rows[0])
+    turn.focus()
+    flushSync()
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 0 })
+    turn.blur()
+    flushSync()
+    expect(editor.legendHover).toBeNull()
   })
 })

@@ -1,6 +1,7 @@
 import { assertLayerKeyCounts, buildFilesystemKeymap, isUserKeymapFilename, parseDtsKeymap, parseKeymap } from '@keymap-editor/keymap-core'
 import { buildDraftIdentity, loadStoredDraft, saveStoredDraft, type FilesystemAttempt, type FilesystemBaseline, type FilesystemRecovery, type StoredDraft } from '../draft-storage'
 import { displayConfigFromInfo } from '../display-combinations'
+import { deriveSensorMetadata, sensorSlotCount } from '../sensor-metadata'
 import { validateGeometryJson } from '../filesystem-access'
 import { formatKeymapSaveWarnings } from '../keymap-save-warnings'
 import { dismissLegendDecode } from '../legend-decode-active'
@@ -122,6 +123,8 @@ export async function selectFilesystemKeyboard(this: EditorState, event: Filesys
   this._cancelPersistTimer()
   this.source = 'filesystem'
   this.loadDisplayConfig(displayConfigFromInfo(info))
+  this.legendHover = null
+  this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(recovery.baseline.keymap), info)
   this.filesystemDocumentId = event.filesystem.documentId
   this.filesystemRecovery = recovery
   this._filesystemRow = row
@@ -631,6 +634,8 @@ export async function reloadFilesystemKeyboard(this: EditorState, input: Filesys
           this.draftKeymap = cloneParsedKeymap(presentation)
           this.layout = cloneLayout(baseline.layout)
           this.loadDisplayConfig(displayConfigFromInfo(info))
+          this.legendHover = null
+          this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(presentation), info)
         } else {
           // Commit is authoritative, but newer work owns its snapshot/history.
           // Never replace that metadata with the disk model's layer identities.

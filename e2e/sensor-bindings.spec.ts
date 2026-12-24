@@ -1,0 +1,241 @@
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { openSource } from './helpers'
+
+test.use({ actionTimeout: 5000 })
+
+const combos = [
+  [0, 1], [0, 2], [0, 3], [0, 4], [1, 2], [1, 3], [1, 4], [2, 3], [2, 4], [3, 4],
+  [0, 1, 2], [0, 1, 3]
+].map((positions, index) => `chord_${index} {
+  key-positions = <${positions.join(' ')}>;
+  bindings = <&kp C>;
+};`).join('\n')
+
+const SOURCE = `#include <behaviors.dtsi>
+#include <dt-bindings/zmk/keys.h>
+/ {
+  behaviors {
+    volume: volume {
+      compatible = "zmk,behavior-sensor-rotate";
+      #binding-cells = <0>;
+      bindings = <&kp C_VOL_UP>, <&kp C_VOL_DN>;
+      tap-ms = <5>;
+    };
+  };
+  combos {
+    compatible = "zmk,combos";
+    ${combos}
+  };
+  keymap {
+    compatible = "zmk,keymap";
+    base {
+      bindings = <&kp A &mo 1 &kp B &kp C &kp D>;
+      sensor-bindings = <&inc_dec_kp PG_UP PG_DN &inc_dec_kp C_VOL_UP C_VOL_DN>;
+    };
+    raise {
+      bindings = <&kp F1 &trans &trans &trans &trans>;
+      sensor-bindings = <&volume &inc_dec_kp C_MUTE C_VOL_DN>;
+    };
+    adjust {
+      bindings = <&kp G &trans &trans &trans &trans>;
+    };
+    extra {
+      bindings = <&kp H &trans &trans &trans &trans>;
+      sensor-bindings = <&inc_dec_kp UP DOWN &inc_dec_kp LEFT RIGHT>;
+    };
+  };
+};`
+
+const geometry = {
+  layouts: {
+    default: { layout: Array.from({ length: 5 }, (_, x) => ({ x, y: 0 })) }
+  },
+  sensors: [
+    { label: 'Right encoder', compatible: 'vendor,other' },
+    { label: 'Left encoder', compatible: 'alps,ec11' }
+  ]
+}
+
+async function loadClipboard(page: Page, info: unknown) {
+  await openSource(page, 'Clipboard')
+  const source = page.getByRole('textbox', { name: /Paste your board \.keymap/ })
+  const picker = page.getByRole('dialog').filter({ has: source })
+  await source.fill(SOURCE)
+  await picker.getByRole('textbox', { name: /rectangular board from binding count/ }).fill(JSON.stringify(info))
+  await picker.getByRole('button', { name: 'Load', exact: true }).click()
+  await expect(picker).toBeHidden()
+}
+
+function contrast(label: Locator, background: string) {
+  return label.evaluate((element, background) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+    const luminance = (color: string) => {
+      ctx.clearRect(0, 0, 1, 1)
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 1, 1)
+      const pixels = Array.from(ctx.getImageData(0, 0, 1, 1).data)
+      if (pixels[3] !== 255) throw new Error(`Expected an opaque color, got ${color}`)
+      const [r, g, b] = pixels.slice(0, 3).map(byte => {
+        const channel = byte / 255
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const ink = luminance(getComputedStyle(element).color)
+    const fill = luminance(getComputedStyle(element.closest(background)!).backgroundColor)
+    return (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05)
+  }, background)
+}
+
+async function turnSize(turn: Locator) {
+  return turn.evaluate(el => ({
+    height: el.getBoundingClientRect().height,
+    minHeight: parseFloat(getComputedStyle(el).minHeight)
+  }))
+}
+
+for (const theme of ['light', 'dark']) {
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
+    test(`sensor cards in ${theme} at ${viewport.width}×${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+      await page.goto('/')
+      if (theme === 'light') await page.getByRole('button', { name: 'Color theme: Dark' }).click()
+      await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
+      await loadClipboard(page, geometry)
+      await page.evaluate(() => document.fonts.ready)
+
+      const dock = page.getByRole('region', { name: 'Sensor bindings' })
+      const cards = dock.locator('.sensor-card')
+      const left = cards.nth(0)
+      const right = cards.nth(1)
+      const row = (card: Locator, layer: number) => card.locator(`.sensor-row[data-layer="${layer}"]`)
+      await expect(left).toHaveAttribute('data-encoder', '1')
+      await expect(right).toHaveAttribute('data-encoder', '0')
+      await expect(left.getByRole('heading')).toHaveText('Left encoder')
+      await expect(right.getByRole('heading')).toHaveText('Right encoder')
+      await expect(left.locator('svg[aria-hidden="true"]')).toHaveAttribute('width', '13')
+      await expect(right.locator('svg')).toHaveCount(0)
+      await expect(left.locator('.layer-tag')).toHaveText(['L0', 'L1', 'L2', 'L3'])
+      await expect(right.locator('.layer-tag')).toHaveText(['L0', 'L1', 'L2', 'L3'])
+      await expect(row(right, 1)).toContainText('&volume')
+      await expect(row(right, 1)).toContainText('0 args · Behaviors')
+      await expect(row(right, 1).getByRole('button')).toHaveCount(0)
+      await expect(row(left, 2)).toContainText('— no binding on adjust')
+      await expect(row(left, 2).getByRole('button')).toHaveCount(0)
+
+      await dock.scrollIntoViewIfNeeded()
+      const layout = await dock.evaluate(el => {
+        const stage = el.previousElementSibling!
+        const dictionary = el.nextElementSibling!
+        const stageBox = stage.getBoundingClientRect()
+        const dockBox = el.getBoundingClientRect()
+        const scrollBox = el.parentElement!.getBoundingClientRect()
+        const cardsBox = el.querySelector('.sensor-cards')!.getBoundingClientRect()
+        const [left, right] = Array.from(el.querySelectorAll('.sensor-card'), card => card.getBoundingClientRect())
+        const elements = Array.from(el.querySelectorAll<HTMLElement>('.sensor-card, .sensor-row, .turn-btn, code, .sensor-empty'))
+        return {
+          ordered: stage.matches('.keyboard-stage') && dictionary.matches('.dictionary-slot') &&
+            stageBox.bottom === dockBox.top && dockBox.bottom === dictionary.getBoundingClientRect().top,
+          centered: Math.abs((cardsBox.left + cardsBox.right - stageBox.left - stageBox.right) / 2),
+          sideBySide: left.right < right.left && left.top === right.top && left.height === right.height,
+          dockEdges: [dockBox.top, dockBox.bottom],
+          scrollEdges: [scrollBox.top, scrollBox.bottom],
+          inViewport: cardsBox.left >= 0 && cardsBox.right <= innerWidth &&
+            dockBox.top >= scrollBox.top - 1 && dockBox.bottom <= scrollBox.bottom + 1,
+          clipped: elements.filter(node => node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1)
+            .map(node => node.textContent),
+          radius: getComputedStyle(el.querySelector('.sensor-card')!).borderRadius,
+          minFont: Math.min(...Array.from(el.querySelectorAll('.layer-tag, .turn-btn, .sensor-hint, .sensor-empty'),
+            node => parseFloat(getComputedStyle(node).fontSize)))
+        }
+      })
+      expect(layout).toMatchObject({ ordered: true, sideBySide: true, clipped: [], radius: '8px' })
+      expect(layout.inViewport, `Dock ${layout.dockEdges} in scroll area ${layout.scrollEdges}`).toBe(true)
+      expect(layout.centered).toBeLessThan(1)
+      expect(layout.minFont).toBeGreaterThanOrEqual(11)
+
+      const sizes = () => dock.evaluate(el => [
+        el.previousElementSibling!, el, ...el.querySelectorAll('.sensor-row'), el.nextElementSibling!
+      ].map(node => node.getBoundingClientRect().height))
+      const initial = await sizes()
+      const boardLink = page.getByRole('button', { name: '&mo 1, layer 0', exact: true })
+      const keyHighlight = boardLink.locator('.legend-hit')
+      const cw = row(left, 1).getByRole('button', { name: /^CW C_MUTE/ })
+      const ccw = row(left, 1).getByRole('button', { name: /^CCW C_VOL_DN/ })
+      const base = row(left, 0).getByRole('button', { name: /^CW C_VOL_UP/ })
+      const target = await turnSize(cw)
+      expect(target.minHeight).toBeGreaterThanOrEqual(24)
+      expect(target.height).toBeGreaterThanOrEqual(24)
+      expect(await sizes()).toEqual(initial)
+      expect(new Set(initial.slice(2, -1)).size).toBe(1)
+
+      await page.getByRole('button', { name: 'Show raise', exact: true }).hover()
+      await expect(row(left, 1)).toHaveClass(/highlighted/)
+      await expect(row(right, 1)).toHaveClass(/highlighted/)
+      await expect(keyHighlight).toHaveCount(1)
+      expect(await sizes()).toEqual(initial)
+
+      await cw.hover()
+      await expect(keyHighlight).toHaveCount(1)
+      await expect(row(right, 1)).toHaveClass(/highlighted/)
+      expect(await sizes()).toEqual(initial)
+      const hover = await contrast(cw, '.turn-btn')
+      await page.mouse.move(0, 0)
+      await expect(row(left, 1)).not.toHaveClass(/highlighted/)
+      await expect(keyHighlight).toHaveCount(0)
+
+      await cw.focus()
+      await page.keyboard.press('Tab')
+      await expect(ccw).toBeFocused()
+      await expect(keyHighlight).toHaveCount(1)
+      await expect(row(right, 1)).toHaveClass(/highlighted/)
+      expect(await sizes()).toEqual(initial)
+      const focused = await contrast(ccw, '.turn-btn')
+      const tags = await Promise.all([0, 1, 2, 3].map(layer => contrast(row(left, layer).locator('.layer-tag'), '.sensor-row')))
+      const adapter = await contrast(row(right, 1).locator('.sensor-hint'), '.sensor-row')
+      await ccw.evaluate(el => (el as HTMLElement).blur())
+      await expect(keyHighlight).toHaveCount(0)
+      await row(left, 2).hover()
+      const empty = await contrast(row(left, 2).locator('.sensor-empty'), '.sensor-row')
+      console.log(`${theme} ${viewport.width}×${viewport.height} contrast ratios`, {
+        tags: tags.map(value => value.toFixed(2)), empty: empty.toFixed(2), adapter: adapter.toFixed(2),
+        hover: hover.toFixed(2), focused: focused.toFixed(2)
+      })
+      expect(Math.min(...tags, empty, adapter, hover, focused)).toBeGreaterThanOrEqual(4.5)
+      expect(empty).toBeGreaterThanOrEqual(4.76)
+
+      await cw.press('Enter')
+      const editor = page.getByRole('dialog', { name: 'Edit encoder', exact: true })
+      await expect(editor).toBeVisible()
+      await editor.getByPlaceholder('Filter values…').fill('C_VOL_UP')
+      await editor.locator('button[title^="C_VOL_UP —"]').click()
+      await editor.getByRole('button', { name: 'Apply', exact: true }).click()
+      await expect(editor).toBeHidden()
+      await expect(row(left, 1).getByRole('button', { name: /^CW C_VOL_UP/ })).toBeVisible()
+      await expect(ccw).toHaveText(/C_VOL_DN/)
+      await expect(base).toHaveText(/C_VOL_UP/)
+      await expect(row(right, 1)).toContainText('&volume')
+    })
+  }
+}
+
+test('discovery labels and mismatched metadata keep the same card shape', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+  await page.goto('/')
+  const { layouts } = geometry
+  await loadClipboard(page, { layouts, discovery: { sensorLabels: ['right_hint', 'left_hint'] } })
+  const dock = page.getByRole('region', { name: 'Sensor bindings' })
+  await expect(dock.getByRole('heading', { level: 3 })).toHaveText(['left_hint', 'right_hint'])
+  await expect(dock.locator('.rotary-icon')).toHaveCount(0)
+  await loadClipboard(page, { layouts, sensors: [geometry.sensors[0]] })
+  await expect(dock.getByRole('heading', { level: 3 })).toHaveText(['Encoder 1', 'Encoder 2'])
+  await expect(dock.locator('[data-side="neutral"]')).toHaveCount(2)
+  for (const [layer, count] of [['extra', 3], ['adjust', 2], ['raise', 1]] as const) {
+    await page.getByRole('button', { name: `Show ${layer}`, exact: true }).click()
+    await expect(dock.locator('.sensor-card').first().locator('.sensor-row')).toHaveCount(count)
+    await expect(dock.locator('.sensor-card').first()).toHaveCSS('border-radius', '8px')
+  }
+})

@@ -368,10 +368,7 @@
   {#if comboMode}
     <ComboPanel {usedKeycodes} {usedRevision} {usedLayerLabels} />
   {/if}
-  <div class="keyboard-column">
-    {#if hasEncoders}
-      <EncoderBar />
-    {/if}
+  <div class="keyboard-column" class:with-sensors={hasEncoders}>
     <div class="keyboard-stage" bind:this={stageEl}>
       <div class="keyboard-fit" style={fitStyle}>
         <div class="keyboard-canvas" style={canvasStyle}>
@@ -431,6 +428,11 @@
       </div>
       <SymbolAlignKey bind:element={marksEl} />
     </div>
+    {#if hasEncoders}
+      {#key editor.sensorMetadata}
+        <EncoderBar {keymap} {layerView} />
+      {/key}
+    {/if}
     {#if offerDictionary}
       <div class="dictionary-slot" class:open={dictionaryOpen}>
         <ComboDictionary
@@ -501,6 +503,14 @@
     background: transparent;
   }
 
+  .keyboard-column.with-sensors {
+    overflow: auto;
+  }
+
+  .with-sensors .keyboard-stage {
+    min-height: 112px;
+  }
+
   @media (max-width: 40rem) {
     .keyboard-stage {
       padding-inline: 8px;
@@ -514,6 +524,11 @@
     .with-combos .keyboard-column {
       flex: 0 0 11rem;
       order: -1;
+    }
+
+    .with-combos .keyboard-column.with-sensors {
+      flex: 0 0 auto;
+      overflow: visible;
     }
 
     .with-combos :global(.combo-panel) {
@@ -535,6 +550,10 @@
   .dictionary-slot.open {
     flex: 1 1 46%;
     max-height: 48%;
+  }
+
+  .with-sensors .dictionary-slot.open {
+    min-height: 108px;
   }
 
   .dictionary-slot :global(.combo-dictionary) {

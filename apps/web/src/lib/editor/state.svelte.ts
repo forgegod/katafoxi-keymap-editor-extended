@@ -131,6 +131,7 @@ export class EditorState {
   /** Pasted `.keymap` kept for clipboard splice / Copy. */
   clipboardOriginalSource = $state<string | null>(null)
   layoutDiscoveryInput = $state.raw<import('../layout-discovery').LayoutDiscoveryInput | null>(null)
+  sensorMetadata = $state.raw<readonly import('../sensor-metadata').SensorMetadata[]>([])
   layout = $state<LayoutKey[] | null>(null)
   /**
    * Layout as last loaded. Scheme-mode `promoteAbsentKey` mutates `layout` only;
@@ -371,6 +372,7 @@ export class EditorState {
     this.usbSelection = null
     this.usbStatus = null
     this.layoutDiscoveryInput = null
+    this.sensorMetadata = []
     this.filesystemDocumentId = null
     this.filesystemRecovery = null
     this._filesystemRow = null
