@@ -18,6 +18,7 @@ import {
   resetHostLayoutRegistry,
   unregisterHostLayout
 } from './host-layout-registry.js'
+import * as hostLayoutModule from './host-layout.js'
 import type { HostLayout } from './host-layout.js'
 
 const USER_RU_ID = 'user-ru-test'
@@ -65,6 +66,24 @@ describe('host layout registry', () => {
 
     expect(hostLayout('system-de')?.byZmk.get('Q')?.glyphs[0]).toBe('q')
     expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('suppresses built-in non-character skip notices and reports unexpected warnings', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const mergeModeWarning = 'xkb include uses augment; treated as include.'
+    vi.spyOn(hostLayoutModule, 'hostLayoutFromSymbols').mockImplementationOnce(
+      (_source, _section, id, _files, options) => {
+        options?.warnings?.push(
+          'Skipped xkb include "level3(ralt_switch)": non-character module.',
+          mergeModeWarning
+        )
+        return { id, byZmk: new Map() }
+      }
+    )
+
+    hostLayout('system-de')
+
+    expect(warn.mock.calls).toEqual([[mergeModeWarning]])
   })
 
   it('looks up builtins without treating them as registered', () => {
