@@ -317,6 +317,7 @@ describe('DisplayCombinationsPanel', () => {
   it('applies the existing mounting baseline and widget polarity to the central SVG', () => {
     openCentralPicker(getSharpMipDisplayCatalog(), { rotation_deg: 180 })
     const screen = modalRoot.querySelector('.display-central-screen')!
+    expect(screen.closest('.mip-screen.display-central-surface')).not.toBeNull()
     expect(screen.getAttribute('viewBox')).toBe('0 0 68 160')
     expect(screen.querySelector('image')?.getAttribute('href')).toBe('/display-previews/central-default.svg')
     expect(screen.querySelector('g')?.getAttribute('transform')).toBe('rotate(0 34 80)')

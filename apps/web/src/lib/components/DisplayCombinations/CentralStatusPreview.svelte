@@ -30,35 +30,37 @@
 
 <div class="mip-preview" data-role="central" data-inverted={preview.inverted}>
   <div class="mip-bezel">
-    <svg
-      class="display-central-screen"
-      class:is-light={!preview.inverted}
-      role="img"
-      aria-label={`Central status preview, ${style.label}, ${preview.inverted ? 'dark' : 'light'} background`}
-      width={widthPx}
-      height={heightPx}
-      viewBox={`0 0 ${widthPx} ${heightPx}`}
-    >
-      <g transform={preview.transform}>
-        {#if style.preview.animated}
-          <foreignObject width={widthPx} height={heightPx}>
-            <object
-              class:is-loading={!animatedSvg}
-              data={preview.url}
-              type="image/svg+xml"
-              width={widthPx}
-              height={heightPx}
-              title={`${style.label} animation`}
-              aria-hidden="true"
-              tabindex="-1"
-              onload={loadAnimation}
-            ></object>
-          </foreignObject>
-        {:else}
-          <image href={preview.url} width={widthPx} height={heightPx} />
-        {/if}
-      </g>
-    </svg>
+    <div class="mip-screen display-central-surface">
+      <svg
+        class="display-central-screen"
+        class:is-light={!preview.inverted}
+        role="img"
+        aria-label={`Central status preview, ${style.label}, ${preview.inverted ? 'dark' : 'light'} background`}
+        width={widthPx}
+        height={heightPx}
+        viewBox={`0 0 ${widthPx} ${heightPx}`}
+      >
+        <g transform={preview.transform}>
+          {#if style.preview.animated}
+            <foreignObject width={widthPx} height={heightPx}>
+              <object
+                class:is-loading={!animatedSvg}
+                data={preview.url}
+                type="image/svg+xml"
+                width={widthPx}
+                height={heightPx}
+                title={`${style.label} animation`}
+                aria-hidden="true"
+                tabindex="-1"
+                onload={loadAnimation}
+              ></object>
+            </foreignObject>
+          {:else}
+            <image href={preview.url} width={widthPx} height={heightPx} />
+          {/if}
+        </g>
+      </svg>
+    </div>
   </div>
   <div class="mip-caption">
     <span class="mip-caption-role">Central</span>

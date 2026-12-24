@@ -273,13 +273,21 @@
   accent-color: var(--accent);
 }
 
-.display-central-screen {
-  display: block;
+.mip-screen.display-central-surface {
+  background-image: none;
+  border-radius: 0;
+  isolation: isolate;
 }
 
-/* The bundled 1-bit artwork has a dark background. */
+.display-central-screen {
+  display: block;
+  mix-blend-mode: screen;
+}
+
+/* The bundled 1-bit artwork has a black background; blend over --mip-bg to match peripheral previews. */
 .display-central-screen.is-light {
   filter: invert(1);
+  mix-blend-mode: multiply;
 }
 
 .display-central-screen object.is-loading {
