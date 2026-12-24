@@ -77,7 +77,7 @@
   .chip {
     display: inline-flex;
     align-items: center;
-    max-width: 18rem;
+    max-width: min(18rem, 100%);
     min-height: 26px;
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -99,6 +99,8 @@
     border: 0;
     background: transparent;
     font: inherit;
+    min-width: 24px;
+    min-height: 24px;
     cursor: pointer;
   }
 
@@ -144,6 +146,7 @@
   }
 
   .forget {
+    flex: none;
     padding: 2px 8px 2px 2px;
     color: var(--text-muted);
     line-height: 1;

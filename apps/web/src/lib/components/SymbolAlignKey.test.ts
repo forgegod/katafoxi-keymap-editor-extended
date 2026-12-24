@@ -41,19 +41,30 @@ describe('SymbolAlignKey', () => {
     editor.symbolAlignOn = true
     mountKey()
 
-    const samples = [...target.querySelectorAll('.sample')]
+    const region = target.querySelector('[aria-label="Symbol difference marks"]')!
+    const samples = [...region.querySelectorAll('.sample')]
     expect(samples).toHaveLength(3)
-    expect(samples[0]?.getAttribute('title')).toMatch(/non-basic mark/)
-    expect(samples[0]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('position')
-    expect(samples[0]?.querySelector('.swatch.moved')).toBeTruthy()
-    expect(samples[1]?.getAttribute('title')).toMatch(/Linux split/)
-    expect(samples[1]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('basic')
-    expect(samples[1]?.querySelector('.swatch.basic')).toBeTruthy()
-    expect(samples[2]?.getAttribute('title')).toBe(
-      'Windows keeps AltGr or AltGr+Shift from the other language and drops this one.'
-    )
-    expect(samples[2]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Win AltGr')
-    expect(samples[2]?.querySelector('.swatch.win')).toBeTruthy()
+    expect(samples[0]?.textContent).toContain('Different key or missing')
+    expect(samples[0]?.querySelector('.mini-keycap.moved')?.textContent).toBe('●')
+    expect(samples[1]?.textContent).toContain('Punctuation differs')
+    expect(samples[1]?.querySelector('.mini-keycap.basic')).toBeTruthy()
+    expect(samples[2]?.textContent).toContain('Windows pairing conflict')
+    expect(samples[2]?.querySelector('.mini-keycap.win')?.textContent).toBe('!')
+    expect(region.querySelector('[title]')).toBeNull()
+
+    const toggle = region.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    const details = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    expect(details.hidden).toBe(true)
+    expect(toggle.textContent).toBe('Full explanations')
+    toggle.click()
+    flushSync()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(details.hidden).toBe(false)
+    expect(details.textContent).toContain('separate Linux layouts')
+    expect(toggle.textContent).toBe('Hide details')
+    toggle.click()
+    flushSync()
+    expect(details.hidden).toBe(true)
   })
 
   it('hides Win AltGr when the keycap pair is two national languages', () => {
@@ -66,8 +77,8 @@ describe('SymbolAlignKey', () => {
 
     const samples = [...target.querySelectorAll('.sample')]
     expect(samples).toHaveLength(2)
-    expect(samples[0]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('position')
-    expect(samples[1]?.textContent?.replace(/\s+/g, ' ').trim()).toBe('basic')
-    expect(target.querySelector('.swatch.win')).toBeNull()
+    expect(samples[0]?.querySelector('strong')?.textContent).toBe('Position')
+    expect(samples[1]?.querySelector('strong')?.textContent).toBe('Basic')
+    expect(target.querySelector('.mini-keycap.win')).toBeNull()
   })
 })

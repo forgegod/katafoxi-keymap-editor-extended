@@ -58,10 +58,13 @@
   --danger-border: #e2b6bb;
 
   /* Symbol-difference marks on keys; the stage samples reuse them. */
-  --mark-diff: #c47b00;
-  --mark-basic: #a84800;
+  --mark-diff: #9a5b00;
+  --mark-basic: #6d28d9;
   --mark-altgr: #b42318;
   --conflict-ink: #9a3412;
+  --mark-basic-hatch: repeating-linear-gradient(
+    45deg, transparent 0 3px, color-mix(in srgb, var(--mark-basic) 30%, transparent) 3px 4px
+  );
 
   /* Warm paper: decode card, symbol picker, install dialogs */
   --paper: #f7f4ee;
@@ -137,7 +140,7 @@
   --text-muted: #a8adb8;
   --text-disabled: #7a8090;
   --text-ghost: #5c6270;
-  --on-accent: #fff;
+  --on-accent: #0e1116;
   --shade: #fff;
 
   --surface: #1a1d24;
@@ -180,9 +183,9 @@
   --danger-wash: #3a1e20;
   --danger-border: #6a3a40;
 
-  --mark-diff: #e0a040;
-  --mark-basic: #f0a060;
-  --mark-altgr: #e05555;
+  --mark-diff: #f0b84c;
+  --mark-basic: #c4b5fd;
+  --mark-altgr: #ff6b63;
   --conflict-ink: #f0a080;
 
   /* Warm paper cards stay warm, but as elevated dark surfaces. */
@@ -210,6 +213,11 @@
   --layer-tone-1: #6fb048;
   --layer-tone-2: #9080b8;
   --layer-tone-3: #b88858;
+}
+
+/* These controls use the dark modal surface instead of a filled accent. */
+:root[data-color-scheme="dark"] :is(.modal-content > .spinner, .key-editor-cancel) {
+  --on-accent: var(--dark-ink);
 }
 
 html {

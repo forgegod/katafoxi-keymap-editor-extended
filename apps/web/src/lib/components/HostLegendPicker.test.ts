@@ -59,13 +59,15 @@ describe('HostLegendPicker', () => {
     editor.resetForTests()
   })
 
-  async function open(keymap: ParsedKeymap) {
+  async function open(keymap: ParsedKeymap, { unfolded = true, forceOpen = false } = {}) {
     await editor.selectKeyboard({
       source: 'local',
       layout: [{ x: 0, y: 0, row: 0, col: 0 }],
       keymap
     })
-    view = mount(HostLegendPicker, { target })
+    view = mount(HostLegendPicker, { target, props: { forceOpen } })
+    flushSync()
+    if (unfolded && !forceOpen) detailsButton().click()
     flushSync()
   }
 
@@ -75,33 +77,32 @@ describe('HostLegendPicker', () => {
     )
   }
 
-  function hoverStrip() {
-    const strip = target.querySelector('.host-legend-strip')
-    if (!(strip instanceof HTMLElement)) throw new Error('missing strip')
-    strip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
-    flushSync()
-    return strip
+  function detailsButton() {
+    return target.querySelector<HTMLButtonElement>('[aria-controls="layer-details-area"]')!
+  }
+
+  function strip() {
+    return target.querySelector<HTMLElement>('[role="region"][aria-label="Layer"]')!
   }
 
   it('guards layer operations while a layer name is staged', async () => {
     await open(keymapOf(['Base', 'Raise']))
-    hoverStrip()
-    const name = target.querySelector('button.layer-name') as HTMLButtonElement
+    const name = target.querySelector<HTMLButtonElement>('[data-layer-action="rename"]')!
     name.click()
     flushSync()
     expect(editor.layerOperationBlocker?.()).toMatch(/layer name/)
-    target.querySelector('input.layer-name')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    target.querySelector('.action-form input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     flushSync()
     expect(editor.layerOperationBlocker?.()).toBeNull()
   })
 
   it('guards pending deletion and conditional drafts independently', async () => {
     await open(keymapOf(['Base', 'Lower', 'Raise']))
-    const strip = hoverStrip()
+    const region = strip()
     target.querySelector('[aria-label="Delete layer Lower"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     flushSync()
     expect(editor.layerOperationBlocker()).toMatch(/layer deletion/)
-    strip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    region.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     flushSync()
     expect(editor.layerOperationBlocker()).toBeNull()
     ;(target.querySelector('.add-when') as HTMLButtonElement).click()
@@ -125,43 +126,46 @@ describe('HostLegendPicker', () => {
     expect(text).toContain('уУ')
   })
 
-  it('keeps the sample layer in the resting strip and the rest behind the overlay', async () => {
-    await open(keymapOf(['default', 'raise']))
-    expect(panelRows().map(row => row.querySelector('th')?.textContent?.trim())).toEqual(['default'])
-    const sizer = target.querySelector('.legend-sizer')
-    if (!(sizer instanceof HTMLElement)) throw new Error('missing sizer')
-    expect(sizer.classList.contains('holding')).toBe(false)
-    expect(sizer.querySelectorAll('tbody tr')).toHaveLength(0)
+  it('shows every layer as a toggle before the table is unfolded', async () => {
+    const names = Array.from({ length: 9 }, (_, i) => `L${i}`)
+    await open(keymapOf(names), { unfolded: false })
+    expect(panelRows()).toHaveLength(0)
+    expect(strip().querySelector('.remember')).toBeNull()
+    expect(detailsButton().getAttribute('aria-expanded')).toBe('false')
+    expect([...strip().querySelectorAll('.switch-name')].map(el => el.textContent)).toEqual(names)
+    const switches = [...strip().querySelectorAll<HTMLButtonElement>('.layer-switch')]
+    expect(switches.every(button => button.hasAttribute('aria-pressed'))).toBe(true)
+    switches[8]!.focus()
+    switches[8]!.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
+    flushSync()
+    expect(editor.legendHover).toMatchObject({ layer: 8 })
+    expect(panelRows()).toHaveLength(0)
+    switches[8]!.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }))
+    flushSync()
+    expect(editor.legendHover).toBeNull()
 
-    hoverStrip()
-    expect(panelRows().map(row => row.querySelector('.layer-name')?.textContent?.trim())).toEqual([
-      'default',
-      'raise'
-    ])
-    expect(sizer.classList.contains('holding')).toBe(true)
-    expect(sizer.querySelectorAll('tbody tr')).toHaveLength(0)
+    detailsButton().click()
+    flushSync()
+    expect(detailsButton().getAttribute('aria-expanded')).toBe('true')
+    expect(panelRows().map(row => row.querySelector('.layer-name')?.textContent?.trim())).toEqual(names)
+    expect(strip().querySelector('.remember')).toBeInstanceOf(HTMLButtonElement)
+    expect(strip().querySelector('table .layer-actions')).toBeNull()
+    strip().dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }))
+    strip().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    flushSync()
+    expect(panelRows()).toHaveLength(names.length)
+
+    detailsButton().click()
+    flushSync()
+    expect(detailsButton().getAttribute('aria-expanded')).toBe('false')
+    expect(panelRows()).toHaveLength(0)
   })
 
-  it('keeps extra layers behind the overlay until it is opened', async () => {
-    await open(keymapOf(Array.from({ length: 9 }, (_, i) => `L${i}`)))
-    expect(panelRows()).toHaveLength(1)
-
-    const sizer = target.querySelector('.legend-sizer')
-    const panel = target.querySelector('.legend-panel')
-    if (!(sizer instanceof HTMLElement) || !(panel instanceof HTMLElement)) {
-      throw new Error('missing overlay parts')
-    }
-    expect(panel.classList.contains('overlay')).toBe(false)
-    expect(sizer.hasAttribute('inert')).toBe(true)
-    expect(sizer.classList.contains('holding')).toBe(false)
-
-    hoverStrip()
-    expect(sizer.classList.contains('holding')).toBe(true)
-    expect(panel.classList.contains('overlay')).toBe(true)
-    expect(panelRows()).toHaveLength(9)
-    expect(panelRows().map(row => row.querySelector('.layer-name')?.textContent?.trim())).toEqual(
-      Array.from({ length: 9 }, (_, i) => `L${i}`)
-    )
+  it('shows the in-flow table when forced open by the coach tour', async () => {
+    await open(keymapOf(['Base', 'Raise']), { forceOpen: true })
+    expect(detailsButton().getAttribute('aria-expanded')).toBe('true')
+    expect(strip().querySelector('[data-tour="legend-main"] table')).toBeInstanceOf(HTMLTableElement)
+    expect(strip().querySelector('[data-tour="layer-eye"]')).toBeInstanceOf(HTMLButtonElement)
   })
 
   it('anchors the legend sample on the layer0 &kp E key', async () => {
@@ -176,43 +180,8 @@ describe('HostLegendPicker', () => {
     expect(basePair).not.toMatch(/^A$/i)
   })
 
-  it('collapses as soon as the pointer leaves', async () => {
-    await open(keymapOf(Array.from({ length: 9 }, (_, i) => `L${i}`)))
-    const strip = target.querySelector('.host-legend-strip')
-    if (!(strip instanceof HTMLElement)) throw new Error('missing strip')
-
-    strip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
-    flushSync()
-    expect(panelRows()).toHaveLength(9)
-
-    strip.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }))
-    flushSync()
-    expect(panelRows().map(row => row.querySelector('th')?.textContent?.trim())).toEqual(['L0'])
-
-    strip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
-    flushSync()
-    const eye = target.querySelector('.legend-panel [aria-label="Show L1"]')
-    if (!(eye instanceof HTMLButtonElement)) throw new Error('missing eye')
-    eye.click()
-    flushSync()
-    expect(panelRows()).toHaveLength(9)
-    strip.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }))
-    flushSync()
-    expect(panelRows().map(row => row.querySelector('th')?.textContent?.trim())).toEqual(['L0'])
-  })
-
-  it('expands on focus so extra layers are reachable without a mouse', async () => {
-    await open(keymapOf(Array.from({ length: 9 }, (_, i) => `L${i}`)))
-    expect(panelRows()).toHaveLength(1)
-    const eye = target.querySelector('.legend-panel [aria-label="Show host legend L0"]')
-    if (!(eye instanceof HTMLButtonElement)) throw new Error('missing layer eye')
-    eye.focus()
-    flushSync()
-    expect(panelRows()).toHaveLength(9)
-  })
-
   it('toggles layer0 to a raw ZMK row instead of hiding it', async () => {
-    await open(keymapOf(['default', 'raise']))
+    await open(keymapOf(['default', 'raise']), { unfolded: false })
     const shownBefore = editor.layerView.shown
     const eye = target.querySelector('.legend-panel [aria-label="Show host legend default"]')
     if (!(eye instanceof HTMLButtonElement)) throw new Error('missing layer0 eye')
@@ -228,12 +197,8 @@ describe('HostLegendPicker', () => {
     expect(eye.getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('toggles visibility through toggleShownLayer', async () => {
-    await open(keymapOf(['default', 'raise']))
-    const strip = target.querySelector('.host-legend-strip')
-    if (!(strip instanceof HTMLElement)) throw new Error('missing strip')
-    strip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
-    flushSync()
+  it('toggles visibility through toggleShownLayer while folded', async () => {
+    await open(keymapOf(['default', 'raise']), { unfolded: false })
     const eye = target.querySelector('.legend-panel [aria-label="Show raise"]')
     if (!(eye instanceof HTMLButtonElement)) throw new Error('missing raise eye')
     eye.click()
@@ -241,13 +206,10 @@ describe('HostLegendPicker', () => {
     expect(editor.layerView.shown).toEqual([0, 2, 3])
   })
 
-  it('adds a transparent Layer #2 from the table footer', async () => {
-    await open(keymapOf(['default', 'raise']))
+  it('adds a transparent Layer #2 from the companion panel', async () => {
+    await open(keymapOf(['default', 'raise']), { unfolded: false })
     expect(target.querySelector('.legend-panel .add-layer')).toBeNull()
-
-    const strip = target.querySelector('.host-legend-strip')
-    if (!(strip instanceof HTMLElement)) throw new Error('missing strip')
-    strip.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
+    detailsButton().click()
     flushSync()
 
     const add = target.querySelector('.legend-panel .add-layer')
@@ -259,14 +221,13 @@ describe('HostLegendPicker', () => {
     expect(editor.draftKeymap?.layers[2]).toEqual([{ value: '&trans', params: [] }])
   })
 
-  it('shows a conditional layer on the then-layer row and adds one from the footer', async () => {
+  it('shows a conditional layer on the then-layer row and adds one from the companion panel', async () => {
     await open({
       ...keymapOf(['Base', 'Lower', 'Raise', 'Adjust']),
       conditionalLayers: [
         { id: 'when_lower_raise', ifLayers: [1, 2], thenLayer: 3 }
       ]
     })
-    hoverStrip()
 
     const adjust = target.querySelector('.legend-panel tr[data-layer="3"]')
     expect(adjust?.textContent).not.toContain('when Lower')
@@ -338,9 +299,8 @@ describe('HostLegendPicker', () => {
         { id: 'when_lower_raise', ifLayers: [1, 2], thenLayer: 3 }
       ]
     })
-    hoverStrip()
     const remove = target.querySelector('.legend-panel [aria-label="Delete layer Adjust"]')
-    if (!(remove instanceof SVGElement)) throw new Error('missing delete')
+    if (!(remove instanceof HTMLButtonElement)) throw new Error('missing delete')
     remove.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     flushSync()
     const confirm = target.querySelector('.legend-panel .confirm-delete')
@@ -353,9 +313,9 @@ describe('HostLegendPicker', () => {
 
   it('focuses Delete in the alertdialog and cancels on Escape', async () => {
     await open(keymapOf(['Base', 'Lower']))
-    const strip = hoverStrip()
+    const region = strip()
     const remove = target.querySelector('.legend-panel [aria-label="Delete layer Lower"]')
-    if (!(remove instanceof SVGElement)) throw new Error('missing delete')
+    if (!(remove instanceof HTMLButtonElement)) throw new Error('missing delete')
     remove.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     flushSync()
 
@@ -365,7 +325,7 @@ describe('HostLegendPicker', () => {
     if (!(confirm instanceof HTMLButtonElement)) throw new Error('missing confirm')
     expect(document.activeElement).toBe(confirm)
 
-    strip.dispatchEvent(
+    region.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
     )
     flushSync()
@@ -375,7 +335,6 @@ describe('HostLegendPicker', () => {
 
   it('closes the import pane with Escape before the profile menu', async () => {
     await open(keymapOf(['default']))
-    hoverStrip()
     const english = [...target.querySelectorAll('.legend-panel .profile-trigger')].find(
       el => el.getAttribute('aria-label')?.startsWith('Profile English')
     )
@@ -407,6 +366,7 @@ describe('HostLegendPicker', () => {
     )
     flushSync()
     expect(target.querySelector('.profile-list')).toBeNull()
+    expect(detailsButton().getAttribute('aria-expanded')).toBe('true')
   })
 
   it('puts a profile menu after each language flag', async () => {
@@ -678,22 +638,36 @@ describe('HostLegendPicker', () => {
     expect(target.querySelector('.legend-panel .add-language')).toBeInstanceOf(HTMLButtonElement)
   })
 
-  it('renames a layer from the table name button', async () => {
+  it('renames explicitly with Apply and restores focus after either outcome', async () => {
     await open(keymapOf(['default', 'raise']))
-    const name = target.querySelector('.legend-panel tr[data-layer="0"] .layer-name')
-    if (!(name instanceof HTMLButtonElement)) throw new Error('missing name')
-    name.click()
+    const name = strip().querySelector('.layer-name')
+    expect(name?.tagName).toBe('SPAN')
+    const rename = strip().querySelector<HTMLButtonElement>('[data-layer-action="rename"]')!
+    const enterName = () => {
+      rename.click()
+      flushSync()
+      const input = strip().querySelector<HTMLInputElement>('.action-form input')!
+      expect(input.labels?.[0]?.textContent?.trim()).toBe('Layer name')
+      expect(document.activeElement).toBe(input)
+      input.value = 'Lower'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      flushSync()
+      return input
+    }
+
+    enterName().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     flushSync()
-    const input = target.querySelector('.legend-panel input.layer-name')
-    if (!(input instanceof HTMLInputElement)) throw new Error('missing rename field')
-    input.value = 'Lower'
-    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await vi.waitFor(() => expect(document.activeElement).toBe(rename))
+    expect(editor.draftKeymap?.layer_names).toEqual(['default', 'raise'])
+
+    enterName()
+    const apply = strip().querySelector<HTMLButtonElement>('.action-form [data-variant="accent"]')!
+    expect(apply.textContent).toBe('Apply')
+    apply.click()
     flushSync()
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    )
-    flushSync()
+    await vi.waitFor(() => expect(document.activeElement).toBe(rename))
     expect(editor.draftKeymap?.layer_names).toEqual(['Lower', 'raise'])
+    expect(name?.textContent).toBe('Lower')
   })
 
   const importedXkb = `
@@ -760,6 +734,8 @@ describe('HostLegendPicker', () => {
       keymap: keymapOf(['default'])
     })
     view = mount(HostLegendPicker, { target })
+    flushSync()
+    detailsButton().click()
     flushSync()
     expect(editor.activeProfileId('en')).toMatch(/^user:/)
     expect(editor.userLayouts[0]?.origin).toEqual({

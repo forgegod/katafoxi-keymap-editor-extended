@@ -1,4 +1,5 @@
 <script lang="ts">
+  import SymbolAlignKey from '../SymbolAlignKey.svelte'
   import {
     absentLayoutIndexes,
     collectUsedKeycodes,
@@ -232,6 +233,8 @@
   })
 
   let stageEl: HTMLDivElement | undefined = $state()
+  let marksEl: HTMLElement | undefined = $state()
+  let marksH = $state(0)
   let stageW = $state(0)
   let stageH = $state(0)
   let measureRaf = 0
@@ -274,6 +277,7 @@
 
   $effect(() => {
     const el = stageEl
+    const marks = marksEl
     if (!el || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(entries => {
       cancelMeasureRaf()
@@ -292,9 +296,13 @@
       }
     })
     observer.observe(el)
+    const marksObserver = marks ? new ResizeObserver(() => (marksH = marks.offsetHeight)) : null
+    if (marks && marksObserver) marksObserver.observe(marks)
+    marksH = marks?.offsetHeight ?? 0
     measureStage()
     return () => {
       observer.disconnect()
+      marksObserver?.disconnect()
       cancelMeasureRaf()
     }
   })
@@ -311,7 +319,10 @@
   const scale = $derived.by(() => {
     if (bounds.width <= 0 || bounds.height <= 0) return 1
     if (stageW < 8 || stageH < 8) return 1
-    return Math.min(stageW / bounds.width, stageH / bounds.height)
+    const availableHeight = marksEl
+      ? Math.max(Math.min(88, stageH), stageH - marksH - 6)
+      : stageH
+    return Math.min(stageW / bounds.width, availableHeight / bounds.height)
   })
 
   const fitStyle = $derived(
@@ -353,7 +364,7 @@
 
 </script>
 
-<div class="keyboard-root">
+<div class="keyboard-root" class:with-combos={comboMode}>
   {#if comboMode}
     <ComboPanel {usedKeycodes} {usedRevision} {usedLayerLabels} />
   {/if}
@@ -362,62 +373,63 @@
       <EncoderBar />
     {/if}
     <div class="keyboard-stage" bind:this={stageEl}>
-    <div class="keyboard-fit" style={fitStyle}>
-      <div class="keyboard-canvas" style={canvasStyle}>
-        {#if isReady}
-          <KeyboardLayout
-            {layout}
-            displaySlots={schemeMode ? null : displaySlots}
-            displayPreviews={schemeMode ? null : displayPreviews}
-            hidden={hiddenKeys}
-            hideReplaced={false}
-            bindings={keymap.layers[0]}
-            layerStack={keymap.layers}
-            layerIndex={0}
-            {hostView}
-            {layerView}
-            {legendHover}
-            legendAnchorIndex={editor.legendAnchorIndex}
-            {usedKeycodes}
-            {usedRevision}
-            {usedLayerLabels}
-            {comboMode}
-            comboPositions={activeComboPositions}
-            comboPeek={comboHoverPeek}
-            onUpdate={handleUpdateBinding}
-            onComboToggle={index => editor.toggleComboPosition(index)}
-          />
-          {#if !comboMode && boardCombos.length > 0 && !dictionaryOpen}
-            <ComboArcsOverlay
+      <div class="keyboard-fit" style={fitStyle}>
+        <div class="keyboard-canvas" style={canvasStyle}>
+          {#if isReady}
+            <KeyboardLayout
               {layout}
-              combos={boardCombos}
-              shownLayers={shownLayersForCombos}
+              displaySlots={schemeMode ? null : displaySlots}
+              displayPreviews={schemeMode ? null : displayPreviews}
               hidden={hiddenKeys}
-              width={bounds.width}
-              height={bounds.height}
-              minX={bounds.minX}
-              minY={bounds.minY}
-              labelFor={comboBindingLabel}
-              onSelect={openComboFromBoard}
-              onHover={hover => {
-                comboHoverPeek = hover
-                  ? { positions: new Set(hover.positions), faceLayer: hover.faceLayer }
-                  : null
-              }}
+              hideReplaced={false}
+              bindings={keymap.layers[0]}
+              layerStack={keymap.layers}
+              layerIndex={0}
+              {hostView}
+              {layerView}
+              {legendHover}
+              legendAnchorIndex={editor.legendAnchorIndex}
+              {usedKeycodes}
+              {usedRevision}
+              {usedLayerLabels}
+              {comboMode}
+              comboPositions={activeComboPositions}
+              comboPeek={comboHoverPeek}
+              onUpdate={handleUpdateBinding}
+              onComboToggle={index => editor.toggleComboPosition(index)}
             />
+            {#if !comboMode && boardCombos.length > 0 && !dictionaryOpen}
+              <ComboArcsOverlay
+                {layout}
+                combos={boardCombos}
+                shownLayers={shownLayersForCombos}
+                hidden={hiddenKeys}
+                width={bounds.width}
+                height={bounds.height}
+                minX={bounds.minX}
+                minY={bounds.minY}
+                labelFor={comboBindingLabel}
+                onSelect={openComboFromBoard}
+                onHover={hover => {
+                  comboHoverPeek = hover
+                    ? { positions: new Set(hover.positions), faceLayer: hover.faceLayer }
+                    : null
+                }}
+              />
+            {/if}
+            {#if schemeMode}
+              <MatrixSchemeOverlay
+                {layout}
+                width={bounds.width}
+                height={bounds.height}
+                minX={bounds.minX}
+                minY={bounds.minY}
+              />
+            {/if}
           {/if}
-          {#if schemeMode}
-            <MatrixSchemeOverlay
-              {layout}
-              width={bounds.width}
-              height={bounds.height}
-              minX={bounds.minX}
-              minY={bounds.minY}
-            />
-          {/if}
-        {/if}
         </div>
       </div>
+      <SymbolAlignKey bind:element={marksEl} />
     </div>
     {#if offerDictionary}
       <div class="dictionary-slot" class:open={dictionaryOpen}>
@@ -485,8 +497,31 @@
     min-height: 0;
     /* Side inset so the board sits on the stage, not flush to the chrome. */
     padding: 8px 20px 12px;
-    overflow: hidden;
+    overflow: auto;
     background: transparent;
+  }
+
+  @media (max-width: 40rem) {
+    .keyboard-stage {
+      padding-inline: 8px;
+    }
+
+    .keyboard-root.with-combos {
+      flex-direction: column;
+      overflow: auto;
+    }
+
+    .with-combos .keyboard-column {
+      flex: 0 0 11rem;
+      order: -1;
+    }
+
+    .with-combos :global(.combo-panel) {
+      flex: 0 0 auto;
+      width: auto;
+      max-height: none;
+      overflow: visible;
+    }
   }
 
   .dictionary-slot {

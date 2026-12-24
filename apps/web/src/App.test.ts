@@ -395,23 +395,49 @@ describe('App chrome', () => {
     expect(target.querySelector('.discard-draft')).toBeNull()
   })
 
+  it('keeps the Demo status in the site intro and symbol marks below the keys', async () => {
+    target.id = 'app-root'
+    const intro = document.createElement('main')
+    intro.className = 'site-intro'
+    target.appendChild(intro)
+    await renderApp()
+    const { layout, keymap } = localSelection()
+    await loadKeyboard({ source: 'demo', layout, keymap })
+    expect(intro.querySelector('.demo-status')?.getAttribute('title')).toContain('stay in this browser')
+    expect(target.querySelector('.chrome-lane .demo-status')).toBeNull()
+
+    await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
+    editor.symbolAlignOn = true
+    flushSync()
+    const marks = target.querySelector('[aria-label="Symbol difference marks"]')
+    expect(marks?.parentElement?.classList.contains('keyboard-stage')).toBe(true)
+    expect(marks?.previousElementSibling?.classList.contains('keyboard-fit')).toBe(true)
+    expect(target.querySelector('.host-pipeline .languages')?.textContent).toBe('EN + DE')
+
+    await loadKeyboard(localSelection())
+    expect(intro.querySelector('.demo-status')).toBeNull()
+  })
+
   it('keeps short pipeline statuses and a stable Discard control', async () => {
     await renderApp()
     expect(target.querySelector('.chrome-host')).toBeNull()
     await loadKeyboard(localSelection())
-    expect(target.querySelector('.chrome-host')).not.toBeNull()
+    const lane = target.querySelector('.chrome-lane')
+    expect(target.querySelectorAll('.chrome-lane')).toHaveLength(1)
+    expect(lane?.querySelector('[aria-label="View"]')).not.toBeNull()
+    expect(lane?.querySelector('.chrome-host .host-pipeline')).not.toBeNull()
     const source = target.querySelector('.chrome-source')
     const statusEl = target.querySelector('.publish-status')
     expect(source).not.toBeNull()
     expect(statusEl).not.toBeNull()
-    // Status sits before source so ZMK / Host status dots share a column.
     expect(
       (statusEl as HTMLElement).compareDocumentPosition(source as HTMLElement) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy()
-    expect(target.querySelector('.chrome-tools')).not.toBeNull()
-    expect(target.querySelector('#actions .host-legend-wrap')).toBeNull()
-    expect(target.querySelector('.board-stack .host-legend-wrap')).toBeNull()
+    const layer = '[role="region"][aria-label="Layer"]'
+    expect(target.querySelector(`.app-top ${layer}`)).not.toBeNull()
+    expect(target.querySelector(`.board-stack ${layer}`)).toBeNull()
+    expect(target.querySelector(`${layer} button[aria-expanded]`)?.getAttribute('aria-expanded')).toBe('false')
     expect(target.querySelector('.actions-publish .discard-draft')).toBeNull()
 
     const status = () => target.querySelector('.publish-status')

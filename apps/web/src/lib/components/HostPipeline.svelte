@@ -32,6 +32,7 @@
     }
   }
 
+  const languageCodes = $derived(editor.hostLegend.columns.map(column => column.language.toUpperCase()).join(' + '))
   const dirty = $derived(editor.isHostDirty)
   const hasDeliverable = $derived(editor.hostDeliverableLayoutIds.length > 0)
   /** Quiet first visit: no user layout yet → Ready, not Saved. */
@@ -164,6 +165,7 @@
     class="lane-label"
     title="What the OS types — install host layouts on Linux or Windows"
   >Host</span>
+  <span class="languages">{languageCodes}</span>
   <ChromeStatus dirty={dirty} label={statusLabel} title={statusTitle} />
   {#if unicodeKeys > 0}
     <span
@@ -176,29 +178,32 @@
     >&uc {unicodeMissing.length ? '⚠' : '·'} {unicodeKeys}</span>
   {/if}
 
-  <Button
-    variant="softReady"
-    class="download"
-    ready={dirty}
-    aria-label="Install host layout on Linux"
-    title="Open Linux install guide"
-    onclick={() => openSheet('linux')}
-  >
-    <img class="os-icon" src={logoLinux} alt="" width="20" height="20" />
-    <span class="dl-label">Linux</span>
-  </Button>
+  <div class="host-export" role="group" aria-label="Export host layouts">
+    <span class="export-label" aria-hidden="true">Export</span>
+    <Button
+      variant="softReady"
+      class="download"
+      ready={dirty}
+      aria-label="Install host layout on Linux"
+      title="Open Linux install guide"
+      onclick={() => openSheet('linux')}
+    >
+      <img class="os-icon" src={logoLinux} alt="" width="20" height="20" />
+      <span class="dl-label">Linux</span>
+    </Button>
 
-  <Button
-    variant="softReady"
-    class="download"
-    ready={dirty}
-    aria-label="Install host layout on Windows"
-    title="Open Windows install guide"
-    onclick={() => openSheet('windows')}
-  >
-    <img class="os-icon" src={logoWindows} alt="" width="20" height="20" />
-    <span class="dl-label">Windows</span>
-  </Button>
+    <Button
+      variant="softReady"
+      class="download"
+      ready={dirty}
+      aria-label="Install host layout on Windows"
+      title="Open Windows install guide"
+      onclick={() => openSheet('windows')}
+    >
+      <img class="os-icon" src={logoWindows} alt="" width="20" height="20" />
+      <span class="dl-label">Windows</span>
+    </Button>
+  </div>
 </div>
 
 {#if sheet === 'linux'}
@@ -227,12 +232,27 @@
 <style>
   .host-pipeline {
     display: flex;
-    flex-wrap: nowrap;
-    align-items: flex-end;
-    gap: 6px 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+    gap: 4px 6px;
     margin: 0;
     color: var(--text-muted);
     font-size: var(--font-md);
+  }
+
+  .languages,
+  .export-label {
+    color: var(--text-muted);
+    font-size: var(--font-xs);
+    font-weight: 700;
+  }
+
+  .host-export {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
   }
 
   .host-pipeline :global(.download) {

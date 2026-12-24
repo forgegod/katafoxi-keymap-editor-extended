@@ -1182,12 +1182,18 @@ describe('Key click editor', () => {
     expect(layer0?.querySelector('.keycap')).toBeNull()
   })
 
-  it('underlines punctuation that sits on a different key in the other language', () => {
+  it('updates the basic punctuation mark when Differences is toggled', () => {
     editor.hostLegend = addHostLanguage(editor.hostLegend, 'ru')
     open({ params: [{ value: 'COMMA', params: [] }] })
     const slot = document.querySelector('.layer-slot')
     expect(slot?.classList.contains('symbol-basic')).toBe(true)
     expect(slot?.getAttribute('title')).toMatch(/Different position|Linux split|On this key/)
+    editor.symbolAlignOn = false
+    flushSync()
+    expect(slot?.classList.contains('symbol-basic')).toBe(false)
+    editor.symbolAlignOn = true
+    flushSync()
+    expect(slot?.classList.contains('symbol-basic')).toBe(true)
   })
 
   it('compares two national keycap languages without English', () => {

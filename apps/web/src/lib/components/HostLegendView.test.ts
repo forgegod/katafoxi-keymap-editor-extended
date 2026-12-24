@@ -50,31 +50,19 @@ describe('HostLegendView', () => {
     expect(highlight.querySelector('.view-label')?.textContent).toBe('Differences')
   })
 
-  it('labels both modes and shows difference samples under the toggle', () => {
+  it('toggles Differences in the View group with the samples on the keyboard stage', () => {
     editor.hostLegend = addHostLanguage(editor.hostLegend, 'ru')
-    editor.symbolAlignOn = true
+    editor.symbolAlignOn = false
     mountView()
 
     const highlight = button('Highlight symbol differences')
     expect(highlight.disabled).toBe(false)
-    expect(highlight.title).toBe(
-      'Highlight symbol differences between the languages on the key'
-    )
-    expect(highlight.querySelector('.view-label')?.textContent).toBe('Differences')
-    const slot = highlight.nextElementSibling
-    expect(slot).toBeInstanceOf(HTMLElement)
-    expect(slot?.classList.contains('align-slot')).toBe(true)
-    expect(slot?.classList.contains('on')).toBe(true)
-    expect(
-      target.querySelector('.sample .moved')?.closest('.sample')?.textContent?.replace(/\s+/g, ' ').trim()
-    ).toBe('position')
-    expect(
-      target.querySelector('.sample .basic')?.closest('.sample')?.textContent?.replace(/\s+/g, ' ').trim()
-    ).toBe('basic')
-    expect(
-      target.querySelector('.sample .win')?.closest('.sample')?.textContent?.replace(/\s+/g, ' ').trim()
-    ).toBe('Win AltGr')
-    expect(button('Stack languages').disabled).toBe(true)
+    expect(highlight.closest('[role="group"]')?.getAttribute('aria-label')).toBe('View')
+    expect(highlight.getAttribute('aria-pressed')).toBe('false')
+    highlight.click()
+    flushSync()
+    expect(highlight.getAttribute('aria-pressed')).toBe('true')
+    expect(target.querySelector('[aria-label="Symbol difference marks"]')).toBeNull()
   })
 
   it('turns stacking on when a third language is present', () => {
@@ -112,8 +100,6 @@ describe('HostLegendView', () => {
 
     const modes = [...target.querySelectorAll('.view-toggle')]
     const scheme = button('Show matrix scheme')
-    const board = target.querySelector('.board-row')
-    if (!(board instanceof HTMLElement)) throw new Error('missing board row')
     expect(modes.map(el => el.getAttribute('aria-label'))).toEqual([
       'Stack languages',
       'Highlight symbol differences',
@@ -121,11 +107,7 @@ describe('HostLegendView', () => {
       'Show matrix scheme',
       'Edit ZMK combos: pick key positions on the board'
     ])
-    expect(board.contains(modes[2]!)).toBe(true)
-    expect(board.contains(scheme)).toBe(true)
-    expect(modes[2]?.nextElementSibling?.classList.contains('scheme-slot')).toBe(true)
-    expect(scheme.classList.contains('view-toggle')).toBe(true)
-    expect(scheme.classList.contains('half')).toBe(true)
+    expect(modes[2]?.nextElementSibling).toBe(scheme)
     expect(scheme.classList.contains('on')).toBe(false)
     expect(scheme.getAttribute('aria-pressed')).toBe('false')
     expect(scheme.querySelector('.view-label')?.textContent).toBe('Scheme')
@@ -154,9 +136,8 @@ describe('HostLegendView', () => {
     expect(combos.getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('keeps the scheme slot beside layer colors', () => {
+  it('keeps all five controls in the same View group', () => {
     mountView()
-    expect(target.querySelector('.board-row .scheme-slot')).toBeInstanceOf(HTMLElement)
-    expect(button('Layer colors').classList.contains('half')).toBe(true)
+    expect(target.querySelectorAll('[aria-label="View"] > button')).toHaveLength(5)
   })
 })

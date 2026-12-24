@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import {
+    conditionalLayerHover,
     conditionalLayerRowPeer,
     conditionalLayerWhenTitle,
     hostLanguagesAvailable,
     hostLegendColumns,
+    toggleShownLayer,
     type HostLanguageId,
     type ParsedKeymap
   } from '@keymap-editor/keymap-core'
@@ -17,7 +19,8 @@
     type HostLegendLayerRowModel
   } from './HostLegendLayerRow.svelte'
   import ConditionalLayers from './ConditionalLayers.svelte'
-  import HostLegendView from './HostLegendView.svelte'
+  import Button from './Common/Button.svelte'
+  import { layerToneStyle } from '../layer-tone'
   import HostProfileBar from './HostProfileBar.svelte'
 
   const view = $derived(editor.hostLegend)
@@ -40,13 +43,13 @@
 
   let { forceOpen = false }: Props = $props()
 
-  let hovered = $state(false)
-  let focused = $state(false)
+  let unfolded = $state(false)
   let openProfile = $state<HostLanguageId | null>(null)
   let pickingNew = $state(false)
   let pickingFor = $state<HostLanguageId | null>(null)
   let renamingIndex = $state<number | null>(null)
   let editing = $state('')
+  let renameTrigger: HTMLButtonElement | null = null
   let pendingDelete = $state<{ index: number; name: string } | null>(null)
   let editingWhen = $state(false)
   let operationMessage = $state('')
@@ -55,15 +58,9 @@
   let pendingMove = $state.raw<MoveDraft | null>(null)
   let draggedMove = $state.raw<MoveDraft | null>(null)
   let dropTarget = $state<number | null>(null)
-  let restoringFocus = $state(false)
   let moveTarget = $state(1)
-  let stripEl: HTMLDivElement | undefined = $state()
   let panelEl: HTMLDivElement | undefined = $state()
   let confirmDeleteBtn: HTMLButtonElement | undefined = $state()
-  /** Resting strip size while the overlay is expanded (panel is position:absolute). */
-  let sizerWidth = $state(0)
-  let sizerHeight = $state(0)
-  const busy = $derived(renamingIndex != null || pendingDelete != null || editingWhen || pendingMove != null)
   onDestroy(editor.registerLayerOperationGuard(() => {
     if (renamingIndex != null) return 'layer name'
     if (pendingDelete != null) return 'layer deletion'
@@ -71,15 +68,7 @@
     if (pendingMove) return 'layer move'
     return null
   }))
-  const open = $derived(forceOpen || hovered || focused || busy || draggedMove != null || restoringFocus)
-
-  function captureRestingSize() {
-    if (open) return
-    const body = panelEl?.querySelector('.legend-body')
-    if (!(body instanceof HTMLElement)) return
-    sizerWidth = body.offsetWidth
-    sizerHeight = body.offsetHeight
-  }
+  const open = $derived(forceOpen || unfolded)
 
   const conditionalRules = $derived(editor.draftKeymap?.conditionalLayers ?? [])
   const allRows = $derived(
@@ -94,52 +83,56 @@
       })
     )
   )
-  /** Resting strip: the sample layer. Marked and hidden layers open over the board. */
-  const restingRows = $derived.by(() => {
-    const sample = allRows.filter(row => row.index === 0)
-    return sample.length > 0 ? sample : allRows.slice(0, 1)
-  })
-  const visibleRows = $derived(
-    (open ? allRows : restingRows).filter(row => !multilang || row.index === 0)
+  const visibleRows = $derived(allRows.filter(row => !multilang || row.index === 0))
+  const showAddColumn = $derived(pickingNew || addable.length > 0)
+  const addColumnWidth = $derived(view.columns.length < 2 ? 7.5 : 4.5)
+  const tableWidth = $derived(
+    7.5 + columns.reduce((width, column) => width + (column.wide ? 10.5 : 4), 0) +
+      (showAddColumn ? addColumnWidth : 0)
   )
 
-  const columnCount = $derived(
-    1 +
-      columns.reduce((count, column) => count + (column.wide ? 3 : 1), 0) +
-      (addable.length || pickingNew ? 1 : 0)
-  )
-
-  function handleFocusOut(event: FocusEvent) {
-    const root = event.currentTarget as HTMLElement
-    const next = event.relatedTarget
-    if (next instanceof Node && root.contains(next)) return
-    focused = false
+  function toggleLayer(index: number) {
+    if (index === 0) {
+      editor.layerView = { ...layers, layer0Raw: !layers.layer0Raw }
+    } else {
+      editor.layerView = toggleShownLayer(layers, index)
+    }
   }
 
-  function handleMouseLeave() {
-    hovered = false
-    if (busy) return
-    const active = document.activeElement
-    // Pointer movement must not dismiss keyboard-focused structural controls.
-    if (active instanceof HTMLElement && stripEl?.contains(active) && active.matches('[data-layer-action]')) return
-    focused = false
-    if (active instanceof HTMLElement && stripEl?.contains(active)) active.blur()
+  function startRename(index: number, trigger: HTMLButtonElement) {
+    renameTrigger = trigger
+    pendingDelete = null
+    renamingIndex = index
+    editing = layerNames[index]
   }
 
-  function cancelRename() {
+  function cancelRename(restoreFocus = true) {
+    if (restoreFocus) renameTrigger?.focus()
+    renameTrigger = null
     renamingIndex = null
     editing = ''
   }
 
+  function applyRename() {
+    const index = renamingIndex
+    if (index == null) return
+    const name = editing.trim()
+    if (!name) return
+    if (name !== layerNames[index]) editor.renameLayer(index, name)
+    cancelRename()
+  }
+
+  function focusRenameInput(node: HTMLInputElement) {
+    node.focus()
+    node.select()
+  }
+
   async function focusLayerAction(index: number, action: 'duplicate' | 'move') {
     const currentDocument = editor.draftKeymap
-    // Removing the select fires focusout before the replacement control can focus.
-    restoringFocus = true
     await tick()
     if (editor.draftKeymap === currentDocument) {
-      panelEl?.querySelector<HTMLButtonElement>(`tr[data-layer="${index}"] [data-layer-action="${action}"]`)?.focus()
+      panelEl?.querySelector<HTMLButtonElement>(`[data-action-layer="${index}"] [data-layer-action="${action}"]`)?.focus()
     }
-    restoringFocus = false
   }
 
   function duplicateLayer(index: number) {
@@ -292,312 +285,414 @@
       event.stopPropagation()
       return
     }
-    hovered = false
   }
 
   function dismissStripChrome() {
     cancelMove(false)
-    cancelRename()
     cancelDelete()
     editingWhen = false
   }
 
-  /** Keep the empty sizer in sync with the in-flow panel while collapsed. */
-  $effect(() => {
-    if (!panelEl || open) return
-    const body = panelEl.querySelector('.legend-body')
-    if (!(body instanceof HTMLElement)) return
-    const sync = () => {
-      // Skip if we already expanded this tick (observer can fire before effect cleanup).
-      if (open) return
-      sizerWidth = body.offsetWidth
-      sizerHeight = body.offsetHeight
-    }
-    sync()
-    const observer = new ResizeObserver(sync)
-    observer.observe(body)
-    return () => observer.disconnect()
-  })
-
+  function toggleDetails() {
+    if (forceOpen) return
+    unfolded = !unfolded
+    if (unfolded) return
+    dismissStripChrome()
+    cancelRename(false)
+    cancelDrag()
+    pickingNew = false
+    pickingFor = null
+    openProfile = null
+  }
 </script>
-
-{#snippet legendTable(rows: HostLegendLayerRowModel[])}
-  <div class="legend-body">
-    <HostLegendView />
-    <div class="legend-main" data-tour="legend-main">
-      <HostAssemblyBar />
-      <div class="legend-table-row">
-        <table>
-          <thead>
-            <tr>
-              <th class="layer-col" scope="col">Layer</th>
-              {#each columns as column, index (column.language)}
-                <HostLegendLanguageHead
-                  {column}
-                  interactive
-                  groupStart={index > 0}
-                  languagesStacked={multilang}
-                  bind:pickingFor
-                  bind:pickingNew
-                  bind:openProfile
-                />
-              {/each}
-              {#if pickingNew || addable.length > 0}
-                <HostLegendLanguageHead
-                  interactive
-                  bind:pickingFor
-                  bind:pickingNew
-                  bind:openProfile
-                />
-              {/if}
-            </tr>
-          </thead>
-          <tbody id="host-legend-layers">
-            {#each rows as row (row.index)}
-              <HostLegendLayerRow
-                {row}
-                {columns}
-                interactive
-                canDelete={layerNames.length > 1}
-                showAddColumn={pickingNew || addable.length > 0}
-                onduplicate={open && !multilang ? duplicateLayer : undefined}
-                onmove={open && !multilang ? startMove : undefined}
-                ondragstart={startDrag}
-                ondragover={dragOver}
-                ondrop={dropMove}
-                ondragend={cancelDrag}
-                dropTarget={dropTarget === row.index}
-                bind:renamingIndex
-                bind:editing
-                bind:pendingDelete
-              />
-            {/each}
-          </tbody>
-          {#if open}
-            <tfoot>
-              <tr>
-                <td colspan={columnCount} class="operation-feedback">
-                  <p>Layer 0 stays fixed. Moves change priority, not reference targets. Choose Move, or drag it onto another Move control.</p>
-                  {#if pendingMove}
-                    <div class="move-controls" role="group" aria-label={`Move layer ${layerNames[pendingMove.index]}`}>
-                      <label>
-                        New layer position
-                        <select aria-label="New layer position" bind:value={moveTarget} use:focusMoveTarget>
-                          {#each layerNames as name, index}
-                            {#if index > 0}<option value={index}>{index} · {name}</option>{/if}
-                          {/each}
-                        </select>
-                      </label>
-                      <button type="button" aria-label="Apply layer move" onclick={applyMove}>Apply move</button>
-                      <button type="button" aria-label="Cancel layer move" onclick={() => cancelMove()}>Cancel</button>
-                    </div>
-                  {/if}
-                  <span role="status" aria-live="polite" aria-atomic="true">{operationMessage}</span>
-                </td>
-              </tr>
-              <tr>
-                <th colspan={columnCount}>
-                  <button type="button" class="add-layer" onclick={() => editor.addLayer()}>
-                    Add Layer
-                  </button>
-                </th>
-              </tr>
-              <tr>
-                <th class="when-cell" colspan={columnCount}>
-                  <ConditionalLayers bind:editing={editingWhen} />
-                </th>
-              </tr>
-            </tfoot>
-          {/if}
-        </table>
-        <HostSymbolCatalog />
-      </div>
-    </div>
-  </div>
-{/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
-  bind:this={stripEl}
-  class="host-legend-strip"
-  class:expanded={open}
+  class="host-legend-strip legend-panel"
+  bind:this={panelEl}
   role="region"
-  aria-label="Host legend"
+  aria-label="Layer"
   use:clickOutside={{ event: 'click', handler: dismissStripChrome }}
-  onmouseenter={() => {
-    captureRestingSize()
-    hovered = true
-  }}
-  onmouseleave={handleMouseLeave}
-  onfocusin={() => {
-    captureRestingSize()
-    focused = true
-  }}
-  onfocusout={handleFocusOut}
   onkeydown={handleKeydown}
 >
-  <!-- Empty box holds resting size while the live panel overlays as position:absolute. -->
-  <div
-    class="legend-sizer"
-    class:holding={open}
-    aria-hidden="true"
-    inert
-    style:width={open && sizerWidth ? `${sizerWidth}px` : undefined}
-    style:height={open && sizerHeight ? `${sizerHeight}px` : undefined}
-  ></div>
-  <div class="legend-panel" class:overlay={open} bind:this={panelEl}>
-    <div class="legend-scroll">
-      {@render legendTable(visibleRows)}
-    </div>
-    <HostProfileBar />
-    {#if pendingDelete}
-      <div class="delete-confirm" role="alertdialog" aria-modal="true" aria-label="Delete layer">
-        <p>Delete layer {pendingDelete.name}?</p>
-        <div class="delete-confirm-actions">
-          <button
-            type="button"
-            class="confirm-delete"
-            bind:this={confirmDeleteBtn}
-            onclick={confirmDelete}
-          >
-            Delete
-          </button>
-          <button type="button" class="cancel-delete" onclick={cancelDelete}>
-            Cancel
-          </button>
+  <div class="layer-strip">
+    <span class="lane-label">Layer</span>
+    {#each allRows as row (row.index)}
+      {@const on = row.index === 0 ? !layers.layer0Raw : row.marked}
+      <button
+        type="button"
+        class="layer-switch"
+        data-tour="layer-eye"
+        aria-pressed={on}
+        aria-label={row.index === 0 ? `Show host legend ${row.name}` : `Show ${row.name}`}
+        style={layerToneStyle(row.index)}
+        onclick={() => toggleLayer(row.index)}
+        onmouseenter={() => editor.setLegendHover(conditionalLayerHover(row.index, conditionalRules))}
+        onmouseleave={() => editor.setLegendHover(null)}
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path d="M2.8 12s3.4-6.5 9.2-6.5S21.2 12 21.2 12s-3.4 6.5-9.2 6.5S2.8 12 2.8 12Z" />
+          <circle cx="12" cy="12" r="2.75" />
+          {#if !on}<path d="M3.5 3.5 20.5 20.5" />{/if}
+        </svg>
+        <span class="layer-index" aria-hidden="true">{row.index}</span>
+        <span class="switch-name">{row.name}</span>
+        <span class="switch-state" aria-hidden="true">{on ? 'On' : 'Off'}</span>
+      </button>
+    {/each}
+    <Button
+      class="fold-details"
+      aria-expanded={open}
+      aria-controls="layer-details-area"
+      disabled={forceOpen}
+      onclick={toggleDetails}
+    >{open ? 'Fold table & actions' : 'Unfold table & actions'}</Button>
+  </div>
+
+  <div id="layer-details-area" hidden={!open}>
+    {#if open}
+      <div class="legend-main" data-tour="legend-main">
+        <HostAssemblyBar />
+        <div class="layer-details">
+          <div class="legend-scroll">
+            <table style:width={`${tableWidth}rem`}>
+              <colgroup>
+                <col style:width="7.5rem" />
+                {#each columns as column (column.language)}
+                  <col style:width={column.wide ? '6.5rem' : '4rem'} />
+                  {#if column.wide}<col span="2" style:width="2rem" />{/if}
+                {/each}
+                {#if showAddColumn}<col style:width={`${addColumnWidth}rem`} />{/if}
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Layer</th>
+                  {#each columns as column, index (column.language)}
+                    <HostLegendLanguageHead
+                      {column}
+                      interactive
+                      groupStart={index > 0}
+                      languagesStacked={multilang}
+                      bind:pickingFor
+                      bind:pickingNew
+                      bind:openProfile
+                    />
+                  {/each}
+                  {#if showAddColumn}
+                    <HostLegendLanguageHead interactive bind:pickingFor bind:pickingNew bind:openProfile />
+                  {/if}
+                </tr>
+              </thead>
+              <tbody id="host-legend-layers">
+                {#each visibleRows as row (row.index)}
+                  <HostLegendLayerRow {row} {columns} {showAddColumn} />
+                {/each}
+              </tbody>
+            </table>
+          </div>
+
+          <section class="layer-actions" aria-labelledby="layer-actions-title">
+            <h2 id="layer-actions-title">Layer actions &amp; rules</h2>
+            <ul class="action-list">
+              {#each allRows as row (row.index)}
+                <li data-action-layer={row.index}>
+                  <div class="layer-action-row">
+                    <span class="action-name">{row.index} · {row.name}</span>
+                    <Button
+                      aria-label={`Rename layer ${row.name} (${row.index})`}
+                      data-layer-action="rename"
+                      onclick={event => startRename(row.index, event.currentTarget)}
+                    >Rename</Button>
+                    <Button
+                      aria-label={`Duplicate layer ${row.name} (${row.index})`}
+                      data-layer-action="duplicate"
+                      onclick={() => duplicateLayer(row.index)}
+                    >Duplicate</Button>
+                    <Button
+                      class={dropTarget === row.index ? 'drop-target' : ''}
+                      aria-label={`Move layer ${row.name} (${row.index})`}
+                      aria-disabled={row.index === 0}
+                      data-layer-action="move"
+                      draggable={row.index > 0}
+                      ondragstart={event => startDrag(event, row.index)}
+                      ondragover={event => dragOver(event, row.index)}
+                      ondrop={event => dropMove(event, row.index)}
+                      ondragend={cancelDrag}
+                      onclick={() => startMove(row.index)}
+                    >Move</Button>
+                    {#if layerNames.length > 1}
+                      <Button
+                        variant="danger"
+                        class="delete-layer"
+                        aria-label={`Delete layer ${row.name}`}
+                        onclick={() => {
+                          cancelRename(false)
+                          pendingDelete = { index: row.index, name: row.name }
+                        }}
+                      >Delete</Button>
+                    {/if}
+                  </div>
+                  {#if renamingIndex === row.index}
+                    <div class="action-form">
+                      <label>
+                        Layer name
+                        <input
+                          bind:value={editing}
+                          use:focusRenameInput
+                          onkeydown={event => {
+                            if (event.key !== 'Enter' || event.isComposing) return
+                            event.preventDefault()
+                            applyRename()
+                          }}
+                        />
+                      </label>
+                      <Button variant="accent" disabled={!editing.trim()} onclick={applyRename}>Apply</Button>
+                      <Button onclick={() => cancelRename()}>Cancel</Button>
+                    </div>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+            <div class="operation-feedback">
+              <p>Layer 0 stays fixed. Moves change priority and preserve reference targets.</p>
+              {#if pendingMove}
+                <div class="action-form" role="group" aria-label={`Move layer ${layerNames[pendingMove.index]}`}>
+                  <label>
+                    New layer position
+                    <select aria-label="New layer position" bind:value={moveTarget} use:focusMoveTarget>
+                      {#each layerNames as name, index}
+                        {#if index > 0}<option value={index}>{index} · {name}</option>{/if}
+                      {/each}
+                    </select>
+                  </label>
+                  <Button variant="accent" aria-label="Apply layer move" onclick={applyMove}>Apply move</Button>
+                  <Button aria-label="Cancel layer move" onclick={() => cancelMove()}>Cancel</Button>
+                </div>
+              {/if}
+              <span role="status" aria-live="polite" aria-atomic="true">{operationMessage}</span>
+            </div>
+            <Button class="add-layer" variant="accentOutline" onclick={() => editor.addLayer()}>Add Layer</Button>
+            <ConditionalLayers bind:editing={editingWhen} />
+          </section>
         </div>
       </div>
     {/if}
   </div>
+
+  <HostSymbolCatalog />
+  <HostProfileBar />
+  {#if pendingDelete}
+    <div class="delete-confirm" role="alertdialog" aria-modal="true" aria-label="Delete layer">
+      <p>Delete layer {pendingDelete.name}?</p>
+      <div class="delete-confirm-actions">
+        <button type="button" class="confirm-delete" bind:this={confirmDeleteBtn} onclick={confirmDelete}>
+          Delete
+        </button>
+        <Button class="cancel-delete" onclick={cancelDelete}>Cancel</Button>
+      </div>
+    </div>
+  {/if}
 </div>
 
 <style>
   .host-legend-strip {
     position: relative;
-    z-index: 4;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 16px 24px;
-    width: max-content;
-    max-width: 100%;
     min-width: 0;
-    padding: 0;
-    font-size: var(--font-md);
+    max-width: 100%;
+    font-size: var(--font-sm);
     color: var(--text-muted);
   }
 
-  .legend-sizer {
-    display: none;
+  .layer-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+  }
+
+  .layer-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     max-width: 100%;
-    pointer-events: none;
-  }
-
-  .legend-sizer.holding {
-    display: block;
-    visibility: hidden;
-  }
-
-  .legend-panel {
-    position: relative;
-    z-index: 4;
-    max-width: 100%;
-    background: transparent;
-  }
-
-  .legend-scroll {
-    /* Only the table scrolls; notes and confirmation stay outside its clip. */
-    overflow-x: auto;
-  }
-
-  .legend-panel.overlay {
-    position: absolute;
-    top: 0;
-    left: 0;
-  }
-
-  .host-legend-strip.expanded .legend-panel {
-    padding: 0 0 4px;
-    background: color-mix(in srgb, var(--surface) 88%, var(--stage-bg));
+    min-height: var(--chrome-h);
+    padding: 2px 6px;
+    border: 1px dashed var(--border-strong);
     border-radius: 6px;
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.14);
+    background: var(--surface);
+    color: var(--text-muted);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
   }
 
-  .legend-table-row {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
+  .layer-switch[aria-pressed='true'] {
+    border-style: solid;
+    border-color: color-mix(in srgb, var(--layer-tone) 68%, var(--text));
+    background: color-mix(in srgb, var(--layer-tone) 16%, var(--surface));
+    color: var(--text);
   }
 
-  .legend-body {
-    display: flex;
-    /* Scroll the whole table, never wrap headers away from their layer cells. */
-    width: max-content;
-    align-items: flex-start;
-    gap: 10px;
+  .layer-switch svg {
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .layer-switch[aria-pressed='true'] svg {
+    color: color-mix(in srgb, var(--layer-tone) 53%, var(--text));
+  }
+
+  .switch-name {
+    overflow-wrap: anywhere;
+  }
+
+  .layer-index,
+  .switch-state {
+    flex: none;
+    font-size: var(--font-xs);
+    font-weight: 700;
+  }
+
+  .switch-state {
+    min-width: 2em;
+    text-align: center;
+  }
+
+  .layer-switch:hover,
+  .layer-switch:focus-visible {
+    border-color: var(--accent);
   }
 
   .legend-main {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    padding-left: 2px;
+    padding-top: 6px;
+  }
+
+  .layer-details {
+    display: grid;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  @media (min-width: 72rem) {
+    .layer-details {
+      grid-template-columns: minmax(0, max-content) minmax(22rem, 1fr);
+    }
+  }
+
+  .legend-scroll {
+    overflow-x: auto;
   }
 
   table {
+    table-layout: fixed;
     border-collapse: collapse;
-    width: max-content;
-    border: 1px solid color-mix(in srgb, var(--shade) 14%, transparent);
-    background: color-mix(in srgb, var(--surface) 55%, transparent);
+    border: 1px solid var(--border-soft);
+    background: var(--surface);
   }
 
   th {
     padding: 2px 5px;
+    border: 1px solid var(--border-soft);
     text-align: left;
-    font-weight: 500;
-    white-space: nowrap;
-    border: 1px solid color-mix(in srgb, var(--shade) 8%, transparent);
-  }
-
-  thead th {
     font-size: var(--font-xs);
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    color: var(--text-muted);
-    background: color-mix(in srgb, var(--surface) 40%, transparent);
-  }
-
-  thead th.layer-col {
-    color: var(--text-muted);
     font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+  }
+
+  .legend-scroll :global(button),
+  .layer-actions :global(button) {
+    min-width: 24px;
+    min-height: 24px;
     font-size: var(--font-xs);
   }
 
-  .add-layer {
+  .legend-scroll :global(.lang-list) {
+    max-height: min(20rem, 70vh, var(--legend-popover-max-height, 70vh));
+  }
+
+  .layer-actions {
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid var(--border-soft);
+    border-radius: 7px;
+    background: var(--surface);
+  }
+
+  .layer-actions h2 {
+    margin: 0 0 6px;
+    color: var(--text);
+    font-size: var(--font-md);
+  }
+
+  .action-list {
+    display: grid;
+    gap: 4px;
     margin: 0;
-    padding: 1px 0;
-    border: 0;
-    background: transparent;
-    color: var(--accent);
-    font: inherit;
+    padding: 0;
+    list-style: none;
+  }
+
+  .layer-action-row,
+  .action-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .action-name {
+    flex: 1 1 5.5rem;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+
+  .layer-action-row :global(.ui-btn),
+  .action-form :global(.ui-btn) {
+    height: 24px;
+    padding-inline: 5px;
+  }
+
+  .layer-actions :global([aria-disabled='true']) {
+    color: var(--text-muted);
+    cursor: not-allowed;
+  }
+
+  .layer-actions :global(.drop-target) {
+    outline: 2px solid var(--accent);
+  }
+
+  .action-form {
+    align-items: flex-end;
+    margin: 6px 0;
+  }
+
+  .action-form label {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .action-form select,
+  .action-form input {
+    box-sizing: border-box;
+    min-width: 24px;
+    min-height: 26px;
+    max-width: 100%;
+    padding: 2px 4px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--text);
     font-size: var(--font-sm);
-    cursor: pointer;
-  }
-
-  .add-layer:hover {
-    text-decoration: underline;
-  }
-
-  tfoot th {
-    font-weight: 400;
   }
 
   .operation-feedback {
-    white-space: normal;
-    max-width: 28rem;
-    padding: 4px 5px;
+    margin: 6px 0;
     font-size: var(--font-xs);
   }
 
@@ -605,45 +700,45 @@
     margin: 0 0 4px;
   }
 
-  .move-controls {
+  .layer-actions :global(.when-draft) {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin: 6px 0;
+    max-width: 100%;
   }
 
-  .move-controls select,
-  .move-controls button {
-    font: inherit;
-    color: var(--text);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 3px;
-    padding: 4px;
+  .layer-actions :global(.when-kicker) {
+    flex-basis: 100%;
   }
 
-  tfoot th.when-cell {
+  .layer-actions :global(.when-chip) {
     white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .host-legend-strip :global(.profile-note) {
+    position: static;
+    box-sizing: border-box;
+    margin-top: 4px;
   }
 
   .delete-confirm {
-    position: absolute;
-    top: calc(100% - 2px);
-    left: 0;
-    z-index: 5;
-    margin: 0;
+    position: fixed;
+    inset: 50% auto auto 50%;
+    z-index: var(--modal-z);
+    transform: translate(-50%, -50%);
+    box-sizing: border-box;
+    width: min(16rem, calc(100vw - 24px));
     padding: 10px 12px;
-    width: 180px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
     background: var(--surface);
     color: var(--text);
-    border-radius: 8px;
     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+    overflow-wrap: anywhere;
   }
 
   .delete-confirm p {
     margin: 0 0 8px;
-    font-size: var(--font-sm);
   }
 
   .delete-confirm-actions {
@@ -651,23 +746,14 @@
     gap: 6px;
   }
 
-  .delete-confirm button {
-    flex: 1;
-    height: 26px;
-    border: none;
-    border-radius: 13px;
-    cursor: pointer;
-    font: inherit;
-    font-size: var(--font-xs);
-  }
-
   .confirm-delete {
+    min-height: var(--chrome-h);
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
     background: var(--danger);
     color: var(--on-accent);
-  }
-
-  .cancel-delete {
-    background: var(--fill);
-    color: var(--text);
+    cursor: pointer;
+    font: inherit;
   }
 </style>

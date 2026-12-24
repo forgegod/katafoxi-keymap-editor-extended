@@ -23,6 +23,7 @@
   import ThemeToggle from './lib/components/ThemeToggle.svelte'
   import HostBasicGaps from './lib/components/HostBasicGaps.svelte'
   import HostLegendPicker from './lib/components/HostLegendPicker.svelte'
+  import HostLegendView from './lib/components/HostLegendView.svelte'
   import HostPipeline from './lib/components/HostPipeline.svelte'
   import CoachTour from './lib/components/CoachTour.svelte'
   import Loader from './lib/components/Common/Loader.svelte'
@@ -83,6 +84,11 @@
     window.addEventListener('beforeunload', onBeforeUnload)
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   })
+
+  // The intro is rendered by index.html and stays mounted alongside the editor.
+  function placeDemoStatus(node: HTMLElement) {
+    document.querySelector('#app-root > .site-intro')?.appendChild(node)
+  }
 
   async function initialize() {
     editor.initCatalogs()
@@ -206,6 +212,13 @@
 </script>
 
 <Loader load={initialize}>
+  {#if editor.source === 'demo'}
+    <span
+      class="demo-status"
+      use:placeDemoStatus
+      title="Starter layout edits stay in this browser. Connect GitHub or Local to save a real config."
+    >Start — not saved to a repo</span>
+  {/if}
   <div class="chrome-corner">
     {#if editor.source === 'demo' && editor.draftKeymap}
       <Button
@@ -227,8 +240,8 @@
       <div class="chrome-editor">
       <!-- Pipeline chrome: buttons use Common/Button (not #actions descendant styles). -->
       <div class="app-chrome" id="actions">
-        <div class="chrome-pipelines">
-          <div class="chrome-lane chrome-zmk" aria-label="What the firmware sends">
+        <div class="chrome-lane" role="group" aria-label="ZMK editor controls" class:loaded={!!editor.draftKeymap}>
+          <div class="chrome-group chrome-firmware" role="group" aria-label="What the firmware sends">
             <span
               class="lane-label"
               class:loading={zmkBusy}
@@ -261,7 +274,7 @@
                     : editor.isDirty
                     ? 'Revert all unpublished edits to the last loaded keymap'
                     : editor.source === 'github' && editor.isHostRepoDirty
-                    ? 'No unpublished firmware edits to discard — only the host layout differs from the repo (use Discard host changes in the HOST lane)'
+                    ? 'No unpublished firmware edits to discard — only the host layout differs from the repo (use Discard host changes in the Host controls)'
                     : 'No unpublished edits to discard'}
                   disabled={!editor.isDirty || editor.saving}
                   onclick={() => {
@@ -299,7 +312,7 @@
             </div>
 
             {#if editor.draftKeymap}
-              <div class="chrome-group actions-history">
+              <div class="chrome-group firmware-tools">
                 <MacroPanel />
                 <BehaviorPanel />
                 <LayoutDiscovery />
@@ -321,6 +334,11 @@
                     />
                   {/key}
                 {/key}
+              </div>
+            {/if}
+
+            <div class="chrome-group history-publish">
+              {#if editor.draftKeymap}
                 <Button
                   variant="icon"
                   class="history"
@@ -347,76 +365,69 @@
                     <path d="M20 9H9a5 5 0 0 0 0 10h3" />
                   </svg>
                 </Button>
-              </div>
-            {/if}
+              {/if}
 
-            <div class="chrome-group actions-publish">
-              {#if editor.source === 'filesystem'}
-                <Button
-                  variant="outline"
-                  title="Open filesystem Save, reconnect and recovery controls"
-                  onclick={() => (openSourceRequest = 'filesystem')}
-                >Filesystem actions</Button>
-              {/if}
-              {#if editor.source === 'demo'}
-                <span
-                  class="demo-status"
-                  title="Starter layout edits stay in this browser. Connect GitHub or Local to save a real config."
-                >
-                  Start — not saved to a repo
-                </span>
-              {/if}
-              {#if editor.source === 'clipboard' && editor.draftKeymap}
-                <Button
-                  variant="publish"
-                  ready={editor.isDirty || !clipboardExport}
-                  title="Copy the current .keymap text so you can paste it into your firmware repo"
-                  disabled={editor.saving}
-                  onclick={() => void handleCopyClipboard()}
-                >
-                  {editor.saving ? 'Copying' : 'Copy .keymap'}
-                  {#if editor.saving}<Spinner />{/if}
-                </Button>
-              {/if}
-              {#if editor.source === 'local'}
-                <Button
-                  variant="publish"
-                  ready={editor.isDirty}
-                  disabled={!editor.isDirty || editor.saving}
-                  onclick={handleWriteFiles}
-                >
-                  {editor.saving ? 'Saving' : 'Write files'}
-                  {#if editor.saving}<Spinner />{/if}
-                </Button>
-              {/if}
-              {#if editor.source === 'github'}
-                <Button
-                  variant="publish"
-                  ready={editor.isPublishDirty}
-                  title={editor._omitHostKeymapSnapshotOnCommit
-                    ? editor.hasLocalHostRecovery
-                      ? 'Commit firmware only; host edits cannot be saved to GitHub'
-                      : 'Commit firmware only; host snapshot and install-file writes are disabled'
-                    : 'Commit keymap and host layout snapshot to the GitHub repository'}
-                  disabled={!editor.isPublishDirty || editor.saving}
-                  onclick={handleCommitToGitHub}
-                >
-                  {editor.saving ? 'Saving' : 'Commit'}
-                  {#if editor.saving}<Spinner />{/if}
-                </Button>
-                {#if editor.githubMeta}
-                  <FirmwareBuild
-                    repository={editor.githubMeta.repository}
-                    branch={editor.githubMeta.branch}
-                    refreshKey={buildRefresh}
-                  />
+              <div class="chrome-group actions-publish">
+                {#if editor.source === 'filesystem'}
+                  <Button
+                    variant="outline"
+                    title="Open filesystem Save, reconnect and recovery controls"
+                    onclick={() => (openSourceRequest = 'filesystem')}
+                  >Filesystem actions</Button>
                 {/if}
-              {/if}
+                {#if editor.source === 'clipboard' && editor.draftKeymap}
+                  <Button
+                    variant="publish"
+                    ready={editor.isDirty || !clipboardExport}
+                    title="Copy the current .keymap text so you can paste it into your firmware repo"
+                    disabled={editor.saving}
+                    onclick={() => void handleCopyClipboard()}
+                  >
+                    {editor.saving ? 'Copying' : 'Copy .keymap'}
+                    {#if editor.saving}<Spinner />{/if}
+                  </Button>
+                {/if}
+                {#if editor.source === 'local'}
+                  <Button
+                    variant="publish"
+                    ready={editor.isDirty}
+                    disabled={!editor.isDirty || editor.saving}
+                    onclick={handleWriteFiles}
+                  >
+                    {editor.saving ? 'Saving' : 'Write files'}
+                    {#if editor.saving}<Spinner />{/if}
+                  </Button>
+                {/if}
+                {#if editor.source === 'github'}
+                  <Button
+                    variant="publish"
+                    ready={editor.isPublishDirty}
+                    title={editor._omitHostKeymapSnapshotOnCommit
+                      ? editor.hasLocalHostRecovery
+                        ? 'Commit firmware only; host edits cannot be saved to GitHub'
+                        : 'Commit firmware only; host snapshot and install-file writes are disabled'
+                      : 'Commit keymap and host layout snapshot to the GitHub repository'}
+                    disabled={!editor.isPublishDirty || editor.saving}
+                    onclick={handleCommitToGitHub}
+                  >
+                    {editor.saving ? 'Saving' : 'Commit'}
+                    {#if editor.saving}<Spinner />{/if}
+                  </Button>
+                  {#if editor.githubMeta}
+                    <FirmwareBuild
+                      repository={editor.githubMeta.repository}
+                      branch={editor.githubMeta.branch}
+                      refreshKey={buildRefresh}
+                    />
+                  {/if}
+                {/if}
+              </div>
             </div>
           </div>
 
           {#if editor.draftKeymap}
-            <div class="chrome-lane chrome-host" aria-label="What the OS types">
+            <HostLegendView />
+            <div class="chrome-group chrome-host" role="group" aria-label="What the OS types">
               <HostPipeline />
               {#if editor.source === 'github' && editor._omitHostKeymapSnapshotOnCommit && editor.hasLocalHostRecovery}
                 <Button variant="danger" disabled={editor.hostRecoveryBusy || editor.saving} onclick={() => void editor.discardLocalHostEdits()}>
@@ -548,17 +559,19 @@
   }
 
   .app-top {
-    flex: none;
+    flex: 0 1 auto;
     min-width: 0;
-    padding: 6px 8px 0;
+    min-height: 0;
+    overflow: auto;
+    scroll-padding-block: 6px;
+    padding: 6px 8px 4px;
     background: var(--stage-bg);
   }
 
   .chrome-editor {
     display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 6px 16px;
+    flex-direction: column;
+    gap: 6px;
   }
 
   .chrome-corner {
@@ -597,22 +610,11 @@
     box-shadow: none;
   }
 
-  .chrome-pipelines {
-    display: flex;
-    flex: 0 0 auto;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-    max-width: 100%;
-  }
-
-  /* Each pipeline is its own sausage; stage shows in the gap between. */
   .chrome-lane {
     display: flex;
-    flex: 0 0 auto;
     flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 4px 6px;
+    align-items: center;
+    gap: 4px 10px;
     max-width: 100%;
     box-sizing: border-box;
     padding: 4px 8px;
@@ -622,18 +624,25 @@
     box-shadow: 0 1px 2px color-mix(in srgb, var(--shade) 6%, transparent);
   }
 
-  /* Tight label column + fixed status slot so Draft/Changed dots share an edge. */
-  .chrome-pipelines :global(.lane-label) {
-    width: 3.4rem;
-    margin-right: 0;
+  @media (min-width: 72rem) {
+    .chrome-lane.loaded {
+      display: grid;
+      grid-template-columns: minmax(0, auto) auto minmax(0, auto);
+    }
+
+    .chrome-lane :global(.legend-view),
+    .chrome-host {
+      padding-inline-start: 10px;
+      border-inline-start: 1px solid var(--border-soft);
+    }
   }
 
-  .chrome-zmk :global(.lane-label) {
+  .chrome-firmware > .lane-label {
     text-transform: none;
     letter-spacing: 0.04em;
   }
 
-  .chrome-zmk :global(.lane-label.loading) {
+  .chrome-firmware > .lane-label.loading {
     color: var(--accent);
     animation: zmkee-loading-pulse 1.1s ease-in-out infinite;
   }
@@ -649,96 +658,73 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .chrome-zmk :global(.lane-label.loading) {
+    .chrome-firmware > .lane-label.loading {
       animation: none;
     }
   }
 
-  .chrome-pipelines :global(.chrome-status) {
-    box-sizing: border-box;
-    width: 5.5rem;
-    min-width: 5.5rem;
-    justify-content: flex-start;
-  }
-
-  .chrome-pipelines :global(.publish-status.filesystem) {
-    width: auto;
-  }
-
-  /* Two-line host-repo dirty label inside the fixed status slot. */
-  .chrome-pipelines :global(.chrome-status.stacked) {
+  .chrome-draft :global(.publish-status.stacked) {
     white-space: pre-line;
     line-height: 1.1;
     font-size: var(--font-xs);
-    align-items: center;
-  }
-
-  .chrome-pipelines :global(.host-pipeline) {
-    flex-wrap: wrap;
-    gap: 4px 6px;
   }
 
   .chrome-tools {
-    position: relative;
-    z-index: 4;
-    flex: 1 1 auto;
     min-width: 0;
-    padding: 0 0 2px 6px;
-    border-left: 1px solid var(--border-soft);
-  }
-
-  @media (max-width: 48rem) {
-    .chrome-tools {
-      padding: 4px 0 2px;
-      border-left: 0;
-      border-top: 1px solid var(--border-soft);
-    }
-  }
-
-  /* The view toggles can wrap above the legend table when they need more room. */
-  .chrome-tools :global(.legend-body) {
-    max-width: 100%;
-    flex-wrap: wrap;
-  }
-
-  @media (max-width: 30rem) {
-    .chrome-tools :global(.legend-view) {
-      width: auto;
-      max-width: 100%;
-      flex-direction: row;
-      flex-wrap: wrap;
-      align-items: flex-start;
-      border-right: 0;
-      border-radius: 5px;
-    }
   }
 
   .chrome-group {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 4px 6px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .actions-publish,
+  .history-publish {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .history-publish:empty,
+  .actions-publish:empty {
+    display: none;
+  }
+
+  .actions-publish :global(.ui-btn) {
+    flex-shrink: 0;
+  }
+
+  /* Use the theme's success ink as the solid publish fill. */
+  .chrome-lane :global([data-variant='publish']) {
+    --selection: var(--ok);
+    --ok-fill-strong: var(--ok-strong);
   }
 
   .chrome-source {
     align-items: flex-end;
   }
 
-  .actions-history {
-    gap: 4px;
+  .demo-status {
+    display: block;
+    margin-top: 2px;
+    color: var(--text-muted);
+    font-size: var(--font-xs);
   }
 
-  .demo-status {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--chrome-h);
-    color: var(--text-muted);
-    font-size: var(--font-sm, 0.85rem);
+  @media (max-width: 24rem) {
+    :global(.site-intro) {
+      padding: 4px 8px;
+      font-size: var(--font-xs);
+      line-height: 1.2;
+    }
   }
 
   .board-stack {
-    flex: 1;
-    min-height: 0;
+    flex: 1 0 0;
+    min-height: min(15rem, 42dvh);
     min-width: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -746,43 +732,9 @@
     background: var(--stage-bg);
   }
 
-  .board-stack :global(.keyboard-root),
-  .board-stack :global(.keyboard-stage) {
-    grid-column: 1;
-    grid-row: 1;
+  .board-stack :global(.keyboard-root) {
     min-width: 0;
     min-height: 0;
-  }
-
-  @media (max-width: 30rem) {
-    .app-top {
-      flex-shrink: 1;
-      overflow-y: auto;
-    }
-
-    /* Reserve space to fit the board even when the header needs to scroll. */
-    .board-stack {
-      min-height: min(8rem, 25dvh);
-    }
-
-    /* Keep expanded legend controls in the header's scrollable flow. */
-    .chrome-tools :global(.legend-panel.overlay) {
-      position: relative;
-    }
-
-    .chrome-tools :global(.legend-sizer.holding) {
-      display: none;
-    }
-
-    .chrome-tools :global(.lang-list) {
-      max-height: min(20rem, 70vh, var(--legend-popover-max-height, 70vh));
-    }
-
-    .chrome-tools :global(.delete-confirm) {
-      position: fixed;
-      inset: 50% auto auto 50%;
-      transform: translate(-50%, -50%);
-    }
   }
 
   .host-legend-wrap {

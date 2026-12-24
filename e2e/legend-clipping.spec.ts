@@ -85,16 +85,53 @@ for (const theme of ['light', 'dark'] as const) {
       if (theme === 'light') await page.getByRole('button', { name: 'Color theme: Dark' }).click()
       await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
       await page.evaluate(() => document.fonts.ready)
-      const legend = page.getByRole('region', { name: 'Host legend', exact: true })
+      const legend = page.getByRole('region', { name: 'Layer', exact: true })
+      await expect(page.locator('.chrome-lane')).toHaveCount(1)
+      await expect(page.locator('.site-intro .demo-status')).toHaveAttribute('title', /stay in this browser/)
+      await expect(page.locator('.app-top').getByRole('region', { name: 'Layer', exact: true })).toHaveCount(1)
+      await expect(page.locator('.board-stack').getByRole('region', { name: 'Layer', exact: true })).toHaveCount(0)
+      for (const name of ['Stack languages', 'Highlight symbol differences', 'Layer colors', 'Show matrix scheme', /^Edit ZMK combos/]) {
+        const control = page.locator('.chrome-lane').getByRole('button', { name })
+        await expectReachable(control)
+        const box = (await control.boundingBox())!
+        expect(box.width).toBeGreaterThanOrEqual(24)
+        expect(box.height).toBeGreaterThanOrEqual(24)
+      }
+      const unfold = legend.getByRole('button', { name: 'Unfold table & actions' })
+      await expect(unfold).toHaveAttribute('aria-expanded', 'false')
+      await expect(legend.locator('table')).toHaveCount(0)
+      const board = page.locator('.keyboard-fit')
+      const beforeHover = await board.boundingBox()
+      const switches = await legend.locator('.layer-switch').all()
+      expect(switches.length).toBeGreaterThan(1)
+      for (const layerSwitch of switches) {
+        await expectReachable(layerSwitch)
+        await layerSwitch.hover()
+        await expect(unfold).toHaveAttribute('aria-expanded', 'false')
+        expect(await board.boundingBox()).toEqual(beforeHover)
+      }
+      for (const layerSwitch of switches.slice(0, 2)) {
+        const pressed = await layerSwitch.getAttribute('aria-pressed')
+        await layerSwitch.click()
+        await expect(layerSwitch).toHaveAttribute('aria-pressed', String(pressed !== 'true'))
+        await layerSwitch.click()
+        await expect(layerSwitch).toHaveAttribute('aria-pressed', pressed!)
+      }
+      await page.screenshot({ path: info.outputPath('legend-resting.png') })
+
+      await unfold.press('Enter')
+      const fold = legend.getByRole('button', { name: 'Fold table & actions' })
+      await expect(fold).toHaveAttribute('aria-expanded', 'true')
+      const table = legend.locator('table')
+      await expect(table).toHaveCSS('table-layout', 'fixed')
+      const widths = () => table.locator('thead th').evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width))
+      const columnsBefore = await widths()
       const controls = ['AltGr', 'AltGr+Shift', 'Computer language'].map(name =>
         legend.getByRole('button', { name, exact: true }))
-
-      await page.mouse.move(0, 0)
-      await page.screenshot({ path: info.outputPath('legend-resting.png') })
       for (const control of controls) await expectReachable(control)
       await page.screenshot({ path: info.outputPath('legend-scrolled.png') })
 
-      // Focus expands the same table; toggles must remain reachable and reversible.
+      // Keyboard and pointer paths must both keep the table fixed.
       for (const control of controls.slice(0, 2)) {
         const pressed = await control.getAttribute('aria-pressed')
         await control.focus()
@@ -120,7 +157,22 @@ for (const theme of ['light', 'dark'] as const) {
       })
       expect(alignment.length).toBeGreaterThan(1)
       expect(alignment.every(Boolean)).toBe(true)
+      expect(await widths()).toEqual(columnsBefore)
+      const actions = legend.getByRole('region', { name: 'Layer actions & rules' })
+      const tableRect = (await table.boundingBox())!
+      const actionsRect = (await actions.boundingBox())!
+      if (viewport.width >= 1152) expect(actionsRect.x).toBeGreaterThanOrEqual(tableRect.x + tableRect.width)
+      else expect(actionsRect.y).toBeGreaterThanOrEqual(tableRect.y + tableRect.height)
+      await expectReachable(page.getByRole('button', { name: '&kp E, layer 0', exact: true }), false)
+      await page.getByRole('button', { name: /^Edit ZMK combos/ }).click()
+      const combos = page.getByRole('complementary', { name: 'Combos' })
+      await expectReachable(combos.getByRole('button', { name: 'Done editing combos' }))
+      await combos.getByRole('button', { name: 'Done editing combos' }).click()
+      await expect(combos).toHaveCount(0)
+      await expect(fold).toHaveAttribute('aria-expanded', 'true')
       await page.screenshot({ path: info.outputPath('legend-expanded.png') })
+      await fold.click()
+      await expect(table).toHaveCount(0)
     })
 
     test(`second-language legend menus are reachable · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }, info) => {
@@ -131,7 +183,8 @@ for (const theme of ['light', 'dark'] as const) {
       if (theme === 'light') await page.getByRole('button', { name: 'Color theme: Dark' }).click()
       await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
       await page.evaluate(() => document.fonts.ready)
-      const legend = page.getByRole('region', { name: 'Host legend', exact: true })
+      const legend = page.getByRole('region', { name: 'Layer', exact: true })
+      await legend.getByRole('button', { name: 'Unfold table & actions' }).click()
       await legend.getByRole('button', { name: 'Computer language', exact: true }).click()
       await legend.getByRole('option', { name: 'German', exact: true }).click()
       const profile = legend.getByRole('button', { name: /^Profile German:/ })
@@ -163,6 +216,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('Escape')
       await expect(menu).toHaveCount(0)
       await expect(profile).toBeFocused()
+      await expect(legend.getByRole('button', { name: 'Fold table & actions' })).toHaveAttribute('aria-expanded', 'true')
 
       // The far-right Add language trigger moves further out once German is present.
       const add = legend.getByRole('button', { name: 'Add language', exact: true })
@@ -202,14 +256,50 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
     })
 
+    test(`difference marks stay on the keyboard stage · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+      await page.goto('/')
+      await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Start with layout: Corne')
+      if (theme === 'light') await page.getByRole('button', { name: 'Color theme: Dark' }).click()
+      const layer = page.getByRole('region', { name: 'Layer', exact: true })
+      await layer.getByRole('button', { name: 'Unfold table & actions' }).click()
+      await layer.getByRole('button', { name: 'Computer language', exact: true }).click()
+      await layer.getByRole('option', { name: 'German', exact: true }).click()
+      await layer.getByRole('button', { name: 'Fold table & actions' }).click()
+      const differences = page.getByRole('button', { name: 'Highlight symbol differences' })
+      if (await differences.getAttribute('aria-pressed') === 'false') await differences.click()
+
+      const marks = page.locator('.keyboard-stage').getByRole('region', { name: 'Symbol difference marks' })
+      await expect(marks).toBeVisible()
+      await expect(page.locator('.chrome-lane .align-key')).toHaveCount(0)
+      for (const mini of await marks.locator('.mini-keycap').all()) {
+        await expect(mini).toHaveCSS('width', '28px')
+        await expect(mini).toHaveCSS('height', '28px')
+      }
+      await expect(marks.locator('.moved')).toHaveCSS('border-bottom-style', 'dashed')
+      await expect(marks.locator('.basic')).toHaveCSS('background-image', /repeating-linear-gradient/)
+      await expect(marks.locator('.win')).toHaveCSS('border-top-style', 'solid')
+      const full = marks.getByRole('button', { name: 'Full explanations' })
+      await expectReachable(full)
+      await full.press('Enter')
+      const hide = marks.getByRole('button', { name: 'Hide details' })
+      await expect(hide).toHaveAttribute('aria-expanded', 'true')
+      await expect(marks.getByText(/paired Windows layout keeps/)).toBeVisible()
+      await hide.click()
+      await expect(full).toHaveAttribute('aria-expanded', 'false')
+      await differences.click()
+      await expect(marks).toHaveCount(0)
+    })
+
     test(`layer delete confirmation escapes the legend scroller · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }, info) => {
       await page.setViewportSize(viewport)
       await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
       await page.goto('/')
       await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Start with layout: Corne')
       if (theme === 'light') await page.getByRole('button', { name: 'Color theme: Dark' }).click()
-      const legend = page.getByRole('region', { name: 'Host legend', exact: true })
-      await legend.getByRole('button', { name: 'AltGr', exact: true }).focus()
+      const legend = page.getByRole('region', { name: 'Layer', exact: true })
+      await legend.getByRole('button', { name: 'Unfold table & actions' }).click()
       const remove = legend.getByRole('button', { name: /^Delete layer / }).last()
       await remove.click()
       const confirmation = page.getByRole('alertdialog', { name: 'Delete layer', exact: true })
