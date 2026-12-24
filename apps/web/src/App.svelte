@@ -642,7 +642,7 @@
       border-inline-start: 1px solid var(--border-soft);
     }
 
-    .chrome-lane.loaded :global(.ui-btn:not([data-variant='icon'])) {
+    .chrome-lane.loaded :global(.ui-btn:not([data-variant='icon']):not(.source-trigger)) {
       padding-inline: 6px;
     }
   }
@@ -741,7 +741,7 @@
     min-height: 0;
   }
 
-  @media (max-width: 24rem) {
+  @media (max-width: 30rem) {
     /* Keep the width measured by the board fitter inside a local scrollport. */
     .board-stack :global(.keyboard-column) {
       overflow-x: auto;

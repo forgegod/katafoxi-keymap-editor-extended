@@ -350,7 +350,8 @@
 .key .layer-slot[aria-label^='&mo '] .zmk-row .code {
   background-color: var(--surface);
   color: var(--text);
-  font-size: max(11px, 1em);
+  /* max(11px, ...) sets the CSS token floor. Size independently of the row font so badges stay readable as the board scales. */
+  font-size: max(11px, 0.8rem);
   font-weight: 700;
   padding-inline: 3px;
 }
@@ -359,7 +360,7 @@
   opacity: 1;
 }
 
-@media (max-width: 24rem) {
+@media (max-width: 30rem) {
   .key .layer-slot[aria-label^='&mo '] {
     container-type: size;
   }

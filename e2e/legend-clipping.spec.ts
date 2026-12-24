@@ -108,6 +108,18 @@ async function textContrast(sample: Locator) {
   })
 }
 
+async function expectReadableLayerBadge(badge: Locator) {
+  // CSS max(11px, ...) sets the token floor. Check the rendered size after board scaling.
+  await expect.poll(() => badge.evaluate(el => {
+    const canvas = el.closest('.keyboard-canvas')!
+    const scale = new DOMMatrix(getComputedStyle(canvas).transform).a
+    return parseFloat(getComputedStyle(el).fontSize) * scale
+  })).toBeGreaterThanOrEqual(11)
+  const { ratio, opaque } = await textContrast(badge)
+  expect(opaque, 'Badge and its ancestors must be opaque').toBe(true)
+  expect(ratio, `Text contrast for ${await badge.innerText()}`).toBeGreaterThanOrEqual(4.5)
+}
+
 for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 }]) {
   test(`Clipboard source menu stays fully exposed after switching from Demo · ${viewport.width}x${viewport.height}`, async ({ page }) => {
     await page.setViewportSize(viewport)
@@ -142,18 +154,30 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 }]) {
+  for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }, { width: 1280, height: 720 }]) {
     test(`Demo Corne legend controls are reachable · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }, info) => {
       await page.setViewportSize(viewport)
       await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
       await page.goto('/')
-      await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Start with layout: Corne')
+      const sourceTrigger = page.getByTestId('source-menu-trigger')
+      await expect(sourceTrigger).toHaveAccessibleName('Start with layout: Corne')
       if (theme === 'light') await page.getByRole('button', { name: 'Color theme: Dark' }).click()
       await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
       await page.evaluate(() => document.fonts.ready)
       const legend = page.getByRole('region', { name: 'Layer', exact: true })
       await expect(page.locator('.chrome-lane')).toHaveCount(1)
       if (viewport.width === 1280) {
+        const label = sourceTrigger.locator('.source-trigger-label')
+        await expect(label).toHaveText('Start · Corne')
+        const chevronGap = await label.evaluate(element => {
+          const trigger = element.closest('.source-trigger')!
+          const chevron = getComputedStyle(trigger, '::after')
+          const chevronLeft = trigger.getBoundingClientRect().right -
+            parseFloat(getComputedStyle(trigger).borderRightWidth) -
+            parseFloat(chevron.right) - parseFloat(chevron.width)
+          return chevronLeft - element.getBoundingClientRect().right
+        })
+        expect(chevronGap, 'Source label ends before the chevron area').toBeGreaterThan(0)
         const rows = await page.locator('.chrome-lane').evaluate(lane => {
           const controls = Array.from(lane.querySelectorAll('.lane-label, button'))
             .filter(control => control.checkVisibility())
@@ -162,22 +186,14 @@ for (const theme of ['light', 'dark'] as const) {
         expect(rows, 'ZMKee, Undo/Redo, View and Host sit on one row').toBe(1)
       }
 
-      const samples = [page.locator('.app-release')]
-      for (const layer of [1, 2]) {
-        const badge = page.getByRole('button', { name: `&mo ${layer}, layer 0`, exact: true }).locator('.code')
-        await expect(badge).toHaveText(`L${layer}`)
-        const renderedFontSize = await badge.evaluate(el => {
-          const canvas = el.closest('.keyboard-canvas')!
-          const scale = new DOMMatrix(getComputedStyle(canvas).transform).a
-          return parseFloat(getComputedStyle(el).fontSize) * scale
-        })
-        expect(renderedFontSize).toBeGreaterThanOrEqual(11)
-        samples.push(badge)
-      }
-      for (const sample of samples) {
-        const { ratio, opaque } = await textContrast(sample)
-        expect(opaque, 'Text contrast must account for opacity on the text and its ancestors').toBe(true)
-        expect(ratio, `Text contrast for ${await sample.innerText()}`).toBeGreaterThanOrEqual(4.5)
+      const release = await textContrast(page.locator('.app-release'))
+      expect(release.opaque, 'Release text and its ancestors must be opaque').toBe(true)
+      expect(release.ratio, 'Release text contrast').toBeGreaterThanOrEqual(4.5)
+      const badges = [1, 2].map(layer =>
+        page.getByRole('button', { name: `&mo ${layer}, layer 0`, exact: true }).locator('.code'))
+      for (const [index, badge] of badges.entries()) {
+        await expect(badge).toHaveText(`L${index + 1}`)
+        await expectReadableLayerBadge(badge)
       }
 
       await expect(page.locator('.site-intro .demo-status')).toHaveAttribute('title', /stay in this browser/)
@@ -217,7 +233,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(fold).toHaveAttribute('aria-expanded', 'true')
       const table = legend.locator('table')
       const actions = legend.getByRole('region', { name: 'Layer actions & rules' })
-      if (viewport.width === 360) {
+      if (viewport.width <= 480) {
         // Check the unfold result before Playwright scrolls to any table controls.
         await expect(table.getByRole('columnheader', { name: 'Layer', exact: true })).toBeInViewport({ ratio: 1 })
         await expect(actions.getByRole('heading')).toBeInViewport({ ratio: 1 })
@@ -226,6 +242,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect(await appTop.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
         await expect(appTop).not.toHaveCSS('scrollbar-color', 'auto')
       }
+      for (const badge of badges) await expectReadableLayerBadge(badge)
       await expect(table).toHaveCSS('table-layout', 'fixed')
       const widths = () => table.locator('thead th').evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width))
       const columnsBefore = await widths()
@@ -275,11 +292,12 @@ for (const theme of ['light', 'dark'] as const) {
       await page.screenshot({ path: info.outputPath('legend-expanded.png') })
       await fold.click()
       await expect(table).toHaveCount(0)
-      if (viewport.width === 360) {
+      if (viewport.width <= 480) {
         const scroller = page.locator('.keyboard-column')
         expect(await scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0)
-        await samples[2].scrollIntoViewIfNeeded()
-        await expect(samples[2]).toBeInViewport({ ratio: 1 })
+        await scroller.evaluate(el => { el.scrollLeft = 0 })
+        await badges[1].scrollIntoViewIfNeeded()
+        await expect(badges[1]).toBeInViewport({ ratio: 1 })
         expect(await scroller.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
       }

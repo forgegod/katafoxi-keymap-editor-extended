@@ -858,20 +858,23 @@
             </div>
           </div>
         {/if}
-
-        {#if stageBlocker || stageError}
-          <p role="alert">{stageBlocker || stageError}</p>
-        {/if}
-        {#if unstagedChanges}
-          <p role="status">Unstaged changes. Stage again to update the display config.</p>
-        {:else if stagedResult}
-          <div role="status" aria-label="Display config staged">
-            <p>Display config staged ({stagedResult.lines.length} Kconfig entries). {stagedResult.notice}</p>
-          </div>
-        {/if}
       </div>
 
       <div class="display-footer">
+        {#if stageBlocker || stageError || unstagedChanges || stagedResult}
+          <div class="display-stage-feedback">
+            {#if stageBlocker || stageError}
+              <p role="alert">{stageBlocker || stageError}</p>
+            {/if}
+            {#if unstagedChanges}
+              <p role="status">Unstaged changes. Stage again to update the display config.</p>
+            {:else if stagedResult}
+              <div role="status" aria-label="Display config staged">
+                <p>Display config staged ({stagedResult.lines.length} Kconfig entries). {stagedResult.notice}</p>
+              </div>
+            {/if}
+          </div>
+        {/if}
         <div class="display-header-meta">
           {#if stagedResult && !unstagedChanges}
             <span class="display-chip is-ok">Staged</span>
