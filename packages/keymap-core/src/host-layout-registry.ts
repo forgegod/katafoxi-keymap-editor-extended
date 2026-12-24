@@ -57,7 +57,13 @@ function parseBuiltin(spec: BuiltinHostLayoutSpec): HostLayout {
     ['SPACE', ['space', 'space']],
     ['ENTER', ['Return', 'Return']]
   ])
-  const parsed = hostLayoutFromSymbols(spec.source, spec.section, spec.id, spec.files)
+  const warnings: string[] = []
+  const parsed = hostLayoutFromSymbols(spec.source, spec.section, spec.id, spec.files, { warnings })
+  for (const warning of warnings) {
+    if (!/^Skipped xkb include "[^"]*": non-character module\.$/.test(warning)) {
+      console.warn(warning)
+    }
+  }
   const layout = freezeHostLayoutTable({
     id: spec.id,
     byZmk: new Map([...defaults.byZmk, ...parsed.byZmk])

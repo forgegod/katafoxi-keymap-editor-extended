@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { composeLegendDecode, hostLegendFor } from './compose.js'
 import { parseKeyBinding } from './keymap.js'
 import {
@@ -42,6 +42,7 @@ function cloneLayout(id: string, source: HostLayout): HostLayout {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   resetHostLayoutRegistry()
 })
 
@@ -57,6 +58,13 @@ describe('host layout registry', () => {
   it('retains explicit built-in service levels over common defaults', () => {
     expect(hostLayout('system-de-e1')?.byZmk.get('SPACE')?.keysyms)
       .toEqual(['space', 'space', 'nobreakspace', 'NoSymbol'])
+  })
+
+  it('loads built-in German with kpdl and level3 includes without warnings', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    expect(hostLayout('system-de')?.byZmk.get('Q')?.glyphs[0]).toBe('q')
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it('looks up builtins without treating them as registered', () => {

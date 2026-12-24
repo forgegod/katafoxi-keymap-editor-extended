@@ -41,9 +41,16 @@ export function demoHostSeeds(demoId: string): DemoHostLayoutSeed[] {
 
 /** Parse a demo host seed into a registry table (drop inherited LSGT noise). */
 export function demoHostLayoutTable(seed: DemoHostLayoutSeed): HostLayout {
+  const warnings: string[] = []
   const table = hostLayoutFromXkb(seed.text, seed.section, {
-    fileName: seed.name
+    fileName: seed.name,
+    warnings
   })
+  for (const warning of warnings) {
+    if (!/^Skipped xkb include "[^"]*": non-character module\.$/.test(warning)) {
+      console.warn(warning)
+    }
+  }
   const byZmk = new Map(table.byZmk)
   byZmk.delete('NON_US_BSLH')
   return { id: seed.id, byZmk }
