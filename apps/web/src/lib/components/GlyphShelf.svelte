@@ -27,6 +27,20 @@
 <section class="shelf" data-shelf={shelf.id} data-open={expanded ? 'true' : 'false'}>
   {#if shelf.open}
     <h2 class="shelf-title">{shelf.title}</h2>
+  {:else}
+    <button
+      type="button"
+      class="shelf-toggle"
+      aria-expanded={expanded}
+      onclick={onToggle}
+    >
+      {shelf.title}
+    </button>
+  {/if}
+  {#if shelf.open || expanded}
+    {#if shelf.note}
+      <p class="shelf-note" role="note">{shelf.note}</p>
+    {/if}
     <div class="glyph-grid" role="group" aria-label={shelf.title}>
       {#each shelf.entries as entry (`${shelf.id}-${entry.keysym}`)}
         <button
@@ -47,37 +61,6 @@
         </button>
       {/each}
     </div>
-  {:else}
-    <button
-      type="button"
-      class="shelf-toggle"
-      aria-expanded={expanded}
-      onclick={onToggle}
-    >
-      {shelf.title}
-    </button>
-    {#if expanded}
-      <div class="glyph-grid" role="group" aria-label={shelf.title}>
-        {#each shelf.entries as entry (`${shelf.id}-${entry.keysym}`)}
-          <button
-            type="button"
-            class="glyph"
-            class:modifier={!entry.glyph && !entry.dead}
-            class:dead={entry.dead}
-            class:idle={disabled}
-            {disabled}
-            aria-label={entryLabel(entry)}
-            onmouseover={event => onShowLoupe(event, entry)}
-            onmouseout={onHideLoupe}
-            onfocus={event => onShowLoupe(event, entry)}
-            onblur={onHideLoupe}
-            onclick={() => onPick(entry)}
-          >
-            {entry.glyph || entry.keysym}
-          </button>
-        {/each}
-      </div>
-    {/if}
   {/if}
 </section>
 
@@ -115,6 +98,13 @@
 
   .shelf-toggle:hover {
     background: color-mix(in srgb, var(--paper-shade) 10%, transparent);
+  }
+
+  .shelf-note {
+    margin: 0 0 4px;
+    color: var(--paper-ink-muted);
+    font-size: var(--font-xs);
+    line-height: 1.4;
   }
 
   .glyph-grid {

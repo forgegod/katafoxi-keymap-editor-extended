@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import records from '../data/host-symbols.json' with { type: 'json' }
+import { HOST_LANGUAGES } from './host-languages.js'
 import { hostSymbolByGlyph } from './host-symbols.js'
 import {
   hostSymbolPickValue,
@@ -8,11 +9,11 @@ import {
   type HostSymbolShelf
 } from './host-symbol-shelves.js'
 
-function openShelves(shelves: HostSymbolShelf[]): HostSymbolShelf[] {
+function openShelves(shelves: readonly HostSymbolShelf[]): HostSymbolShelf[] {
   return shelves.filter(shelf => shelf.open)
 }
 
-function shelfById(shelves: HostSymbolShelf[], id: string): HostSymbolShelf {
+function shelfById(shelves: readonly HostSymbolShelf[], id: string): HostSymbolShelf {
   const shelf = shelves.find(item => item.id === id)
   expect(shelf, id).toBeDefined()
   return shelf!
@@ -23,6 +24,30 @@ function glyphsOf(shelf: HostSymbolShelf): Set<string> {
 }
 
 describe('hostSymbolShelves', () => {
+  it('excludes private-use characters and noncharacters from every language shelf', () => {
+    for (const { id } of HOST_LANGUAGES) {
+      for (const shelf of hostSymbolShelves(id)) {
+        const excluded = shelf.entries.filter(({ glyph }) =>
+          /[\p{Co}\p{Noncharacter_Code_Point}]/u.test(glyph)
+        )
+        expect(excluded, `${id}/${shelf.id}`).toEqual([])
+      }
+    }
+  })
+
+  it('keeps all 46 X11 symbols and dingbats in codepoint order on a collapsed shelf', () => {
+    const shelf = shelfById(hostSymbolShelves('en'), 'emoji')
+    expect(shelf.title).toBe('Symbols & dingbats')
+    expect(shelf.note).toBe(
+      'Host X11 symbols only (Windows .klc drops characters above U+FFFF). For modern emojis, click a key and use &uc (Unicode) where supported.'
+    )
+    expect(shelf.open).toBe(false)
+    expect(shelf.entries).toHaveLength(46)
+    expect(shelf.entries.map(({ glyph }) => glyph).join('')).toBe(
+      '☎☙☚☛☜☝☞☟☠☢☣☬☭☮☯☸♀♂♠♡♣♥♦♪♭♯♰♱♿⚇⚓⚜⚥⛄⛽✈✓✔✗✘✝✠❀❊❦🄯'
+    )
+  })
+
   it('opens Cyrillic letters for ru and keeps Greek and Arabic out of that shelf', () => {
     const shelves = hostSymbolShelves('ru')
     const language = shelfById(shelves, 'cyrillic')

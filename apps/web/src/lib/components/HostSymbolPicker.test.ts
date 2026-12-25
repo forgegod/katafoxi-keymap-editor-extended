@@ -145,6 +145,39 @@ describe('HostSymbolPicker', () => {
     expect(onPick).toHaveBeenCalledWith('NoSymbol')
   })
 
+  it('shows 46 symbols and dingbats with the Unicode hint only while expanded', () => {
+    mountPicker('en')
+    const shelf = catalog()?.querySelector('[data-shelf="emoji"]')
+    const toggle = shelf?.querySelector<HTMLButtonElement>('.shelf-toggle')
+    if (!shelf || !toggle) throw new Error('expected a symbols and dingbats shelf')
+
+    expect(toggle.textContent?.trim()).toBe('Symbols & dingbats')
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(shelf.querySelector('[role="note"]')).toBeNull()
+    expect(shelf.querySelectorAll('button.glyph')).toHaveLength(0)
+
+    toggle.click()
+    flushSync()
+
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(shelf.querySelector('[role="note"]')?.textContent?.trim()).toBe(
+      'Host X11 symbols only (Windows .klc drops characters above U+FFFF). For modern emojis, click a key and use &uc (Unicode) where supported.'
+    )
+    const glyphs = Array.from(shelf.querySelectorAll('button.glyph'), button =>
+      button.textContent?.trim()
+    )
+    expect(glyphs).toHaveLength(46)
+    expect(glyphs[0]).toBe('☎')
+    expect(glyphs.at(-1)).toBe('🄯')
+    expect(glyphs.join('')).not.toMatch(/[\p{Co}\p{Noncharacter_Code_Point}]/u)
+
+    toggle.click()
+    flushSync()
+
+    expect(shelf.querySelector('[role="note"]')).toBeNull()
+    expect(shelf.querySelectorAll('button.glyph')).toHaveLength(0)
+  })
+
   it('picks dead accents by keysym, not the spacing glyph', () => {
     const { onPick } = mountPicker('fr')
     const dialog = catalog()

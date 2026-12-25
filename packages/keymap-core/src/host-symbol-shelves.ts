@@ -48,6 +48,7 @@ export function hostSymbolPickValue(entry: HostSymbolShelfEntry): string {
 export interface HostSymbolShelf {
   id: string
   title: string
+  note?: string
   open: boolean
   entries: readonly HostSymbolShelfEntry[]
 }
@@ -105,7 +106,13 @@ const SIGN_RANGES: readonly Range[] = [
 const EMOJI_RANGES: readonly Range[] = [
   [0x2600, 0x26ff],
   [0x2700, 0x27bf],
-  [0x1f300, 0x1faff]
+  [0x1f000, 0x1faff]
+]
+
+const PRIVATE_USE_RANGES: readonly Range[] = [
+  [0xe000, 0xf8ff],
+  [0xf0000, 0xffffd],
+  [0x100000, 0x10fffd]
 ]
 
 /** Structural modifiers always listed first on the open Modifiers shelf. */
@@ -268,10 +275,7 @@ function modifierShelfEntries(language: HostLanguageId): {
   return { primary, moreDead }
 }
 
-interface Bucket {
-  id: string
-  title: string
-  open: boolean
+interface Bucket extends HostSymbolShelf {
   entries: HostSymbolShelfEntry[]
 }
 
@@ -314,7 +318,13 @@ function buildShelves(language: HostLanguageId): readonly HostSymbolShelf[] {
     open: false,
     entries: []
   }
-  const emojiBucket: Bucket = { id: 'emoji', title: 'Emoji', open: false, entries: [] }
+  const emojiBucket: Bucket = {
+    id: 'emoji',
+    title: 'Symbols & dingbats',
+    note: 'Host X11 symbols only (Windows .klc drops characters above U+FFFF). For modern emojis, click a key and use &uc (Unicode) where supported.',
+    open: false,
+    entries: []
+  }
   const otherBucket: Bucket = {
     id: 'other-scripts',
     title: 'Other scripts',
@@ -324,11 +334,18 @@ function buildShelves(language: HostLanguageId): readonly HostSymbolShelf[] {
 
   const languageRanges = FAMILY_RANGES[family]
 
-  for (const row of records as readonly { cp: number }[]) {
-    const entry = entryForCodepoint(row.cp)
+  for (const { cp } of records as readonly { cp: number }[]) {
+    // Keep these codepoints in the dictionary for existing host layouts.
+    if (
+      inRanges(cp, PRIVATE_USE_RANGES) ||
+      (cp >= 0xfdd0 && cp <= 0xfdef) ||
+      (cp & 0xfffe) === 0xfffe
+    ) continue
+
+    const entry = entryForCodepoint(cp)
     if (!entry) continue
     const { glyph } = entry
-    const cp = row.cp
+    if (!/\p{Assigned}/u.test(glyph)) continue
 
     if (isMark(glyph)) {
       combiningBucket.entries.push(entry)
@@ -370,7 +387,7 @@ function buildShelves(language: HostLanguageId): readonly HostSymbolShelf[] {
       continue
     }
 
-    if (inRanges(cp, EMOJI_RANGES) || cp >= 0x1f000) {
+    if (inRanges(cp, EMOJI_RANGES)) {
       emojiBucket.entries.push(entry)
       continue
     }
