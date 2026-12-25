@@ -10,7 +10,7 @@ import {
   demoHostLayoutTable,
   type DemoHostLayoutSeed
 } from '../demo/host-seeds.js'
-import { saveUserHostLayout, type UserHostLayoutRecord } from '../host-layout-store'
+import type { UserHostLayoutRecord } from '../host-layout-store'
 import type { EditorState } from './state.svelte'
 
 /**
@@ -57,13 +57,9 @@ export async function _seedDemoHostLayouts(this: EditorState,
     ]
   }
 
-  try {
-    for (const record of fresh) {
-      if (selectToken !== this._selectGeneration) return
-      await saveUserHostLayout(record)
-    }
-  } catch {
-    this._noteHostLayoutSaveFailed()
+  for (const record of fresh) {
+    if (selectToken !== this._selectGeneration) return
+    await this._persistUserHostLayout(record)
   }
   if (selectToken !== this._selectGeneration) return
 

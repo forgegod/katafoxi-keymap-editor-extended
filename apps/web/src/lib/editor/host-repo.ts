@@ -20,7 +20,6 @@ import type { HostSnapshotLoadError } from './types'
 import {
   deleteUserHostLayout,
   sanitizeHostLegendView,
-  saveUserHostLayout,
   loadUserHostLayouts,
   loadGithubHostCache,
   saveGithubHostCache,
@@ -179,9 +178,14 @@ export function _persistGithubHostCache(this: EditorState, deletedLayoutIds: rea
     const layout = hostLayout(meta.id)
     return layout && isGithubHostLayoutOwnedBy(meta.id, key) && !pendingDeletes.has(meta.id) ? [{ ...meta, origin: { ...meta.origin }, layout: cloneHostLayoutTable(layout, meta.id) }] : []
   }) }
+  const layoutIds = working.layouts.map(layout => layout.id)
   const write = this._hostCacheWrites.then(async () => {
     if (epoch !== this._hostCacheEpoch) return
     const revision = await saveGithubHostCache(key, cache, this._hostCacheRevisions.get(key) ?? 0, () => epoch === this._hostCacheEpoch, working)
+    if (generation === this._selectGeneration && epoch === this._hostCacheEpoch) {
+      this._clearHostLayoutFailures([...layoutIds, ...working.deletedLayoutIds])
+      this._clearHostSettingsFailures('github-cache', 'view', 'assemblies')
+    }
     this._hostCacheRevisions.set(key, revision)
     for (const id of working.deletedLayoutIds) pendingDeletes.delete(id)
     // Keep the table, metadata and retry prompt until storage acknowledges the
@@ -198,7 +202,9 @@ export function _persistGithubHostCache(this: EditorState, deletedLayoutIds: rea
     }
   })
   this._hostCacheWrites = write.catch(() => {
-    if (generation === this._selectGeneration) this._noteHostLayoutSaveFailed()
+    if (generation === this._selectGeneration && epoch === this._hostCacheEpoch) {
+      this._noteHostSettingsFailure('github-cache', layoutIds)
+    }
   })
   return this._hostCacheWrites
 }
@@ -305,19 +311,11 @@ export async function _applyHostKeymapSnapshot(this: EditorState,
 
   const { view, replaced } = sanitizeHostLegendView(snapshot.view)
   const writtenIds: string[] = []
-  try {
+  if (!identity?.keymapPath) {
     for (const record of records) {
-      if (selectToken !== this._selectGeneration) {
-        await this._rollbackUserHostLayoutWrites(writtenIds)
-        return
-      }
-      if (!identity?.keymapPath) {
-        await saveUserHostLayout(record)
-        writtenIds.push(record.id)
-      }
+      if (selectToken !== this._selectGeneration) break
+      if (await this._persistUserHostLayout(record)) writtenIds.push(record.id)
     }
-  } catch {
-    this._noteHostLayoutSaveFailed()
   }
   if (selectToken !== this._selectGeneration) {
     await this._rollbackUserHostLayoutWrites(writtenIds)
@@ -400,6 +398,8 @@ export async function discardLocalHostEdits(this: EditorState): Promise<boolean>
       if (isGithubHostLayoutOwnedBy(layout.id, key)) unregisterHostLayout(layout.id)
     }
     this.userLayouts = this.userLayouts.filter(layout => !isGithubHostLayoutOwnedBy(layout.id, key))
+    this._clearHostLayoutFailures([...this._failedHostLayoutIds].filter(id => isGithubHostLayoutOwnedBy(id, key)))
+    this._clearHostSettingsFailures('github-cache', 'view', 'assemblies')
     this._githubHostLayoutWireIds.clear()
     this.hostLegend = standardHostLegendView()
     this.hostAssemblies = []

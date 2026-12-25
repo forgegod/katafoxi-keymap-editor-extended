@@ -2,7 +2,7 @@ import { flushSync, mount, unmount } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { editor } from '../editor.svelte.js'
 import HostProfileMenu from './HostProfileMenu.svelte'
-import { cloneHostLegendView, hostLayout, hostLayoutShelves, standardHostLegendView } from '@keymap-editor/keymap-core'
+import { addHostLanguage, cloneHostLegendView, hostLayout, hostLayoutShelves, standardHostLegendView } from '@keymap-editor/keymap-core'
 import { clearHostLayoutStore, loadUserHostLayouts } from '../host-layout-store'
 
 const happyComment = document.createComment('')
@@ -114,8 +114,14 @@ describe('HostProfileMenu', () => {
     const trigger = target.querySelector('.profile-trigger')
     const menu = target.querySelector('.profile-list')
     expect(trigger?.getAttribute('aria-haspopup')).toBe('menu')
+    expect(trigger?.getAttribute('aria-label')).toBe('Profile English: System · OS built-in')
+    expect(trigger?.textContent?.trim()).toBe('OS built-in')
     expect(menu?.getAttribute('role')).toBe('menu')
     expect(menu?.getAttribute('aria-label')).toBe('Profile English')
+    const orientation = document.getElementById(menu!.getAttribute('aria-describedby')!)
+    expect(orientation?.textContent).toContain("Match your PC's active OS layout")
+    expect(orientation?.textContent).toContain('Linux .xkb / Windows .klc; macOS not yet supported')
+    expect(orientation?.querySelector('button, a')).toBeNull()
     expect(target.querySelector('[role="listbox"]')).toBeNull()
     expect(target.querySelector('[role="option"]')).toBeNull()
     expect(
@@ -125,5 +131,48 @@ describe('HostProfileMenu', () => {
     ).toBe(true)
     expect(target.querySelectorAll('[role="menuitem"]').length).toBeGreaterThan(0)
     expect(target.querySelectorAll('[role="separator"]').length).toBeGreaterThan(0)
+  })
+
+  it('shows the selected built-in variant on the trigger', async () => {
+    await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
+    view = mount(HostProfileMenu, {
+      target,
+      props: { language: 'de', languageName: 'German', open: true, onToggle: () => {}, onClose: () => {} }
+    })
+    flushSync()
+    const noted = [...target.querySelectorAll<HTMLButtonElement>('.profile-item')]
+      .find(button => button.textContent?.trim() === 'noted')!
+    noted.click()
+    flushSync()
+
+    const trigger = target.querySelector('.profile-trigger')
+    expect(trigger?.textContent?.trim()).toBe('noted')
+    expect(trigger?.getAttribute('aria-label')).toBe('Profile German: noted · OS built-in')
+  })
+
+  it('shows a concise custom trigger, visible profile kind and both OS install guides', async () => {
+    await editor.setHostKeyLevel('en', 'A', 0, 'Ω')
+    const customId = editor.activeProfileId('en')
+    editor.beginRenameHostProfile('en', customId)
+    await editor.confirmHostProfileName('English (Custom)')
+    await editor.selectLanguageProfile('en', 'system-us')
+    view = mount(HostProfileMenu, {
+      target,
+      props: { language: 'en', languageName: 'English', open: true, onToggle: () => {}, onClose: () => {} }
+    })
+    flushSync()
+    const custom = [...target.querySelectorAll<HTMLButtonElement>('.profile-item')]
+      .find(button => button.textContent?.trim() === 'English (Custom)')!
+    custom.click()
+    flushSync()
+
+    const trigger = target.querySelector('.profile-trigger')
+    expect(trigger?.textContent?.trim()).toBe('Custom')
+    expect(trigger?.getAttribute('aria-label')).toBe('Profile English: English (Custom) · Custom · browser-local')
+    expect(trigger?.getAttribute('title')).toBe('English (Custom) · Custom · browser-local')
+    expect(trigger?.querySelector('.custom-dot')?.getAttribute('aria-hidden')).toBe('true')
+    const orientation = target.querySelector('.profile-orientation')
+    expect(orientation?.textContent).toContain('English (Custom) — Custom · browser-local')
+    expect(orientation?.textContent).toContain('Open Host → Export for the Linux (.xkb) and Windows (.klc) install guides.')
   })
 })

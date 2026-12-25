@@ -292,10 +292,10 @@
     <p class="mode-hint" role="note">{modeHint}</p>
   {:else if hostEditable}
     <p class="mode-hint" role="note">
-      Click row — ZMK · Alt+click — host
+      Click — edit firmware (.keymap) · Alt+click — customize OS character
     </p>
   {:else}
-    <p class="mode-hint" role="note">Click row — ZMK</p>
+    <p class="mode-hint" role="note">Click — edit firmware (.keymap)</p>
   {/if}
 </div>
 

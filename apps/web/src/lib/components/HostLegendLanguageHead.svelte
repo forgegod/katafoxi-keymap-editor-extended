@@ -153,7 +153,7 @@
 </script>
 
 {#if !column}
-  <th class="add-language-cell lang-start" class:prompt={needsHostLanguage}>
+  <th scope="col" class="add-language-cell lang-start" class:prompt={needsHostLanguage}>
     <div class="lang-head" class:host-prompt={needsHostLanguage}>
       {#if needsHostLanguage}
         <span class="prompt-label">Computer language</span>
@@ -213,7 +213,7 @@
     </div>
   </th>
 {:else}
-  <th class:off={!column.shown} class:narrow={!column.wide} class:lang-start={groupStart}>
+  <th scope="col" class:narrow={!column.wide} class:lang-start={groupStart}>
     <div class="lang-head" class:narrow={!column.wide}>
       {#if interactive}
         <div class="lang-row">
@@ -302,8 +302,8 @@
               {/if}
             </div>
           {:else}
-            <span class="lang-flag" title={extra ? languageName : 'Firmware key codes (US)'}>
-              {#if language}<LangFlag {language} alt={extra ? languageName : 'English, firmware key codes'} />{/if}
+            <span class="lang-flag" title={languageName}>
+              {#if language}<LangFlag {language} alt={languageName} />{/if}
             </span>
           {/if}
         </div>
@@ -326,8 +326,8 @@
       {:else}
         <div class="lang-row">
           <span class="eye-spacer"></span>
-          <span class="lang-flag" title={extra ? languageName : 'Firmware key codes (US)'}>
-            {#if language}<LangFlag {language} alt={extra ? languageName : 'English, firmware key codes'} />{/if}
+          <span class="lang-flag" title={languageName}>
+            {#if language}<LangFlag {language} alt={languageName} />{/if}
           </span>
         </div>
         {#if column.wide}
@@ -338,8 +338,8 @@
   </th>
   {#if column.wide}
     <th
+      scope="col"
       class="alt-head"
-      class:off={!column.altGr}
       onmouseenter={interactive ? () => hoverAlt('altGr') : undefined}
       onmouseleave={interactive ? clearHover : undefined}
     >
@@ -361,8 +361,8 @@
       </div>
     </th>
     <th
+      scope="col"
       class="alt-head"
-      class:off={!column.altGrShift}
       onmouseenter={interactive ? () => hoverAlt('altGrShift') : undefined}
       onmouseleave={interactive ? clearHover : undefined}
     >
@@ -397,10 +397,6 @@
     color: var(--text-muted);
   }
 
-  .off {
-    opacity: 0.4;
-  }
-
   th.narrow {
     min-width: 0;
     width: 1%;
@@ -412,7 +408,7 @@
 
   th.alt-head {
     width: 1%;
-    padding: 4px 3px;
+    padding: 2px 3px;
     vertical-align: middle;
     text-align: center;
   }
@@ -426,7 +422,7 @@
     align-items: center;
     justify-content: center;
     width: 1.55rem;
-    height: 3.35rem;
+    height: max(3rem, 4em);
     margin: 0 auto;
   }
 
@@ -435,6 +431,10 @@
     flex: none;
     transform: rotate(-90deg);
     white-space: nowrap;
+  }
+
+  .alt-turn :global(.col-toggle:not(.on, :hover, :disabled)) {
+    border-color: var(--border-strong);
   }
 
   .alt-turn .alt-label {
@@ -477,7 +477,6 @@
 
   .lang-tools :global(.profile-trigger) {
     width: 100%;
-    max-width: none;
   }
 
   .lang-tools[hidden] {
@@ -632,7 +631,7 @@
     gap: 3px;
     margin: 0;
     padding: 2px 4px 2px 3px;
-    border: 1px solid var(--paper-border);
+    border: 1px solid var(--border-strong);
     border-radius: 4px;
     background: var(--surface);
     color: var(--paper-ink);

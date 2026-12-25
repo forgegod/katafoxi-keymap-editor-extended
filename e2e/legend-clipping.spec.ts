@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test'
+import { pickHostCatalogGlyph } from './helpers'
 
 /** Check painted text as well as boxes, before Playwright can auto-scroll a click. */
 async function expectReachable(control: Locator, hasText = true) {
@@ -75,8 +76,8 @@ async function expectReachable(control: Locator, hasText = true) {
   }), 'Exposed control must be painted and hit-testable').toBe(true)
 }
 
-async function textContrast(sample: Locator) {
-  return sample.evaluate(element => {
+async function contrast(sample: Locator, property: 'color' | 'borderTopColor' | 'backgroundColor' = 'color') {
+  return sample.evaluate((element, property) => {
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = 1
     const ctx = canvas.getContext('2d')!
@@ -97,15 +98,40 @@ async function textContrast(sample: Locator) {
       return 0.2126 * r + 0.7152 * g + 0.0722 * b
     }
 
-    styles.forEach(style => paint(style.backgroundColor))
+    const backgrounds = property === 'color' ? styles : styles.slice(0, -1)
+    backgrounds.forEach(style => paint(style.backgroundColor))
     const background = luminance()
-    paint(getComputedStyle(element).color)
+    paint(getComputedStyle(element)[property])
     const foreground = luminance()
     return {
       ratio: (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05),
       opaque: styles.every(style => style.opacity === '1')
     }
-  })
+  }, property)
+}
+
+async function expectReadable(sample: Locator) {
+  await expect(sample).toBeVisible()
+  const { ratio, opaque } = await contrast(sample)
+  expect(opaque, 'Text and its ancestors are opaque').toBe(true)
+  expect(ratio, `Text contrast for ${await sample.innerText()}`).toBeGreaterThanOrEqual(4.5)
+  expect(await sample.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(11)
+}
+
+async function expectAccessibleTarget(control: Locator, hasText = true) {
+  await expectReachable(control, hasText)
+  const { width, height } = (await control.boundingBox())!
+  expect(Math.min(width, height)).toBeGreaterThanOrEqual(24)
+  if (hasText) await expectReadable(control)
+  expect((await contrast(control, 'borderTopColor')).ratio).toBeGreaterThanOrEqual(3)
+}
+
+function columnPositions(table: Locator) {
+  return table.locator('thead tr:last-child th').evaluateAll(cells => cells.map(cell => {
+    const { left, right } = cell.getBoundingClientRect()
+    const scrollLeft = cell.closest('.legend-scroll')!.scrollLeft
+    return [left + scrollLeft, right + scrollLeft]
+  }))
 }
 
 async function expectReadableLayerBadge(badge: Locator) {
@@ -115,7 +141,7 @@ async function expectReadableLayerBadge(badge: Locator) {
     const scale = new DOMMatrix(getComputedStyle(canvas).transform).a
     return parseFloat(getComputedStyle(el).fontSize) * scale
   })).toBeGreaterThanOrEqual(11)
-  const { ratio, opaque } = await textContrast(badge)
+  const { ratio, opaque } = await contrast(badge)
   expect(opaque, 'Badge and its ancestors must be opaque').toBe(true)
   expect(ratio, `Text contrast for ${await badge.innerText()}`).toBeGreaterThanOrEqual(4.5)
 }
@@ -186,7 +212,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect(rows, 'ZMKee, Undo/Redo, View and Host sit on one row').toBe(1)
       }
 
-      const release = await textContrast(page.locator('.app-release'))
+      const release = await contrast(page.locator('.app-release'))
       expect(release.opaque, 'Release text and its ancestors must be opaque').toBe(true)
       expect(release.ratio, 'Release text contrast').toBeGreaterThanOrEqual(4.5)
       const badges = [1, 2].map(layer =>
@@ -244,11 +270,41 @@ for (const theme of ['light', 'dark'] as const) {
       }
       for (const badge of badges) await expectReadableLayerBadge(badge)
       await expect(table).toHaveCSS('table-layout', 'fixed')
-      const widths = () => table.locator('thead th').evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width))
-      const columnsBefore = await widths()
+      const groups = table.locator('thead tr:first-child th')
+      await expect(groups).toHaveCount(2)
+      await expect(groups.first()).toHaveText(/Firmware \(\.keymap\)\s+HID keycodes/)
+      await expect(groups.last()).toHaveText(/OS keyboard layout\s+Preview & edit · .keymap and OS settings unchanged/)
+      await expect(groups.last()).toHaveAttribute('colspan', '4')
+      for (const sample of [...await groups.all(), ...await groups.locator('.boundary-meta').all()]) await expectReadable(sample)
+      const cue = legend.locator('.layer-details > .layout-cue')
+      await expect(cue).toContainText('Select the same language in your OS keyboard settings.')
+      await expectReachable(cue)
+      await expectReadable(cue)
+      const savePair = legend.getByRole('button', { name: 'Save layout pair', exact: true })
+      await expectAccessibleTarget(savePair)
+      await expect(savePair).toHaveAccessibleDescription('Keep these language and layout choices.')
+      await expect(legend.getByText('Keep these language and layout choices.')).toBeVisible()
+      const columnsBefore = await columnPositions(table)
       const controls = ['AltGr', 'AltGr+Shift', 'Computer language'].map(name =>
         legend.getByRole('button', { name, exact: true }))
-      for (const control of controls) await expectReachable(control)
+      for (const control of controls) await expectAccessibleTarget(control)
+      for (const control of controls.slice(0, 2)) {
+        const clearance = await control.evaluate(button => {
+          const chip = button.getBoundingClientRect()
+          const cell = button.closest('th')!.getBoundingClientRect()
+          return Math.min(chip.top - cell.top, cell.bottom - chip.bottom)
+        })
+        expect(clearance, 'Rotated toggle clears both header row edges').toBeGreaterThanOrEqual(1)
+      }
+      if (viewport.width === 1280) {
+        for (const text of [groups.last().locator('.boundary-meta'), cue]) {
+          expect(await text.evaluate(element => {
+            const range = document.createRange()
+            range.selectNodeContents(element)
+            return range.getClientRects().length
+          }), 'Desktop guidance fits on one line').toBe(1)
+        }
+      }
       await page.screenshot({ path: info.outputPath('legend-scrolled.png') })
 
       // Keyboard and pointer paths must both keep the table fixed.
@@ -268,7 +324,7 @@ for (const theme of ['light', 'dark'] as const) {
       // Open-menu coverage below uses a second host language.
       await expect(controls[2]).toHaveAttribute('aria-expanded', 'false')
       const alignment = await legend.locator('table').evaluate(table => {
-        const headers = Array.from(table.querySelectorAll('thead th'), cell => cell.getBoundingClientRect())
+        const headers = Array.from(table.querySelectorAll('thead tr:last-child th'), cell => cell.getBoundingClientRect())
         return Array.from(table.querySelectorAll('tbody tr'), row =>
           Array.from(row.children).every((cell, index) => {
             const rect = cell.getBoundingClientRect()
@@ -277,7 +333,7 @@ for (const theme of ['light', 'dark'] as const) {
       })
       expect(alignment.length).toBeGreaterThan(1)
       expect(alignment.every(Boolean)).toBe(true)
-      expect(await widths()).toEqual(columnsBefore)
+      expect(await columnPositions(table)).toEqual(columnsBefore)
       const tableRect = (await table.boundingBox())!
       const actionsRect = (await actions.boundingBox())!
       if (viewport.width >= 1152) expect(actionsRect.x).toBeGreaterThanOrEqual(tableRect.x + tableRect.width)
@@ -292,6 +348,17 @@ for (const theme of ['light', 'dark'] as const) {
       await page.screenshot({ path: info.outputPath('legend-expanded.png') })
       await fold.click()
       await expect(table).toHaveCount(0)
+      await unfold.click()
+      expect(await columnPositions(table)).toEqual(columnsBefore)
+      await actions.getByRole('button', { name: /^Rename layer / }).first().click()
+      const layerName = actions.getByRole('textbox', { name: 'Layer name' })
+      await layerName.fill('A long firmware layer name that must leave the columns exactly in place')
+      await layerName.press('Enter')
+      await expect(actions.getByRole('button', { name: /^Rename layer A long firmware layer name/ })).toBeVisible()
+      expect(await columnPositions(table)).toEqual(columnsBefore)
+      const { y, height } = (await page.locator('.app-top').boundingBox())!
+      expect((await page.locator('.board-stack').boundingBox())!.y).toBeGreaterThanOrEqual(y + height)
+      await fold.click()
       if (viewport.width <= 480) {
         const scroller = page.locator('.keyboard-column')
         expect(await scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0)
@@ -313,15 +380,26 @@ for (const theme of ['light', 'dark'] as const) {
       await page.evaluate(() => document.fonts.ready)
       const legend = page.getByRole('region', { name: 'Layer', exact: true })
       await legend.getByRole('button', { name: 'Unfold table & actions' }).click()
+      const table = legend.locator('table')
+      const oneLanguage = await columnPositions(table)
       await legend.getByRole('button', { name: 'Computer language', exact: true }).click()
       await legend.getByRole('option', { name: 'German', exact: true }).click()
+      await expect(table.locator('thead tr:first-child th').last()).toHaveAttribute('colspan', '7')
+      expect((await columnPositions(table)).slice(0, 4)).toEqual(oneLanguage.slice(0, 4))
       const profile = legend.getByRole('button', { name: /^Profile German:/ })
-      await expect(profile).toHaveAccessibleName('Profile German: System')
+      await expect(profile).toHaveAccessibleName('Profile German: System · OS built-in')
+      await expect(profile).toHaveText('OS built-in')
+      expect(await profile.locator('.trigger-label').evaluate(label => label.scrollWidth <= label.clientWidth)).toBe(true)
       await expect(legend.getByRole('button', { name: /^Profile / })).toHaveCount(2)
-      await expectReachable(profile)
+      await expectAccessibleTarget(profile)
       await profile.click()
       const menu = legend.getByRole('menu', { name: 'Profile German', exact: true })
       await expect(menu).toBeVisible()
+      await expect(menu).toHaveAccessibleDescription(/Match your PC's active OS layout/)
+      const orientation = legend.locator('.profile-orientation')
+      await expectReachable(orientation)
+      await expectReadable(orientation)
+      await expect(legend.locator('.profile-popover')).toBeInViewport({ ratio: 1 })
       await page.screenshot({ path: info.outputPath('legend-profile-open.png') })
       const items = menu.getByRole('menuitem')
       await expect(items).toHaveCount(46) // 22 system profiles, their Copy actions and two imports.
@@ -329,17 +407,20 @@ for (const theme of ['light', 'dark'] as const) {
         // Copy actions paint an SVG rather than a text node; still check their full boxes.
         await expectReachable(item, !(await item.getAttribute('aria-label'))?.startsWith('Copy '))
       }
+      await expectAccessibleTarget(menu.getByRole('menuitem', { name: 'Copy System', exact: true }), false)
       await page.screenshot({ path: info.outputPath('legend-profile-scrolled.png') })
       const lastProfile = menu.getByRole('menuitem', { name: 'noted', exact: true })
       await expectReachable(lastProfile)
       await lastProfile.click()
       await expect(menu).toHaveCount(0)
-      await expect(profile).toHaveAccessibleName('Profile German: noted')
+      await expect(profile).toHaveAccessibleName('Profile German: noted · OS built-in')
+      await expect(profile).toHaveText('noted')
+      await expectReachable(profile)
       await profile.press('Enter')
       await expect(menu.getByRole('menuitem', { name: 'noted', exact: true })).toHaveAttribute('aria-current', 'true')
       await expectReachable(menu.getByRole('menuitem', { name: 'System', exact: true }))
       await menu.getByRole('menuitem', { name: 'System', exact: true }).press('Enter')
-      await expect(profile).toHaveAccessibleName('Profile German: System')
+      await expect(profile).toHaveAccessibleName('Profile German: System · OS built-in')
       await profile.click()
       await page.keyboard.press('Escape')
       await expect(menu).toHaveCount(0)
@@ -373,15 +454,83 @@ for (const theme of ['light', 'dark'] as const) {
       await page.screenshot({ path: info.outputPath('legend-language-scrolled.png') })
       await page.mouse.click(0, 0)
       await expect(languages).toHaveCount(0)
-      await expect(profile).toHaveAccessibleName('Profile German: System')
+      await expect(profile).toHaveAccessibleName('Profile German: System · OS built-in')
       await language.click()
       const remove = languages.getByRole('option', { name: 'Remove language', exact: true })
       await expectReachable(remove)
       await remove.click()
       await expect(languages).toHaveCount(0)
       await expect(profile).toHaveCount(0)
-      await expect(legend.getByRole('button', { name: 'Profile English: System', exact: true })).toBeVisible()
+      await expect(legend.getByRole('button', { name: 'Profile English: System · OS built-in', exact: true })).toBeVisible()
+      expect(await columnPositions(table)).toEqual(oneLanguage)
       await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+    })
+
+    test(`custom layouts explain the firmware boundary and guide installation · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+      await page.goto('/')
+      await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Start with layout: Corne')
+      if (theme === 'light') await page.getByRole('button', { name: 'Color theme: Dark' }).click()
+      await page.evaluate(() => document.fonts.ready)
+
+      const pipeline = page.locator('.host-pipeline')
+      await expect(pipeline.locator('.chrome-status')).toHaveText('Ready (OS built-in)')
+      await expectReadable(pipeline.locator('.chrome-status'))
+      await expect(pipeline.locator('.os-support')).toContainText('Linux .xkb · Windows .klc')
+      await expect(pipeline.locator('.os-support')).toContainText('macOS .keylayout export unavailable')
+      await expectReadable(pipeline.locator('.os-support'))
+
+      const legend = page.getByRole('region', { name: 'Layer', exact: true })
+      const decodeHint = page.locator('.legend-decode .mode-hint')
+      await page.getByRole('button', { name: '&mo 1, layer 0', exact: true }).hover()
+      await expect(decodeHint).toHaveText('Click — edit firmware (.keymap)')
+      await expectReadable(decodeHint)
+      const key = page.getByRole('button', { name: '&kp E, layer 0', exact: true })
+      await key.hover()
+      await expect(decodeHint).toHaveText('Click — edit firmware (.keymap) · Alt+click — customize OS character')
+      await expectReadable(decodeHint)
+      await legend.getByRole('button', { name: 'Unfold table & actions' }).click()
+      const actions = legend.getByRole('region', { name: 'Layer actions & rules' })
+      const actionPosition = () => actions.evaluate(panel => {
+        const { x, width } = panel.getBoundingClientRect()
+        return { x, width }
+      })
+      const beforeEdit = await actionPosition()
+      await pickHostCatalogGlyph(page, key, 'α Greek_alpha')
+      await expect(pipeline.locator('.chrome-status')).toHaveText('Custom (export for OS) Changed')
+      await expectReadable(pipeline.locator('.chrome-status'))
+      await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+
+      const disclosure = 'Custom OS layout is saved in this browser only (.keymap unchanged). Use Host → Export (Linux / Windows) and install it in your OS to type these characters.'
+      const cue = legend.locator('.layer-details > .layout-cue')
+      await expect(cue).toHaveText(disclosure)
+      expect(await actionPosition()).toEqual(beforeEdit)
+      await expectReachable(cue)
+      await expectReadable(cue)
+      const profile = legend.getByRole('button', { name: /^Profile English: .+ · Custom · browser-local$/ })
+      await expectAccessibleTarget(profile)
+      await expect(profile).toHaveText('System 2')
+      expect(await profile.locator('.trigger-label').evaluate(label => label.scrollWidth <= label.clientWidth)).toBe(true)
+      expect((await contrast(profile.locator('.custom-dot'), 'backgroundColor')).ratio).toBeGreaterThanOrEqual(3)
+      await profile.click()
+      await expect(legend.locator('.profile-orientation')).toContainText('System 2 — Custom · browser-local')
+      const guide = legend.getByText('Open Host → Export for the Linux (.xkb) and Windows (.klc) install guides.')
+      await expectReachable(guide)
+      await expectReadable(guide)
+      await page.keyboard.press('Escape')
+      await expect(profile).toBeFocused()
+      for (const os of ['Linux', 'Windows']) {
+        const install = pipeline.getByRole('button', { name: `Install host layout on ${os}`, exact: true })
+        await expectAccessibleTarget(install)
+        await install.click()
+        const dialog = page.getByRole('dialog', { name: `Install on ${os}` })
+        await expect(dialog).toBeInViewport({ ratio: 1 })
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+      }
+      await legend.getByRole('button', { name: 'Fold table & actions' }).click()
+      await expect(legend.locator('.profile-note .layout-cue')).toHaveText(disclosure)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
     })
 
     test(`difference marks stay on the keyboard stage · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }, info) => {
@@ -394,7 +543,7 @@ for (const theme of ['light', 'dark'] as const) {
       await layer.getByRole('button', { name: 'Unfold table & actions' }).click()
       await layer.getByRole('button', { name: 'Computer language', exact: true }).click()
       await layer.getByRole('option', { name: 'German', exact: true }).click()
-      await layer.getByRole('button', { name: 'Profile English: System', exact: true }).click()
+      await layer.getByRole('button', { name: 'Profile English: System · OS built-in', exact: true }).click()
       await layer.getByRole('menu', { name: 'Profile English', exact: true })
         .getByRole('menuitem', { name: 'Import xkb…', exact: true }).click()
       const profileImport = layer.getByRole('dialog', { name: 'Import xkb', exact: true })

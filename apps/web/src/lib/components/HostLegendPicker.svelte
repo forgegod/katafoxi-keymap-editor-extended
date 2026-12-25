@@ -11,6 +11,7 @@
     type ParsedKeymap
   } from '@keymap-editor/keymap-core'
   import { editor } from '../editor.svelte.js'
+  import { isUserHostLayoutId } from '../host-layout-store.js'
   import { clickOutside } from '../actions/click-outside'
   import HostAssemblyBar from './HostAssemblyBar.svelte'
   import HostLegendLanguageHead from './HostLegendLanguageHead.svelte'
@@ -21,7 +22,7 @@
   import ConditionalLayers from './ConditionalLayers.svelte'
   import Button from './Common/Button.svelte'
   import { layerToneStyle } from '../layer-tone'
-  import HostProfileBar from './HostProfileBar.svelte'
+  import HostProfileBar, { customLayoutCue } from './HostProfileBar.svelte'
 
   const view = $derived(editor.hostLegend)
   const layers = $derived(editor.layerView)
@@ -88,9 +89,17 @@
   const visibleRows = $derived(allRows.filter(row => !multilang || row.index === 0))
   const showAddColumn = $derived(pickingNew || addable.length > 0)
   const addColumnWidth = $derived(view.columns.length < 2 ? 7.5 : 4.5)
+  const hostColumnCount = $derived(
+    columns.reduce((count, column) => count + (column.wide ? 3 : 1), Number(showAddColumn))
+  )
   const tableWidth = $derived(
-    7.5 + columns.reduce((width, column) => width + (column.wide ? 10.5 : 4), 0) +
+    columns.reduce((width, column) => width + (column.wide ? 10.5 : 4), 7.5) +
       (showAddColumn ? addColumnWidth : 0)
+  )
+  const layoutCue = $derived(
+    view.columns.some(column => isUserHostLayoutId(column.layoutId))
+      ? customLayoutCue()
+      : 'Select the same language in your OS keyboard settings. Alt+click a character key to customize.'
   )
 
   function toggleLayer(index: number) {
@@ -143,12 +152,26 @@
     node.select()
   }
 
-  async function focusLayerAction(index: number, action: 'duplicate' | 'move') {
+  async function focusLayerAction(index: number, action: 'duplicate' | 'move', revealList = false) {
     const currentDocument = editor.draftKeymap
     await tick()
-    if (editor.draftKeymap === currentDocument) {
-      panelEl?.querySelector<HTMLButtonElement>(`[data-action-layer="${index}"] [data-layer-action="${action}"]`)?.focus()
+    if (editor.draftKeymap !== currentDocument) return
+    const button = panelEl?.querySelector<HTMLButtonElement>(
+      `[data-action-layer="${index}"] [data-layer-action="${action}"]`
+    )
+    if (!button) return
+    if (revealList) {
+      // The new table row pushes the actions down. Reveal the drop targets
+      // before pointer-down, keeping the source in view even for long lists.
+      const list = button.closest('.action-list')
+      const port = list?.closest('.app-top')
+      if (list && port && list.clientHeight > port.clientHeight) {
+        button.scrollIntoView({ block: 'center', inline: 'nearest' })
+      } else {
+        list?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }
     }
+    button.focus()
   }
 
   function duplicateLayer(index: number) {
@@ -156,7 +179,7 @@
     operationMessage = result.ok
       ? `Appended ${editor.hostLegendLayerNames.at(-1)}. References still target the original layers.`
       : result.error
-    void focusLayerAction(index, 'duplicate')
+    void focusLayerAction(index, 'duplicate', result.ok)
   }
 
   function startMove(index: number) {
@@ -328,6 +351,14 @@
       if (open && detailsEl && scrollport &&
         detailsEl.getBoundingClientRect().bottom > scrollport.getBoundingClientRect().bottom) {
         detailsEl.scrollIntoView({ block: 'start', inline: 'nearest' })
+        const table = detailsEl.querySelector('table')
+        const firstAction = detailsEl.querySelector('.layer-action-row')
+        if (table && firstAction) {
+          const port = scrollport.getBoundingClientRect()
+          const hidden = firstAction.getBoundingClientRect().bottom - port.bottom
+          const roomAboveTable = table.getBoundingClientRect().top - port.top
+          scrollport.scrollTop += Math.max(0, Math.min(hidden + 1, roomAboveTable))
+        }
       }
       return
     }
@@ -388,42 +419,55 @@
       <div class="legend-main" data-tour="legend-main">
         <HostAssemblyBar />
         <div class="layer-details">
-          <div class="legend-scroll">
-            <table style:width={`${tableWidth}rem`}>
-              <colgroup>
-                <col style:width="7.5rem" />
-                {#each columns as column (column.language)}
-                  <col style:width={column.wide ? '6.5rem' : '4rem'} />
-                  {#if column.wide}<col span="2" style:width="2rem" />{/if}
-                {/each}
-                {#if showAddColumn}<col style:width={`${addColumnWidth}rem`} />{/if}
-              </colgroup>
-              <thead>
-                <tr>
-                  <th scope="col">Layer</th>
-                  {#each columns as column, index (column.language)}
-                    <HostLegendLanguageHead
-                      {column}
-                      interactive
-                      groupStart={index > 0}
-                      languagesStacked={multilang}
-                      bind:pickingFor
-                      bind:pickingNew
-                      bind:openProfile
-                    />
+          <div class="legend-table">
+            <div class="legend-scroll">
+              <table style:width={`${tableWidth}rem`}>
+                <colgroup><col style:width="7.5rem" /></colgroup>
+                <colgroup>
+                  {#each columns as column (column.language)}
+                    <col style:width={column.wide ? '6.5rem' : '4rem'} />
+                    {#if column.wide}<col span="2" style:width="2rem" />{/if}
                   {/each}
-                  {#if showAddColumn}
-                    <HostLegendLanguageHead interactive bind:pickingFor bind:pickingNew bind:openProfile />
-                  {/if}
-                </tr>
-              </thead>
-              <tbody id="host-legend-layers">
-                {#each visibleRows as row (row.index)}
-                  <HostLegendLayerRow {row} {columns} {showAddColumn} />
-                {/each}
-              </tbody>
-            </table>
+                  {#if showAddColumn}<col style:width={`${addColumnWidth}rem`} />{/if}
+                </colgroup>
+                <thead>
+                  <tr class="boundary-head">
+                    <th scope="colgroup">
+                      <span>Firmware (.keymap)</span>
+                      <span class="boundary-meta">HID keycodes</span>
+                    </th>
+                    <th scope="colgroup" colspan={hostColumnCount}>
+                      <span>OS keyboard layout</span>
+                      <span class="boundary-meta">Preview &amp; edit · .keymap and OS settings unchanged</span>
+                    </th>
+                  </tr>
+                  <tr>
+                    <th scope="col">Layer</th>
+                    {#each columns as column, index (column.language)}
+                      <HostLegendLanguageHead
+                        {column}
+                        interactive
+                        groupStart={index > 0}
+                        languagesStacked={multilang}
+                        bind:pickingFor
+                        bind:pickingNew
+                        bind:openProfile
+                      />
+                    {/each}
+                    {#if showAddColumn}
+                      <HostLegendLanguageHead interactive bind:pickingFor bind:pickingNew bind:openProfile />
+                    {/if}
+                  </tr>
+                </thead>
+                <tbody id="host-legend-layers">
+                  {#each visibleRows as row (row.index)}
+                    <HostLegendLayerRow {row} {columns} {showAddColumn} />
+                  {/each}
+                </tbody>
+              </table>
+            </div>
           </div>
+          <p class="layout-cue" aria-live="polite">{layoutCue}</p>
 
           <section class="layer-actions" aria-labelledby="layer-actions-title">
             <h2 id="layer-actions-title">Layer actions &amp; rules</h2>
@@ -502,8 +546,10 @@
               {/if}
               <span role="status" aria-live="polite" aria-atomic="true">{operationMessage}</span>
             </div>
-            <Button class="add-layer" variant="accentOutline" onclick={() => editor.addLayer()}>Add Layer</Button>
-            <ConditionalLayers bind:editing={editingWhen} />
+            <div class="layer-action-footer">
+              <Button class="add-layer" variant="accentOutline" onclick={() => editor.addLayer()}>Add Layer</Button>
+              <ConditionalLayers bind:editing={editingWhen} />
+            </div>
           </section>
         </div>
       </div>
@@ -511,7 +557,7 @@
   </div>
 
   <HostSymbolCatalog />
-  <HostProfileBar />
+  <HostProfileBar showLayoutCue={!open} />
   {#if pendingDelete}
     <div class="delete-confirm" role="alertdialog" aria-modal="true" aria-label="Delete layer">
       <p>Delete layer {pendingDelete.name}?</p>
@@ -606,17 +652,55 @@
     display: grid;
     align-items: start;
     grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
+    gap: 2px 8px;
   }
 
   @media (min-width: 72rem) {
+    .legend-main {
+      padding-top: 4px;
+    }
+
     .layer-details {
       grid-template-columns: minmax(0, max-content) minmax(22rem, 1fr);
+    }
+
+    .layer-details .layer-actions {
+      grid-area: 1 / 2;
+      padding-block: 6px;
+    }
+
+    .layer-action-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      gap: 4px 8px;
+    }
+
+    .layer-action-footer :global(.when-block) {
+      width: auto;
+      min-width: 0;
+      max-width: 100%;
+      padding-block: 0;
     }
   }
 
   .legend-scroll {
     overflow-x: auto;
+  }
+
+  .legend-table {
+    min-width: 0;
+  }
+
+  .layout-cue {
+    grid-column: 1 / -1;
+    /* A longer custom cue must not change either track's intrinsic width. */
+    contain: inline-size;
+    margin: 0;
+    padding-block: 1px;
+    font-size: var(--font-xs);
+    line-height: 1.35;
+    color: var(--text-muted);
   }
 
   .legend-scroll :global(tr:not(.off, .raw) > td.alt:not(.off)) {
@@ -636,6 +720,26 @@
     text-align: left;
     font-size: var(--font-xs);
     font-weight: 700;
+  }
+
+  .boundary-head th {
+    padding-block: 1px;
+    vertical-align: top;
+    background: var(--surface-sunken);
+    color: var(--text);
+    line-height: 1.25;
+  }
+
+  .boundary-head th + th {
+    border-inline-start-color: var(--border-strong);
+  }
+
+  .boundary-meta {
+    display: block;
+    max-width: min(100%, calc(100vw - 9.5rem));
+    color: var(--text-muted);
+    font-weight: 400;
+    line-height: 1.25;
   }
 
   .legend-scroll :global(button),
@@ -753,7 +857,10 @@
   .host-legend-strip :global(.profile-note) {
     position: static;
     box-sizing: border-box;
+    width: fit-content;
+    max-width: 100%;
     margin-top: 4px;
+    overflow-wrap: anywhere;
   }
 
   .delete-confirm {

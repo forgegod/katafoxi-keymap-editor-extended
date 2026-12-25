@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { HOST_ASSEMBLY_LIMIT } from '@keymap-editor/keymap-core'
   import { editor } from '../editor.svelte.js'
   import Button from './Common/Button.svelte'
   import LangFlag from './LangFlag.svelte'
@@ -13,16 +14,20 @@
   )
   const saved = $derived(editor.hostAssemblySaved())
   const blocked = $derived(editor.hostAssemblyRememberBlocked())
-  const rememberTitle = $derived(
+  const hintId = $props.id()
+  const saveHint = $derived(
     saved
-      ? 'This set is already remembered.'
+      ? 'Current pair saved.'
       : blocked
-        ? 'Three assemblies are remembered. Forget one to keep this set.'
-        : 'Remember this set of languages and layouts.'
+        ? 'Forget a saved pair to make room.'
+        : chips.length === 0 ? 'Keep these language and layout choices.' : ''
   )
 </script>
 
-<div class="assemblies" role="group" aria-label="Layout assemblies">
+<div class="assemblies" role="group" aria-label="Saved layout pairs">
+  {#if chips.length}
+    <span class="saved-count">Saved pairs ({chips.length}/{HOST_ASSEMBLY_LIMIT}):</span>
+  {/if}
   {#each chips as chip (chip.id)}
     <span class="chip" class:on={chip.active} aria-current={chip.active ? 'true' : undefined}>
       <button
@@ -56,11 +61,12 @@
     variant="accentOutline"
     class="remember"
     disabled={saved || blocked}
-    title={rememberTitle}
+    aria-describedby={saveHint ? hintId : undefined}
     onclick={() => void editor.rememberHostAssembly()}
   >
-    Remember
+    Save layout pair
   </Button>
+  {#if saveHint}<span class="save-hint" id={hintId}>{saveHint}</span>{/if}
 </div>
 
 <style>
@@ -79,11 +85,20 @@
     align-items: center;
     max-width: min(18rem, 100%);
     min-height: 26px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     border-radius: 8px;
     background: var(--surface-sunken);
     color: var(--text-muted);
     box-shadow: none;
+  }
+
+  .saved-count,
+  .save-hint {
+    font-size: var(--font-xs);
+  }
+
+  .saved-count {
+    font-weight: 600;
   }
 
   .chip.on {

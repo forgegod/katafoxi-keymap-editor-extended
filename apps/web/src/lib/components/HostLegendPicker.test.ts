@@ -85,6 +85,76 @@ describe('HostLegendPicker', () => {
     return target.querySelector<HTMLElement>('[role="region"][aria-label="Layer"]')!
   }
 
+  it('groups fixed firmware and OS columns and updates the visible layout cue', async () => {
+    await open(keymapOf(['Base', 'Raise']))
+    const table = () => target.querySelector<HTMLTableElement>('.legend-scroll table')!
+    const headers = () => [...table().querySelectorAll('thead tr:first-child th')]
+    expect(headers().map(header => header.getAttribute('scope'))).toEqual(['colgroup', 'colgroup'])
+    expect(headers()[1].getAttribute('colspan')).toBe('4')
+    expect(headers()[0].textContent).toMatch(/Firmware \(\.keymap\)\s+HID keycodes/)
+    expect(headers()[1].textContent).toMatch(/OS keyboard layout\s+Preview & edit · .keymap and OS settings unchanged/)
+    const cue = () => target.querySelector('.layer-details > .layout-cue')?.textContent
+    expect(cue()).toContain('Select the same language in your OS keyboard settings.')
+
+    await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
+    flushSync()
+    expect(headers()[1].getAttribute('colspan')).toBe('7')
+    expect(table().querySelectorAll('thead tr:last-child th')).toHaveLength(8)
+
+    const firmwareBefore = editor.draftKeymap
+    await editor.setHostKeyLevel('de', 'E', 0, '€')
+    flushSync()
+    expect(cue()).toContain('Custom OS layout is saved in this browser only (.keymap unchanged).')
+    expect(cue()).toContain('Host → Export (Linux / Windows)')
+    expect(editor.draftKeymap).toBe(firmwareBefore)
+  })
+
+  it.each([
+    { hostSnapshotError: undefined, kind: 'shareable on GitHub', cue: 'can be shared in a GitHub commit' },
+    { hostSnapshotError: 'invalid' as const, kind: 'browser-local', cue: 'is saved in this browser only' }
+  ])('uses the same $kind classification for the profile and cue', async ({ hostSnapshotError, kind, cue }) => {
+    await editor.selectKeyboard({
+      source: 'github',
+      github: { repository: 'acme/profile-cue', branch: 'main', keymapPath: 'config/a.keymap', headSha: 's' },
+      layout: [{ x: 0, y: 0 }],
+      keymap: keymapOf(['Base']),
+      hostSnapshotError
+    })
+    editor.beginCopyHostProfile('en', 'system-us')
+    expect(await editor.confirmHostProfileName('English (Custom)')).toBeNull()
+    view = mount(HostLegendPicker, { target, props: { forceOpen: true } })
+    flushSync()
+
+    const trigger = target.querySelector<HTMLButtonElement>('.profile-trigger')!
+    expect(trigger.getAttribute('aria-label')).toBe(`Profile English: English (Custom) · Custom · ${kind}`)
+    expect(target.querySelector('.layer-details > .layout-cue')?.textContent).toContain(cue)
+  })
+
+  it.each([
+    { listHeight: 136, reveal: 'list', block: 'nearest' },
+    { listHeight: 420, reveal: 'button', block: 'center' }
+  ])('reveals the $reveal after duplication and keeps focus on Duplicate', async ({ listHeight, reveal, block }) => {
+    await editor.selectKeyboard({
+      source: 'demo',
+      layout: [{ x: 0, y: 0, row: 0, col: 0 }],
+      keymap: keymapOf(['Base', 'Lower', 'Raise', 'Adjust'])
+    })
+    view = mount(HostLegendPicker, { target, props: { forceOpen: true } })
+    flushSync()
+    const list = strip().querySelector<HTMLElement>('.action-list')!
+    const duplicate = list.querySelector<HTMLButtonElement>('[aria-label="Duplicate layer Lower (1)"]')!
+    // happy-dom has no layout. Model the narrow .app-top with single-line or wrapped rows.
+    target.classList.add('app-top')
+    Object.defineProperty(target, 'clientHeight', { value: 333 })
+    Object.defineProperty(list, 'clientHeight', { value: listHeight })
+    const scroll = vi.spyOn(reveal === 'list' ? list : duplicate, 'scrollIntoView')
+    duplicate.focus()
+    duplicate.click()
+    await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith({ block, inline: 'nearest' }))
+    expect(panelRows()).toHaveLength(5)
+    expect(document.activeElement).toBe(duplicate)
+  })
+
   it('guards layer operations while a layer name is staged', async () => {
     await open(keymapOf(['Base', 'Raise']))
     const name = target.querySelector<HTMLButtonElement>('[data-layer-action="rename"]')!
@@ -373,14 +443,14 @@ describe('HostLegendPicker', () => {
     await open(keymapOf(['default']))
     const triggers = [...target.querySelectorAll('.legend-panel .profile-trigger')]
     expect(triggers.map(el => el.getAttribute('aria-label'))).toEqual([
-      'Profile English: System'
+      'Profile English: System · OS built-in'
     ])
     expect(target.querySelector('.legend-panel .prompt-label')?.textContent).toBe(
       'Computer language'
     )
     const english = triggers[0]
     if (!(english instanceof HTMLButtonElement)) throw new Error('missing English profile')
-    expect(english.textContent?.trim()).toBe('System')
+    expect(english.textContent?.trim()).toBe('OS built-in')
     english.click()
     flushSync()
     const items = [...target.querySelectorAll('.profile-list .profile-item')].map(
@@ -501,7 +571,7 @@ describe('HostLegendPicker', () => {
     const triggers = [...target.querySelectorAll('.legend-panel .profile-trigger')]
       .filter(el => !el.closest('.lang-head.narrow'))
       .map(el => el.getAttribute('aria-label'))
-    expect(triggers).toEqual(['Profile English: System', 'Profile Ukrainian: System'])
+    expect(triggers).toEqual(['Profile English: System · OS built-in', 'Profile Ukrainian: System · OS built-in'])
     const ukrainian = [...target.querySelectorAll('.legend-panel .profile-trigger')].find(
       el => el.getAttribute('aria-label')?.startsWith('Profile Ukrainian')
     )
@@ -854,6 +924,22 @@ describe('HostLegendPicker', () => {
     expect(englishPair()).toBe('αΑ')
   })
 
+  it('distinguishes saved built-in layouts by language on both chip buttons', async () => {
+    await open(keymapOf(['Base']))
+    await editor.rememberHostAssembly()
+    await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
+    await editor.selectLanguageProfile('de', 'system-de-noted')
+    await editor.rememberHostAssembly()
+    flushSync()
+
+    const labels = (selector: string) =>
+      [...target.querySelectorAll(`.legend-panel .chip ${selector}`)].map(el => el.getAttribute('aria-label'))
+    const single = 'OS built-in (English)'
+    const pair = 'OS built-in + noted (English + German)'
+    expect(labels('.show')).toEqual([single, pair])
+    expect(labels('.forget')).toEqual([`Forget ${single}`, `Forget ${pair}`])
+  })
+
   it('remembers a column set and switches back to it', async () => {
     const keymap = keymapOf(['Base'])
     await open(keymap)
@@ -867,11 +953,14 @@ describe('HostLegendPicker', () => {
         [...el.querySelectorAll('.name')].map(name => name.textContent?.trim()).join(' + ')
       )
 
+    expect(remember().textContent?.trim()).toBe('Save layout pair')
+    expect(target.querySelector('.save-hint')?.textContent).toBe('Keep these language and layout choices.')
     remember().click()
     await vi.waitFor(() => {
-      expect(chipLabels()).toEqual(['System'])
+      expect(chipLabels()).toEqual(['OS built-in'])
     })
     expect(remember().disabled).toBe(true)
+    expect(target.querySelector('.saved-count')?.textContent).toBe('Saved pairs (1/3):')
 
     await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'ru'))
     flushSync()
@@ -880,31 +969,38 @@ describe('HostLegendPicker', () => {
 
     remember().click()
     await vi.waitFor(() => {
-      expect(chipLabels()).toEqual(['System', 'System + System'])
+      expect(chipLabels()).toEqual(['OS built-in', 'OS built-in + OS built-in'])
     })
+    expect(target.querySelector('.saved-count')?.textContent).toBe('Saved pairs (2/3):')
     const second = target.querySelectorAll('.legend-panel .chip .show')[1]
     expect(
       [...(second?.querySelectorAll('img') ?? [])].map(img => img.getAttribute('src'))
     ).toEqual(['/flags/us.svg', '/flags/ru.svg'])
-    expect(second?.getAttribute('aria-label')).toBe('English System + Russian System')
+    const pairLabel = 'OS built-in + OS built-in (English + Russian)'
+    expect(second?.getAttribute('aria-label')).toBe(pairLabel)
+    expect(second?.getAttribute('title')).toBe(pairLabel)
 
     const first = target.querySelector('.legend-panel .chip .show')
     if (!(first instanceof HTMLButtonElement)) throw new Error('missing assembly')
+    expect(first.getAttribute('aria-label')).toBe('OS built-in (English)')
+    expect(first.title).toBe('OS built-in (English)')
     first.click()
     await vi.waitFor(() => {
       expect(editor.hostLegend.columns.map(column => column.language)).toEqual(['en'])
     })
     flushSync()
-    expect(target.querySelector('.legend-panel .chip.on .show')?.textContent?.trim()).toBe('System')
+    expect(target.querySelector('.legend-panel .chip.on .show')?.textContent?.trim()).toBe('OS built-in')
 
     const forget = target.querySelector(
-      '.legend-panel [aria-label="Forget English System + Russian System"]'
+      `.legend-panel [aria-label="Forget ${pairLabel}"]`
     )
     if (!(forget instanceof HTMLButtonElement)) throw new Error('missing forget')
+    expect(forget.title).toBe(`Forget ${pairLabel}`)
     forget.click()
     await vi.waitFor(() => {
-      expect(chipLabels()).toEqual(['System'])
+      expect(chipLabels()).toEqual(['OS built-in'])
     })
+    expect(target.querySelector('.saved-count')?.textContent).toBe('Saved pairs (1/3):')
 
     await editor.selectKeyboard({
       source: 'local',
@@ -913,7 +1009,20 @@ describe('HostLegendPicker', () => {
     })
     flushSync()
     await vi.waitFor(() => {
-      expect(chipLabels()).toEqual(['System'])
+      expect(chipLabels()).toEqual(['OS built-in'])
     })
+
+    for (const language of ['ru', 'de'] as const) {
+      await editor.commitHostMap(addHostLanguage(editor.hostLegend, language))
+      flushSync()
+      remember().click()
+      flushSync()
+    }
+    await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'uk'))
+    flushSync()
+    expect(target.querySelector('.saved-count')?.textContent).toBe('Saved pairs (3/3):')
+    expect(target.querySelector('.save-hint')?.textContent).toBe('Forget a saved pair to make room.')
+    expect(remember().disabled).toBe(true)
+    expect(chipLabels()).toHaveLength(3)
   })
 })

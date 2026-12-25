@@ -1,6 +1,12 @@
 import { flushSync, mount, unmount } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { addHostLanguage, parseKeyBinding, primarySystemLayoutId } from '@keymap-editor/keymap-core'
+import {
+  addHostLanguage,
+  assignHostLanguageLayout,
+  parseKeyBinding,
+  primarySystemLayoutId,
+  standardHostLegendView
+} from '@keymap-editor/keymap-core'
 import { editor } from '../editor.svelte.js'
 import { clearHostLayoutStore } from '../host-layout-store'
 import HostPipeline from './HostPipeline.svelte'
@@ -40,13 +46,11 @@ describe('HostPipeline', () => {
     const root = target.querySelector('.host-pipeline')
     expect(root?.getAttribute('data-host-dirty')).toBe('false')
     const hostStatus = root?.querySelector('.chrome-status')
-    expect(hostStatus?.textContent?.trim()).toBe('Ready')
-    expect(hostStatus?.getAttribute('title')).toBe(
-      'No custom host layout yet — Alt+click a key to edit what the OS types'
-    )
-    expect(hostStatus?.getAttribute('aria-label')).toBe(
-      'No custom host layout yet — Alt+click a key to edit what the OS types'
-    )
+    expect(rootStatus()).toBe('Ready (OS built-in)')
+    expect(hostStatus?.getAttribute('aria-label')).toBe('Ready (OS built-in)')
+    const support = root?.querySelector('.host-export .os-support')
+    expect(support?.textContent).toContain('Linux .xkb · Windows .klc')
+    expect(support?.textContent).toContain('macOS .keylayout export unavailable')
     const buttons = [...target.querySelectorAll('button.download')] as HTMLButtonElement[]
     expect(buttons).toHaveLength(2)
     expect(buttons.every(button => !button.disabled)).toBe(true)
@@ -71,10 +75,7 @@ describe('HostPipeline', () => {
 
     const root = target.querySelector('.host-pipeline')
     expect(root?.getAttribute('data-host-dirty')).toBe('true')
-    expect(root?.querySelector('.chrome-status')?.textContent?.trim()).toBe('Changed')
-    expect(root?.querySelector('.chrome-status')?.getAttribute('title')).toBe(
-      'User layout ready to install'
-    )
+    expect(rootStatus()).toBe('Custom (export for OS) Changed')
     const buttons = [...target.querySelectorAll('button.download')] as HTMLButtonElement[]
     expect(buttons.every(button => !button.disabled)).toBe(true)
     expect(buttons.every(button => button.classList.contains('ready'))).toBe(true)
@@ -83,6 +84,40 @@ describe('HostPipeline', () => {
       'Open Windows install guide'
     ])
     expect(editor.activeProfileId('en')).not.toBe(primarySystemLayoutId('en')!)
+  })
+
+  it('gives a dirty host layout precedence over the built-in status', () => {
+    vi.spyOn(editor, 'isHostDirty', 'get').mockReturnValue(true)
+    mountPipeline()
+    expect(editor.hostDeliverableLayoutIds).toHaveLength(0)
+    expect(rootStatus()).toBe('Custom (export for OS) Changed')
+  })
+
+  it('does not claim an OS export after loading a custom GitHub snapshot', async () => {
+    const id = 'user:repo-english'
+    await editor.selectKeyboard({
+      source: 'github',
+      github: { repository: 'acme/host-status', branch: 'main', keymapPath: 'config/a.keymap', headSha: 's' },
+      layout: [{ x: 0, y: 0 }],
+      keymap: { layers: [[parseKeyBinding('&kp A')]] },
+      hostSnapshot: {
+        version: 1,
+        view: assignHostLanguageLayout(standardHostLegendView(), 'en', id),
+        layouts: [{
+          id,
+          name: 'Repo English',
+          language: 'en',
+          origin: { from: 'copy', layoutId: 'system-us' },
+          keys: [{ zmk: 'A', keysyms: ['Greek_OMEGA', 'A', 'NoSymbol', 'NoSymbol'], glyphs: ['Ω', 'A', '', ''] }]
+        }]
+      }
+    })
+    mountPipeline()
+
+    expect(editor.hostDeliverableLayoutIds).toEqual([editor.activeProfileId('en')])
+    expect(editor.isHostDirty).toBe(false)
+    expect(rootStatus()).toBe('Custom (export for OS)')
+    expect(rootStatus()).not.toContain('Exported')
   })
 
   it('shows an &uc badge that turns broken when an English service cell is remapped', async () => {
@@ -155,11 +190,11 @@ describe('HostPipeline', () => {
     const blob = createObjectURL.mock.calls[0]?.[0] as Blob
     expect(await blob.text()).toContain('xkb_symbols')
     expect(editor.isHostDirty).toBe(false)
-    expect(rootStatus()).toBe('Saved')
+    expect(rootStatus()).toBe('Custom (export for OS)')
   })
 
   function rootStatus() {
-    return target.querySelector('.host-pipeline .chrome-status')?.textContent?.trim()
+    return target.querySelector('.host-pipeline .chrome-status')?.textContent?.trim().replace(/\s+/g, ' ')
   }
 
   it('shows a Russian layout card only when Russian host work is dirty', async () => {

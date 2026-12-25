@@ -1,9 +1,39 @@
+<script module lang="ts">
+  import { editor } from '../editor.svelte.js'
+
+  export function customLayoutCanBeSharedOnGitHub(): boolean {
+    return editor.source === 'github' && !editor.omitHostKeymapSnapshotOnCommit
+  }
+
+  export function customLayoutCue(): string {
+    const preview = customLayoutCanBeSharedOnGitHub()
+      ? 'Custom OS layout can be shared in a GitHub commit (.keymap unchanged).'
+      : editor.displayedHostLayoutSaveFailed
+        ? 'Custom OS layout is previewed here (.keymap unchanged).'
+        : 'Custom OS layout is saved in this browser only (.keymap unchanged).'
+    return `${preview} Use Host → Export (Linux / Windows) and install it in your OS to type these characters.`
+  }
+</script>
+
 <script lang="ts">
   import { hostLayoutChoice, hostLayoutChoiceLabel } from '@keymap-editor/keymap-core'
   import { onDestroy } from 'svelte'
-  import { editor } from '../editor.svelte.js'
+  import { isUserHostLayoutId } from '../host-layout-store.js'
   import Button from './Common/Button.svelte'
   import Modal from './Common/Modal.svelte'
+
+  let { showLayoutCue = true }: { showLayoutCue?: boolean } = $props()
+
+  const hasCustomLayout = $derived(editor.hostLegend.columns.some(column => isUserHostLayoutId(column.layoutId)))
+  const showCue = $derived(showLayoutCue && (
+    editor.hostEditSession !== null ||
+    (hasCustomLayout && (editor.hostProfileNote !== null || editor.displayedHostLayoutSaveFailed))
+  ))
+  const layoutCue = $derived(
+    hasCustomLayout
+      ? customLayoutCue()
+      : 'Choosing a character creates a custom OS layout (.keymap unchanged).'
+  )
 
   function layoutLabel(id: string): string {
     const user = editor.userLayouts.find(layout => layout.id === id)
@@ -57,8 +87,13 @@
   }
 </script>
 
-{#if editor.hostProfileNote}
-  <p class="profile-note" role="status">{editor.hostProfileNote}</p>
+{#if editor.hostProfileNote || showCue}
+  <p class="profile-note" role="status">
+    {#if editor.hostProfileNote}{editor.hostProfileNote}{/if}
+    {#if showCue}
+      <span class="layout-cue">{layoutCue}</span>
+    {/if}
+  </p>
 {/if}
 
 {#if editor.hostProfilePrompt}
@@ -129,6 +164,11 @@
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
     font-size: var(--font-md);
     line-height: 1.35;
+  }
+
+  .layout-cue {
+    display: block;
+    font-size: var(--font-xs);
   }
 
   .profile-dialog {

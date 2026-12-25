@@ -35,16 +35,10 @@
   const languageCodes = $derived(editor.hostLegend.columns.map(column => column.language.toUpperCase()).join(' + '))
   const dirty = $derived(editor.isHostDirty)
   const hasDeliverable = $derived(editor.hostDeliverableLayoutIds.length > 0)
-  /** Quiet first visit: no user layout yet → Ready, not Saved. */
   const statusLabel = $derived(
-    dirty ? 'Changed' : hasDeliverable ? 'Saved' : 'Ready'
-  )
-  const statusTitle = $derived(
-    dirty
-      ? 'User layout ready to install'
-      : hasDeliverable
-        ? 'No pending host edits'
-        : 'No custom host layout yet — Alt+click a key to edit what the OS types'
+    dirty || hasDeliverable
+      ? `Custom (export for OS)${dirty ? '\nChanged' : ''}`
+      : 'Ready\n(OS built-in)'
   )
   const unicodeKeys = $derived(editor.unicodeKeyCount)
   /** Service cells the base (English) column no longer types, for the keymap's `&uc` keys. */
@@ -161,12 +155,9 @@
   class:dirty
   data-host-dirty={dirty ? 'true' : 'false'}
 >
-  <span
-    class="lane-label"
-    title="What the OS types — install host layouts on Linux or Windows"
-  >Host</span>
+  <span class="lane-label">Host</span>
   <span class="languages">{languageCodes}</span>
-  <ChromeStatus dirty={dirty} label={statusLabel} title={statusTitle} />
+  <ChromeStatus dirty={dirty} label={statusLabel} title={statusLabel.replace('\n', ' ')} />
   {#if unicodeKeys > 0}
     <span
       class="unicode-badge"
@@ -188,7 +179,7 @@
       title="Open Linux install guide"
       onclick={() => openSheet('linux')}
     >
-      <img class="os-icon" src={logoLinux} alt="" width="20" height="20" />
+      <img class="os-icon" src={logoLinux} alt="" width="16" height="16" />
       <span class="dl-label">Linux</span>
     </Button>
 
@@ -200,9 +191,13 @@
       title="Open Windows install guide"
       onclick={() => openSheet('windows')}
     >
-      <img class="os-icon" src={logoWindows} alt="" width="20" height="20" />
+      <img class="os-icon" src={logoWindows} alt="" width="16" height="16" />
       <span class="dl-label">Windows</span>
     </Button>
+    <span class="os-support">
+      <span>Linux .xkb · Windows .klc</span>
+      <span>macOS .keylayout export unavailable</span>
+    </span>
   </div>
 </div>
 
@@ -230,19 +225,32 @@
 {/if}
 
 <style>
+  :global(.chrome-lane.loaded:has(.host-pipeline)) {
+    align-items: flex-start;
+  }
+
   .host-pipeline {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: flex-start;
     min-width: 0;
-    gap: 4px 6px;
+    gap: 4px;
     margin: 0;
     color: var(--text-muted);
     font-size: var(--font-md);
   }
 
+  .host-pipeline :global(.chrome-status) {
+    font-size: var(--font-xs);
+    line-height: 1.15;
+    white-space: pre-line;
+  }
+
   .languages,
   .export-label {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--chrome-h);
     color: var(--text-muted);
     font-size: var(--font-xs);
     font-weight: 700;
@@ -255,13 +263,33 @@
     gap: 4px;
   }
 
-  .host-pipeline :global(.download) {
+  .os-support {
+    flex: 1 0 100%;
+    /* Let the controls set the intrinsic width and wrap the caption beneath them. */
+    width: 0;
+    min-width: 0;
+    display: grid;
+    gap: 1px;
+    color: var(--text-muted);
+    font-size: var(--font-xs);
+    line-height: 1.2;
+  }
+
+  .host-pipeline .host-export :global(.download) {
     /* Layout extras for softReady OS buttons; colors come from Button. */
-    padding: 0 8px 0 6px;
+    gap: 4px;
+    padding: 0 4px;
+    font-size: var(--font-sm);
+    min-width: 24px;
+    min-height: 24px;
+  }
+
+  .host-pipeline :global(.download:not(.ready):not(:hover)) {
+    border-color: var(--border-strong);
   }
 
   .unicode-badge {
-    align-self: center;
+    margin-block-start: 4px;
     padding: 1px 6px;
     border: 1px solid var(--border);
     border-radius: 999px;
@@ -278,8 +306,8 @@
   }
 
   .os-icon {
-    width: 20px;
-    height: 20px;
+    width: 16px;
+    height: 16px;
     flex-shrink: 0;
     border-radius: 2px;
     object-fit: contain;

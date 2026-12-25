@@ -773,7 +773,7 @@ describe('Key click editor', () => {
     const tip = document.querySelector('[role="tooltip"].legend-decode')
     expect(tip).toBeInstanceOf(HTMLElement)
     expect(tip?.textContent).toContain('&kp BSPC')
-    expect(tip?.textContent).toMatch(/Click row — ZMK/)
+    expect(tip?.textContent).toContain('Click — edit firmware (.keymap)')
     expect(tip?.textContent).not.toMatch(/Alt\+click/)
     expect(tip?.querySelector('.row.current')).toBeNull()
   })

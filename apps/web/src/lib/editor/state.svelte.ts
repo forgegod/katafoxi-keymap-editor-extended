@@ -25,6 +25,7 @@ import {
   type SymbolAlign,
   type ZmkHoldTap
 } from '@keymap-editor/keymap-core'
+import { SvelteSet } from 'svelte/reactivity'
 import {
   deriveDisplayStateFromReport,
   resolveActiveDisplayPreviews,
@@ -216,6 +217,11 @@ export class EditorState {
   userLayouts = $state<UserHostLayout[]>([])
   hostProfilePrompt = $state<HostProfilePrompt | null>(null)
   hostProfileNote = $state<string | null>(null)
+  readonly _failedHostLayoutIds = new SvelteSet<string>()
+  readonly _failedHostSettingsOps = new SvelteSet<string>()
+  get displayedHostLayoutSaveFailed(): boolean {
+    return this.hostDeliverableLayoutIds.some(id => this._failedHostLayoutIds.has(id))
+  }
   legendHover = $state<LegendHover | null>(null)
   /** Sample key for the host-legend table; scanned once per draft, not per key. */
   legendAnchorIndex = $derived(hostLegendAnchorIndex(this.draftKeymap))
@@ -268,6 +274,10 @@ export class EditorState {
    * (repo snapshot is a newer schema).
    */
   _omitHostKeymapSnapshotOnCommit = $state(false)
+  get omitHostKeymapSnapshotOnCommit() {
+    return this._omitHostKeymapSnapshotOnCommit
+  }
+
   _hostSnapshotLoadError: HostSnapshotLoadError | null = null
 
   /** Local work remains protected even when it cannot be published. */
@@ -419,6 +429,8 @@ export class EditorState {
     this.layerTonesOn = false
     this.layerView = standardLayerView()
     this.userLayouts = []
+    this._failedHostLayoutIds.clear()
+    this._failedHostSettingsOps.clear()
     this.hostProfilePrompt = null
     this.hostProfileNote = null
   }

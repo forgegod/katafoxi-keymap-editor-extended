@@ -4,7 +4,6 @@ import {
   assignHostLanguageLayout,
   decodeKlc,
   encodeKlc,
-  hostAssemblyName,
   HOST_ASSEMBLY_LIMIT,
   hostLanguage,
   hostLanguageName,
@@ -95,6 +94,8 @@ function sanitizeAvailableHostView(state: EditorState, view: HostLegendView) {
 
 /** Release private tables from memory, never from their owner's recovery. */
 export function _dropUnavailableHostLayouts(this: EditorState) {
+  this._failedHostSettingsOps.clear()
+  clearResolvedHostSaveNotice(this)
   for (const layout of this.userLayouts) {
     if (hostLayoutAvailable(this, layout.id, true)) continue
     unregisterHostLayout(layout.id)
@@ -102,6 +103,9 @@ export function _dropUnavailableHostLayouts(this: EditorState) {
     this.hostLayoutRevision += 1
   }
   this.userLayouts = this.userLayouts.filter(layout => hostLayoutAvailable(this, layout.id, true))
+  this._clearHostLayoutFailures([...this._failedHostLayoutIds].filter(id =>
+    !this.userLayouts.some(layout => layout.id === id)
+  ))
   this.hostLegend = sanitizeAvailableHostView(this, this.hostLegend).view
   this.hostAssemblies = this.hostAssemblies.map(item => ({ ...item, view: sanitizeAvailableHostView(this, item.view).view }))
   this.cancelHostProfilePrompt()
@@ -189,32 +193,91 @@ export async function _materializeUserHostLayoutFromTable(this: EditorState,
   ]
   this.hostLegend = assignHostLanguageLayout(this.hostLegend, language, id)
   this.hostProfilePrompt = null
-  this.hostProfileNote = null
+  if (!this.displayedHostLayoutSaveFailed && !this._failedHostSettingsOps.size) this.hostProfileNote = null
   const generation = this._selectGeneration
   const legendSettingId = this._hostLegendSettingId()
-  if (!owned) await this._persistHostLayoutWrite(() => saveUserHostLayout(record))
+  if (!owned) await this._persistUserHostLayout(record)
   if (generation !== this._selectGeneration) return id
   await this._persistHostLegend(legendSettingId, generation)
   return id
 }
 
-export function _noteHostLayoutSaveFailed(this: EditorState) {
-  this.hostProfileNote = HOST_LAYOUT_SAVE_FAIL_NOTE
-  this.saveNotice = { kind: 'error', messages: [HOST_LAYOUT_SAVE_FAIL_NOTE] }
+type HostSettingsOp = 'view' | 'assemblies' | 'github-cache' | `delete:${string}`
+
+export function _noteHostSettingsFailure(this: EditorState, key: HostSettingsOp, ids: readonly string[] = []) {
+  this._failedHostSettingsOps.add(key)
+  for (const id of ids) this._failedHostLayoutIds.add(id)
+  showHostSaveFailure(this)
 }
 
-/** Run an IndexedDB host write; on failure, notify and do not throw. */
+function showHostSaveFailure(state: EditorState) {
+  state.hostProfileNote = HOST_LAYOUT_SAVE_FAIL_NOTE
+  state.saveNotice = { kind: 'error', messages: [HOST_LAYOUT_SAVE_FAIL_NOTE] }
+}
+
+export function _clearHostLayoutFailures(this: EditorState, ids: readonly string[]) {
+  let resolved = false
+  for (const id of ids) {
+    if (this._failedHostLayoutIds.delete(id)) resolved = true
+  }
+  if (resolved) clearResolvedHostSaveNotice(this)
+}
+
+export function _clearHostSettingsFailures(this: EditorState, ...keys: HostSettingsOp[]) {
+  let resolved = false
+  for (const key of keys) {
+    if (this._failedHostSettingsOps.delete(key)) resolved = true
+  }
+  if (resolved) clearResolvedHostSaveNotice(this)
+}
+
+function clearResolvedHostSaveNotice(state: EditorState) {
+  if (state._failedHostLayoutIds.size || state._failedHostSettingsOps.size) return
+  if (state.hostProfileNote === HOST_LAYOUT_SAVE_FAIL_NOTE) state.hostProfileNote = null
+  if (state.saveNotice?.kind === 'error' && state.saveNotice.messages.length === 1 &&
+      state.saveNotice.messages[0] === HOST_LAYOUT_SAVE_FAIL_NOTE) state.saveNotice = null
+}
+
+/** A committed save or deletion settles both kinds of failure for this shared profile. */
+function resolveSharedProfileWrite(state: EditorState, id: string, generation: number) {
+  const saved = state._failedHostLayoutIds.delete(id)
+  const deleted = state._failedHostSettingsOps.delete(`delete:${id}`)
+  if ((saved || deleted) && generation === state._selectGeneration) clearResolvedHostSaveNotice(state)
+}
+
+/** Shared layouts can outlive a selection. Only update notices for the original keyboard. */
+export async function _persistUserHostLayout(this: EditorState, record: UserHostLayoutRecord): Promise<boolean> {
+  const generation = this._selectGeneration
+  try {
+    await saveUserHostLayout(record)
+  } catch {
+    if (this.userLayouts.some(layout => layout.id === record.id)) {
+      this._failedHostLayoutIds.add(record.id)
+      if (generation === this._selectGeneration) showHostSaveFailure(this)
+    }
+    return false
+  }
+  resolveSharedProfileWrite(this, record.id, generation)
+  return true
+}
+
+/** Settings and deletion failures warrant a notice without marking any layout unsaved. */
 export async function _persistHostLayoutWrite(
   this: EditorState,
+  key: HostSettingsOp,
   write: () => Promise<void>
-): Promise<void> {
+): Promise<boolean> {
+  const generation = this._selectGeneration
   try {
     await write()
+    if (generation === this._selectGeneration) this._clearHostSettingsFailures(key)
+    return true
   } catch (err) {
     if (import.meta.env.DEV) {
       console.warn('Failed to save host layout in IndexedDB', err)
     }
-    this._noteHostLayoutSaveFailed()
+    if (generation === this._selectGeneration) this._noteHostSettingsFailure(key)
+    return false
   }
 }
 
@@ -235,7 +298,7 @@ export async function _persistHostLegend(
     await this._persistGithubHostCache()
     return
   }
-  await this._persistHostLayoutWrite(async () => {
+  await this._persistHostLayoutWrite('view', async () => {
     if (generation !== this._selectGeneration) return
     await saveHostLegendView(view, id)
   })
@@ -255,20 +318,24 @@ export async function _restoreHostLegend(this: EditorState, selectToken: number)
   }
   try {
     let stored = await loadHostLegendView(settingId)
+    if (selectToken !== this._selectGeneration) return
     if (!stored && !(this.source === 'github' && this.githubMeta?.keymapPath)) {
       const legacy = await loadHostLegendView()
-      if (legacy && !isLegacyBilingualHostLegend(legacy)) {
-        stored = legacy
-        await this._persistHostLayoutWrite(() => saveHostLegendView(legacy, settingId))
+      if (selectToken !== this._selectGeneration) return
+      if (legacy) {
+        if (!isLegacyBilingualHostLegend(legacy)) stored = legacy
+        await this._persistHostLayoutWrite('view', async () => {
+          if (stored) await saveHostLegendView(stored, settingId)
+          await deleteHostLegendView()
+        })
       }
-      if (legacy) await this._persistHostLayoutWrite(() => deleteHostLegendView())
     }
     if (selectToken !== this._selectGeneration) return
     const { view, replaced } = sanitizeAvailableHostView(this, stored ?? standardHostLegendView())
     this.hostLegend = view
     if (replaced.length > 0) {
       this.hostProfileNote = UNKNOWN_HOST_LAYOUT_NOTE
-      await this._persistHostLayoutWrite(() => saveHostLegendView(view, settingId))
+      await this._persistHostLayoutWrite('view', () => saveHostLegendView(view, settingId))
     }
   } catch {
     /* keep the in-memory view */
@@ -294,7 +361,7 @@ export async function _persistHostAssemblies(
     await this._persistGithubHostCache()
     return
   }
-  await this._persistHostLayoutWrite(async () => {
+  await this._persistHostLayoutWrite('assemblies', async () => {
     if (generation !== this._selectGeneration) return
     await saveHostAssemblies(id, assemblies)
   })
@@ -331,7 +398,7 @@ export function _layoutShortName(this: EditorState, layoutId: string, language: 
   const user = this.userLayouts.find(item => item.id === layoutId)
   if (user?.name.trim()) return user.name.trim()
   const choice = hostLayoutChoice(layoutId)
-  if (choice) return hostLayoutChoiceLabel(choice)
+  if (choice) return choice.primary ? 'OS built-in' : hostLayoutChoiceLabel(choice)
   return hostLanguageName(language)
 }
 
@@ -344,12 +411,10 @@ export function hostAssemblyParts(this: EditorState, view: HostLegendView): { la
 }
 
 export function hostAssemblyLabel(this: EditorState, view: HostLegendView): string {
-  return hostAssemblyName(
-    view.columns.map(column => ({
-      languageName: hostLanguageName(column.language),
-      layoutName: this._layoutShortName(column.layoutId, column.language)
-    }))
-  )
+  const parts = this.hostAssemblyParts(view)
+  const visible = parts.map(part => part.layoutName).join(' + ')
+  const languages = parts.map(part => hostLanguageName(part.language)).join(' + ')
+  return `${visible} (${languages})`
 }
 
 export function hostAssemblyActive(this: EditorState, view: HostLegendView): boolean {
@@ -474,8 +539,9 @@ export async function ensureEditableUserHostLayout(this: EditorState, language: 
     true
   )
   const name = this.userLayouts.find(layout => layout.id === id)?.name ?? preferredName
-  this.hostProfileNote =
-    `Created copy “${name}” for edits. The system layout is unchanged.`
+  if (!this.displayedHostLayoutSaveFailed && this.hostProfileNote !== HOST_LAYOUT_SAVE_FAIL_NOTE) {
+    this.hostProfileNote = `Created copy “${name}” for edits. The system layout is unchanged.`
+  }
   return id
 }
 
@@ -522,7 +588,7 @@ export async function _commitUserHostLayout(this: EditorState, layoutId: string,
   const updated: UserHostLayout = { ...profile, updatedAt: Date.now() }
   this._registerUserLayout({ ...updated, layout })
   this.userLayouts = this.userLayouts.map(item => (item.id === updated.id ? updated : item))
-  if (!this._githubHostLayoutWireIds.has(layoutId)) await this._persistHostLayoutWrite(() => saveUserHostLayout({ ...updated, layout }))
+  if (!this._githubHostLayoutWireIds.has(layoutId)) await this._persistUserHostLayout({ ...updated, layout })
   await this._persistGithubHostCache()
   return true
 }
@@ -562,7 +628,7 @@ export function commitHostMap(
   if (this.hostRecoveryBusy || generation !== this._selectGeneration) return Promise.resolve()
   if (next.columns.some(column => !hostLayoutAvailable(this, column.layoutId))) return Promise.resolve()
   this.hostLegend = { ...next }
-  return this._persistHostLayoutWrite(() => this._persistHostLegend(settingId, generation))
+  return this._persistHostLegend(settingId, generation)
 }
 
 export function selectLanguageProfile(
@@ -575,7 +641,7 @@ export function selectLanguageProfile(
   if (this.hostRecoveryBusy || !hostLayoutAvailable(this, id)) return Promise.resolve()
   if (this.activeProfileId(language) === id) return Promise.resolve()
   this.hostProfilePrompt = null
-  this.hostProfileNote = null
+  if (!this._failedHostSettingsOps.size) this.hostProfileNote = null
   if (!hostLayout(id)) return Promise.resolve()
   if (generation !== this._selectGeneration) return Promise.resolve()
   this.hostLegend = assignHostLanguageLayout(this.hostLegend, language, id)
@@ -585,14 +651,14 @@ export function selectLanguageProfile(
 export function beginSaveHostProfile(this: EditorState, language: HostLanguageId) {
   const layoutId = this.activeProfileId(language)
   if (this.hostRecoveryBusy || !hostLayoutAvailable(this, layoutId)) return
-  this.hostProfileNote = null
+  if (!this._failedHostSettingsOps.size) this.hostProfileNote = null
   this.hostProfilePrompt = { kind: 'save-as', language, layoutId }
 }
 
 export function beginCopyHostProfile(this: EditorState, language: HostLanguageId, layoutId?: string) {
   layoutId ??= this.activeProfileId(language)
   if (this.hostRecoveryBusy || !hostLayoutAvailable(this, layoutId)) return
-  this.hostProfileNote = null
+  if (!this._failedHostSettingsOps.size) this.hostProfileNote = null
   this.hostProfilePrompt = { kind: 'copy', language, layoutId }
 }
 
@@ -845,7 +911,6 @@ export function beginDeleteHostProfile(this: EditorState, language: HostLanguage
 
 export async function deleteActiveHostProfile(this: EditorState): Promise<void> {
   if (this.hostRecoveryBusy) return
-  const epoch = this._hostCacheEpoch
   const prompt = this.hostProfilePrompt
   if (prompt?.kind !== 'delete') return
   const language = prompt.language
@@ -855,7 +920,6 @@ export async function deleteActiveHostProfile(this: EditorState): Promise<void> 
   const existed = this.userLayouts.some(layout => layout.id === id)
   if (!existed) return
   const generation = this._selectGeneration
-  const settingId = this._hostLegendSettingId()
   if (id.startsWith('user:github:')) {
     const primary = primarySystemLayoutId(language)
     if (primary && this.activeProfileId(language) === id) {
@@ -865,14 +929,16 @@ export async function deleteActiveHostProfile(this: EditorState): Promise<void> 
     await this._persistGithubHostCache([id])
     return
   }
+  const deleted = await this._persistHostLayoutWrite(`delete:${id}`, () => deleteUserHostLayout(id))
+  if (!deleted) return
   this.userLayouts = this.userLayouts.filter(layout => layout.id !== id)
-  this.hostProfilePrompt = null
   unregisterHostLayout(id)
-  await this._persistHostLayoutWrite(() => deleteUserHostLayout(id))
-  if (this.hostRecoveryBusy || epoch !== this._hostCacheEpoch || generation !== this._selectGeneration) return
-  if (this.activeProfileId(language) === id) {
-    const primary = primarySystemLayoutId(language)
-    if (primary) await this.selectLanguageProfile(language, primary, settingId, generation)
+  resolveSharedProfileWrite(this, id, generation)
+  if (generation === this._selectGeneration && this.hostProfilePrompt === prompt) this.hostProfilePrompt = null
+  // The new keyboard may also use this shared profile. Repair only its live view.
+  if (this.hostLegend.columns.some(column => column.layoutId === id)) {
+    this.hostLegend = sanitizeAvailableHostView(this, this.hostLegend).view
+    await this._persistHostLegend()
   }
 }
 
@@ -882,6 +948,9 @@ export function cancelHostProfilePrompt(this: EditorState) {
   if (prompt?.kind === 'delete' && prompt.profileId && identity &&
       hostLayoutAvailable(this, prompt.profileId, true) &&
       this._pendingHostLayoutDeletes.get(draftIdentityKey(identity))?.has(prompt.profileId)) return
+  if (prompt?.kind === 'delete' && prompt.profileId) {
+    this._clearHostSettingsFailures(`delete:${prompt.profileId}`)
+  }
   this.hostProfilePrompt = null
 }
 
@@ -947,7 +1016,7 @@ export async function _renameHostProfile(this: EditorState, language: HostLangua
   this.hostProfilePrompt = null
   // Private tables share the revision/epoch-checked queue awaited by discard.
   if (current.id.startsWith('user:github:')) await this._persistGithubHostCache()
-  else await this._persistHostLayoutWrite(() => saveUserHostLayout({ ...updated, layout: table }))
+  else await this._persistUserHostLayout({ ...updated, layout: table })
   return null
 }
 

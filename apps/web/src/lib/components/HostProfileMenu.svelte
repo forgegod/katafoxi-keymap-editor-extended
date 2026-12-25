@@ -12,6 +12,7 @@
   import { clickOutside } from '../actions/click-outside'
   import { legendPopover } from '../actions/legend-popover'
   import { pushEscapeHandler } from '../escape-stack'
+  import { customLayoutCanBeSharedOnGitHub } from './HostProfileBar.svelte'
   import ProfileImportKlc from './ProfileImportKlc.svelte'
   import ProfileImportXkb from './ProfileImportXkb.svelte'
   import { downloadFileName, downloadText } from '../download'
@@ -25,6 +26,8 @@
   }
 
   let { language, languageName, open, onToggle, onClose }: Props = $props()
+  const orientationId = $props.id()
+  let trigger: HTMLButtonElement
 
   const shelves = $derived.by(() => {
     const available = new Set(editor.profilesForLanguage(language).map(profile => profile.id))
@@ -33,6 +36,22 @@
   })
   const customs = $derived(shelves.users)
   const activeId = $derived(editor.activeProfileId(language))
+  const activeChoice = $derived(hostLayoutChoice(activeId))
+  const customActive = $derived(isUserHostLayoutId(activeId))
+  const profileKind = $derived(
+    !customActive ? 'OS built-in'
+      : customLayoutCanBeSharedOnGitHub()
+        ? 'Custom · shareable on GitHub'
+        : 'Custom · browser-local'
+  )
+  const fullLabel = $derived.by(() => {
+    const user = editor.profilesForLanguage(language).find(profile => profile.id === activeId)
+    if (user) return user.name
+    return activeChoice ? hostLayoutChoiceLabel(activeChoice) : ''
+  })
+  const triggerLabel = $derived(
+    activeChoice?.primary ? 'OS built-in' : fullLabel.match(/\(([^)]+)\)\s*$/)?.[1] ?? fullLabel
+  )
 
   type XkbSectionChoice = { section: string; name: string }
 
@@ -65,6 +84,7 @@
         return
       }
       onClose()
+      trigger?.focus({ preventScroll: true })
     })
   })
 
@@ -175,26 +195,6 @@
     onClose()
   }
 
-  function shortProfileLabel(full: string): string {
-    const paren = full.match(/\(([^)]+)\)\s*$/)
-    if (paren) return paren[1]
-    return full
-  }
-
-  function currentLabel(): string {
-    const user = editor.profilesForLanguage(language).find(profile => profile.id === activeId)
-    if (user) return shortProfileLabel(user.name)
-    const choice = hostLayoutChoice(activeId)
-    return choice ? shortProfileLabel(hostLayoutChoiceLabel(choice)) : ''
-  }
-
-  function currentFullLabel(): string {
-    const user = editor.profilesForLanguage(language).find(profile => profile.id === activeId)
-    if (user) return user.name
-    const choice = hostLayoutChoice(activeId)
-    return choice ? hostLayoutChoiceLabel(choice) : ''
-  }
-
   function selectLayout(id: string) {
     void editor.selectLanguageProfile(language, id)
     onClose()
@@ -249,15 +249,17 @@
   use:clickOutside={{ enabled: open, handler: onClose }}
 >
   <button
+    bind:this={trigger}
     type="button"
     class="profile-trigger"
-    aria-label="Profile {languageName}: {currentFullLabel()}"
-    title={currentFullLabel()}
+    aria-label="Profile {languageName}: {fullLabel} · {profileKind}"
+    title="{fullLabel} · {profileKind}"
     aria-haspopup="menu"
     aria-expanded={open}
     onclick={onToggle}
   >
-    {currentLabel()}
+    {#if customActive}<span class="custom-dot" aria-hidden="true"></span>{/if}
+    <span class="trigger-label">{triggerLabel}</span>
   </button>
   {#if open && importKind === 'xkb'}
     <ProfileImportXkb
@@ -291,161 +293,172 @@
       onBack={() => (importKind = null)}
     />
   {:else if open}
-    <ul class="profile-list" role="menu" aria-label="Profile {languageName}" use:legendPopover>
-      {#each customs as profile (profile.id)}
-        <li class="profile-row" role="none">
-          <button
-            type="button"
-            class="profile-item"
-            class:selected={profile.id === activeId}
-            role="menuitem"
-            aria-current={profile.id === activeId ? 'true' : undefined}
-            onclick={() => selectLayout(profile.id)}
-          >
-            {profile.layoutName}
-          </button>
-          <button
-            type="button"
-            class="profile-icon"
-            role="menuitem"
-            title="Export xkb"
-            aria-label="Export {profile.layoutName}"
-            onclick={event => exportCustom(profile.id, event)}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 3v12" />
-              <path d="M8 11l4 4 4-4" />
-              <path d="M5 19h14" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            class="profile-icon"
-            role="menuitem"
-            title="Copy profile"
-            aria-label="Copy {profile.layoutName}"
-            onclick={event => copyCustom(profile.id, event)}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="8" y="8" width="12" height="12" rx="1.5" />
-              <path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4H5.5A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            class="profile-icon stub"
-            role="menuitem"
-            title="Rename profile"
-            aria-label="Rename {profile.layoutName}"
-            onclick={event => renameCustom(profile.id, event)}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 20h4L18 10l-4-4L4 16v4z" />
-              <path d="M13 7l4 4" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            class="profile-icon stub danger"
-            role="menuitem"
-            title="Delete profile"
-            aria-label="Delete {profile.layoutName}"
-            onclick={event => deleteCustom(profile.id, event)}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M6 6l12 12" />
-              <path d="M18 6L6 18" />
-            </svg>
-          </button>
-        </li>
-      {/each}
-      {#if customs.length > 0 && (shelves.primary || shelves.systems.length > 0)}
+    <div class="profile-popover" use:legendPopover>
+      <div class="profile-orientation" id={orientationId}>
+        {#if customActive}
+          <p><strong>{fullLabel} — {profileKind}</strong></p>
+        {/if}
+        <p>Match your PC's active OS layout, or Alt+click a key to create a custom layout to export (Linux .xkb / Windows .klc; macOS not yet supported).</p>
+        {#if customActive}
+          <p>Open <strong>Host → Export</strong> for the Linux (.xkb) and Windows (.klc) install guides.</p>
+        {/if}
+      </div>
+      <ul class="profile-list" role="menu" aria-label="Profile {languageName}" aria-describedby={orientationId}>
+        {#each customs as profile (profile.id)}
+          <li class="profile-row" role="none">
+            <button
+              type="button"
+              class="profile-item"
+              class:selected={profile.id === activeId}
+              role="menuitem"
+              aria-current={profile.id === activeId ? 'true' : undefined}
+              onclick={() => selectLayout(profile.id)}
+            >
+              {profile.layoutName}
+            </button>
+            <button
+              type="button"
+              class="profile-icon"
+              role="menuitem"
+              title="Export xkb"
+              aria-label="Export {profile.layoutName}"
+              onclick={event => exportCustom(profile.id, event)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3v12" />
+                <path d="M8 11l4 4 4-4" />
+                <path d="M5 19h14" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="profile-icon"
+              role="menuitem"
+              title="Copy profile"
+              aria-label="Copy {profile.layoutName}"
+              onclick={event => copyCustom(profile.id, event)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="8" y="8" width="12" height="12" rx="1.5" />
+                <path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4H5.5A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="profile-icon stub"
+              role="menuitem"
+              title="Rename profile"
+              aria-label="Rename {profile.layoutName}"
+              onclick={event => renameCustom(profile.id, event)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 20h4L18 10l-4-4L4 16v4z" />
+                <path d="M13 7l4 4" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="profile-icon stub danger"
+              role="menuitem"
+              title="Delete profile"
+              aria-label="Delete {profile.layoutName}"
+              onclick={event => deleteCustom(profile.id, event)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 6l12 12" />
+                <path d="M18 6L6 18" />
+              </svg>
+            </button>
+          </li>
+        {/each}
+        {#if customs.length > 0 && (shelves.primary || shelves.systems.length > 0)}
+          <li class="profile-sep" role="separator"></li>
+        {/if}
+        {#if shelves.primary}
+          {@const primary = shelves.primary}
+          <li class="profile-row" role="none">
+            <button
+              type="button"
+              class="profile-item"
+              class:selected={primary.id === activeId}
+              role="menuitem"
+              aria-current={primary.id === activeId ? 'true' : undefined}
+              onclick={() => selectLayout(primary.id)}
+            >
+              {hostLayoutChoiceLabel(primary)}
+            </button>
+            <button
+              type="button"
+              class="profile-icon"
+              role="menuitem"
+              title="Copy profile"
+              aria-label="Copy {hostLayoutChoiceLabel(primary)}"
+              onclick={event => copyLayout(primary, event)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="8" y="8" width="12" height="12" rx="1.5" />
+                <path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4H5.5A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" />
+              </svg>
+            </button>
+          </li>
+        {/if}
+        {#each shelves.systems as choice (choice.id)}
+          <li class="profile-row" role="none">
+            <button
+              type="button"
+              class="profile-item"
+              class:selected={choice.id === activeId}
+              role="menuitem"
+              aria-current={choice.id === activeId ? 'true' : undefined}
+              onclick={() => selectLayout(choice.id)}
+            >
+              {hostLayoutChoiceLabel(choice)}
+            </button>
+            <button
+              type="button"
+              class="profile-icon"
+              role="menuitem"
+              title="Copy profile"
+              aria-label="Copy {hostLayoutChoiceLabel(choice)}"
+              onclick={event => copyLayout(choice, event)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="8" y="8" width="12" height="12" rx="1.5" />
+                <path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4H5.5A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" />
+              </svg>
+            </button>
+          </li>
+        {/each}
         <li class="profile-sep" role="separator"></li>
-      {/if}
-      {#if shelves.primary}
-        {@const primary = shelves.primary}
+        {#if customActive}
+          <li class="profile-row" role="none">
+            <button type="button" class="profile-action" role="menuitem" onclick={exportActive}>
+              Export xkb
+            </button>
+          </li>
+        {/if}
         <li class="profile-row" role="none">
           <button
             type="button"
-            class="profile-item"
-            class:selected={primary.id === activeId}
+            class="profile-action"
             role="menuitem"
-            aria-current={primary.id === activeId ? 'true' : undefined}
-            onclick={() => selectLayout(primary.id)}
+            onclick={event => beginImport('xkb', event)}
           >
-            {hostLayoutChoiceLabel(primary)}
-          </button>
-          <button
-            type="button"
-            class="profile-icon"
-            role="menuitem"
-            title="Copy profile"
-            aria-label="Copy {hostLayoutChoiceLabel(primary)}"
-            onclick={event => copyLayout(primary, event)}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="8" y="8" width="12" height="12" rx="1.5" />
-              <path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4H5.5A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" />
-            </svg>
+            Import xkb…
           </button>
         </li>
-      {/if}
-      {#each shelves.systems as choice (choice.id)}
         <li class="profile-row" role="none">
           <button
             type="button"
-            class="profile-item"
-            class:selected={choice.id === activeId}
+            class="profile-action"
             role="menuitem"
-            aria-current={choice.id === activeId ? 'true' : undefined}
-            onclick={() => selectLayout(choice.id)}
+            onclick={event => beginImport('klc', event)}
           >
-            {hostLayoutChoiceLabel(choice)}
-          </button>
-          <button
-            type="button"
-            class="profile-icon"
-            role="menuitem"
-            title="Copy profile"
-            aria-label="Copy {hostLayoutChoiceLabel(choice)}"
-            onclick={event => copyLayout(choice, event)}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="8" y="8" width="12" height="12" rx="1.5" />
-              <path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4H5.5A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8" />
-            </svg>
+            Import klc…
           </button>
         </li>
-      {/each}
-      <li class="profile-sep" role="separator"></li>
-      {#if isUserHostLayoutId(activeId)}
-        <li class="profile-row" role="none">
-          <button type="button" class="profile-action" role="menuitem" onclick={exportActive}>
-            Export xkb
-          </button>
-        </li>
-      {/if}
-      <li class="profile-row" role="none">
-        <button
-          type="button"
-          class="profile-action"
-          role="menuitem"
-          onclick={event => beginImport('xkb', event)}
-        >
-          Import xkb…
-        </button>
-      </li>
-      <li class="profile-row" role="none">
-        <button
-          type="button"
-          class="profile-action"
-          role="menuitem"
-          onclick={event => beginImport('klc', event)}
-        >
-          Import klc…
-        </button>
-      </li>
-    </ul>
+      </ul>
+    </div>
   {/if}
 </div>
 
@@ -455,10 +468,15 @@
   }
 
   .profile-trigger {
-    max-width: 5.5rem;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+    max-width: 100%;
+    min-width: 24px;
     min-height: 24px;
-    padding: 1px 18px 1px 6px;
-    border: 1px solid var(--border);
+    padding: 1px 16px 1px 5px;
+    border: 1px solid var(--border-strong);
     border-radius: 4px;
     background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath fill='%23666' d='M0 0l5 6 5-6z'/%3E%3C/svg%3E")
       no-repeat right 6px center;
@@ -466,31 +484,68 @@
     font: inherit;
     font-size: var(--font-sm);
     text-align: left;
+    cursor: pointer;
+  }
+
+  .trigger-label {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    cursor: pointer;
+  }
+
+  .custom-dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
   }
 
   :global(:root[data-color-scheme='dark']) .profile-trigger {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath fill='%23a8adb8' d='M0 0l5 6 5-6z'/%3E%3C/svg%3E");
   }
 
-  .profile-list {
+  .profile-popover {
     position: absolute;
     top: calc(100% + 2px);
     left: 0;
     z-index: var(--z-popover);
-    min-width: 14rem;
+    box-sizing: border-box;
+    width: min(18rem, calc(100vw - 16px));
     max-height: min(48rem, 90vh, var(--legend-popover-max-height, 90vh));
     margin: 0;
     padding: 4px 0;
     overflow: auto;
-    list-style: none;
+    /* Leave room for fractional scroll positions and the focused row's outline. */
+    scroll-padding-block: 4px;
+    overscroll-behavior-y: contain;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
+    white-space: normal;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+  }
+
+  .profile-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .profile-orientation {
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--border-soft);
+    font-size: var(--font-xs);
+    line-height: 1.35;
+    color: var(--text);
+  }
+
+  .profile-orientation p {
+    margin: 0 0 4px;
+  }
+
+  .profile-orientation p:last-child {
+    margin-bottom: 0;
   }
 
   .profile-row {
@@ -530,15 +585,15 @@
   }
 
   .profile-icon {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     padding: 0;
     margin: 0;
     flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     border-radius: 4px;
     background: var(--surface);
     color: var(--text);
@@ -552,7 +607,7 @@
 
   .profile-icon.danger {
     color: var(--danger-ink);
-    border-color: var(--danger-border);
+    border-color: currentColor;
   }
 
   .profile-icon svg {

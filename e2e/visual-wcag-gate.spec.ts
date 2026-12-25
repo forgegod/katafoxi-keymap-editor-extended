@@ -309,7 +309,7 @@ async function focusWithKeyboard(page: Page, control: Locator) {
 async function enableDifferences(page: Page, layer: Locator) {
   await layer.getByRole('button', { name: 'Computer language', exact: true }).click()
   await layer.getByRole('option', { name: 'German', exact: true }).click()
-  await layer.getByRole('button', { name: 'Profile English: System', exact: true }).click()
+  await layer.getByRole('button', { name: 'Profile English: System · OS built-in', exact: true }).click()
   await layer.getByRole('menu', { name: 'Profile English', exact: true })
     .getByRole('menuitem', { name: 'Import xkb…', exact: true }).click()
   const profile = layer.getByRole('dialog', { name: 'Import xkb', exact: true })
