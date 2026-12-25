@@ -6,6 +6,7 @@ import {
   getSharpMipDisplayCatalog,
   getSharpMipPreviewFrame,
   validateDisplayCatalog,
+  type CentralAddonCompanionApp,
   type DeclaredDisplayState,
   type DisplayCatalog,
   type DisplaySlot
@@ -16,6 +17,7 @@ import {
   type StagedDisplayConfig
 } from '../../display-combinations'
 import { downloadText } from '../../download'
+import { editor } from '../../editor.svelte.js'
 import KeyboardLayout from '../Keyboard/KeyboardLayout.svelte'
 import SharpMipPreview from './SharpMipPreview.svelte'
 import panelCss from './DisplayCombinationsPanel.css?raw'
@@ -349,6 +351,125 @@ describe('DisplayCombinationsPanel', () => {
       }
     }
     expect(modalRoot.textContent).toContain('Compact reuses Modifiers and HID locks in its reserved slot.')
+  })
+
+  it('keeps the HID and USB telemetry note directly under the Add-ons legend', () => {
+    openCentralPicker()
+    const legend = modalRoot.querySelector('.display-central-addons > legend')!
+    const note = legend.nextElementSibling!
+    expect(legend.textContent).toBe('Add-ons')
+    expect(note.matches('p')).toBe(true)
+    expect(note.textContent?.trim()).toBe(
+      'Modifiers, HID locks, and RGB Control Overlay work over standard USB/BLE HID — no PC software required. Only Raw HID host telemetry requires a USB connection and desktop companion app (BLE does not carry telemetry).'
+    )
+    expect(note.closest('[hidden], [aria-hidden="true"]')).toBeNull()
+    selectStyle('Compact')
+    expect(legend.nextElementSibling).toBe(note)
+    expect(note.closest('[hidden], [aria-hidden="true"]')).toBeNull()
+  })
+
+  describe('companion links', () => {
+    afterEach(() => {
+      editor.source = null
+      editor.githubMeta = null
+    })
+
+    function catalogWithCompanionApp(overrides: Partial<CentralAddonCompanionApp>) {
+      const catalog = getSharpMipDisplayCatalog()
+      return {
+        ...catalog,
+        centralAddons: catalog.centralAddons!.map(addon => addon.companionApp
+          ? { ...addon, companionApp: { ...addon.companionApp, ...overrides } }
+          : addon)
+      }
+    }
+
+    function companionNotice() {
+      const ids = centralInput('Raw HID host telemetry').getAttribute('aria-describedby')!.split(/\s+/)
+      expect(ids).toEqual(['display-addon-desc-raw_hid_telemetry', 'display-addon-companion-raw_hid_telemetry'])
+      return document.getElementById(ids[1]!)!
+    }
+
+    function expectExternalLink(link: HTMLAnchorElement | null, label: string, href: string) {
+      expect(link?.textContent).toBe(label)
+      expect(link?.getAttribute('href')).toBe(href)
+      expect(link?.getAttribute('target')).toBe('_blank')
+      expect(link?.getAttribute('rel')).toBe('noopener noreferrer')
+    }
+
+    it('links the companion app and leaves the docs as plain code without an active GitHub selection', () => {
+      openCentralPicker()
+      const notice = companionNotice()
+      expectExternalLink(notice.querySelector('a'), 'qmk-hid-host', 'https://github.com/forgegod/zzeneg-qmk-hid-host')
+      expect(notice.querySelector('code')?.textContent).toBe('docs/qmk-hid-host.md')
+      expect(notice.querySelector('code')?.closest('a')).toBeNull()
+    })
+
+    it.each(['javascript:alert(1)', 'https://github.com/owner/repo', 'owner/repo/extra', 'owner/..'])(
+      'renders the companion name as plain text with sourceFork %s', sourceFork => {
+        openCentralPicker(catalogWithCompanionApp({ sourceFork }))
+        const notice = companionNotice()
+        expect(notice.textContent).toContain('Host telemetry requires qmk-hid-host.')
+        expect(notice.querySelector('a')).toBeNull()
+      }
+    )
+
+    it('links the docs to the active GitHub branch and responds to source and branch changes', () => {
+      editor.source = 'github'
+      editor.githubMeta = { repository: 'firmware-owner/board.config', branch: 'main' }
+      openCentralPicker()
+      const notice = companionNotice()
+      const docsLink = () => notice.querySelector('code')!.closest('a')
+      expectExternalLink(docsLink(), 'docs/qmk-hid-host.md',
+        'https://github.com/firmware-owner/board.config/blob/main/docs/qmk-hid-host.md')
+
+      editor.githubMeta.branch = 'release/display'
+      flushSync()
+      expectExternalLink(docsLink(), 'docs/qmk-hid-host.md',
+        'https://github.com/firmware-owner/board.config/blob/release/display/docs/qmk-hid-host.md')
+
+      editor.source = 'demo'
+      flushSync()
+      expect(docsLink()).toBeNull()
+    })
+
+    it.each([
+      ['fix-#12', '/blob/fix-%2312/docs/qmk-hid-host.md'],
+      ['dependabot/npm_and_yarn/@types/node-22', '/blob/dependabot/npm_and_yarn/%40types/node-22/docs/qmk-hid-host.md']
+    ])('encodes the docs link for GitHub branch %s', (branch, docsUrlPath) => {
+      editor.source = 'github'
+      editor.githubMeta = { repository: 'firmware-owner/board.config', branch }
+      openCentralPicker()
+      const docsLink = companionNotice().querySelector('code')!.closest('a')
+      expectExternalLink(docsLink, 'docs/qmk-hid-host.md', `https://github.com/firmware-owner/board.config${docsUrlPath}`)
+    })
+
+    it.each([
+      ['owner/repo?tab=readme', 'main'],
+      ['../repo', 'main'],
+      ['owner/repo', ''],
+      ['owner/repo', '../main'],
+      ['owner/repo', 'main?x'],
+      ['owner/repo', 'main@{1}']
+    ])('leaves the docs unlinked with invalid GitHub repository %s or branch %s', (repository, branch) => {
+      editor.source = 'github'
+      editor.githubMeta = { repository, branch }
+      openCentralPicker()
+      const code = companionNotice().querySelector('code')!
+      expect(code.textContent).toBe('docs/qmk-hid-host.md')
+      expect(code.closest('a')).toBeNull()
+    })
+
+    it.each(['../qmk-hid-host.md', '/docs/qmk-hid-host.md', 'https://example.com/guide', 'docs/%2e%2e/guide'])(
+      'leaves unsafe docs path %s unlinked', docsPath => {
+        editor.source = 'github'
+        editor.githubMeta = { repository: 'owner/repo', branch: 'main' }
+        openCentralPicker(catalogWithCompanionApp({ docsPath }))
+        const code = companionNotice().querySelector('code')!
+        expect(code.textContent).toBe(docsPath)
+        expect(code.closest('a')).toBeNull()
+      }
+    )
   })
 
   it('only links available descriptions or notices when catalog descriptions are missing', () => {

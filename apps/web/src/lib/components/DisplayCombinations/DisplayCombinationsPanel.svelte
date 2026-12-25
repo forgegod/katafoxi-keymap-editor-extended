@@ -36,6 +36,7 @@
     type StagedDisplayConfig
   } from '../../display-combinations'
   import { downloadFileName, downloadText } from '../../download'
+  import { editor } from '../../editor.svelte.js'
   import type { KeyboardSelectionSource } from '../../editor/types'
   import Button from '../Common/Button.svelte'
   import Modal from '../Common/Modal.svelte'
@@ -44,6 +45,43 @@
   import '../MacroPanel.css'
   import '../DefinitionDialog.css'
   import './DisplayCombinationsPanel.css'
+
+  const GITHUB_REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
+  const RELATIVE_PATH_PATTERN = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/
+
+  function githubRepositoryHref(repository: string): string | undefined {
+    if (typeof repository !== 'string' || !GITHUB_REPO_PATTERN.test(repository) ||
+      repository.split('/').some(part => part === '.' || part === '..')) return
+    return `https://github.com/${repository}`
+  }
+
+  function isSafeRelativePath(path: string): boolean {
+    return typeof path === 'string' && RELATIVE_PATH_PATTERN.test(path) &&
+      !path.includes('..') && !path.split('/').includes('.')
+  }
+
+  function isValidBranch(branch: string): boolean {
+    if (typeof branch !== 'string' || branch.length === 0 || branch === '@') return false
+    if (branch.startsWith('-') || branch.endsWith('.')) return false
+    if (/[~^:?*[\\]|\.\.|@\{/.test(branch)) return false
+    for (let i = 0; i < branch.length; i++) {
+      const code = branch.charCodeAt(i)
+      if (code <= 0x20 || code === 0x7f) return false
+    }
+    return branch.split('/').every(part => part.length > 0 && !part.startsWith('.') && !part.endsWith('.lock'))
+  }
+
+  function companionDocsHref(path: string): string | undefined {
+    const { source, githubMeta } = editor
+    if (source !== 'github' || !githubMeta || !isSafeRelativePath(path)) return
+
+    const { repository, branch } = githubMeta
+    const repoHref = githubRepositoryHref(repository)
+    if (!repoHref || !isValidBranch(branch)) return
+
+    const encodedBranch = branch.split('/').map(encodeURIComponent).join('/')
+    return `${repoHref}/blob/${encodedBranch}/${path}`
+  }
 
   interface Props {
     catalog: DisplayCatalog | null
@@ -600,6 +638,9 @@
                   {/each}
                   <fieldset class="display-central-addons">
                     <legend class="display-role-heading">Add-ons</legend>
+                    <p class="display-preset-meta">
+                      Modifiers, HID locks, and RGB Control Overlay work over standard USB/BLE HID — no PC software required. Only Raw HID host telemetry requires a USB connection and desktop companion app (BLE does not carry telemetry).
+                    </p>
                     {#each currentCatalog.centralAddons ?? [] as addon (addon.id)}
                       {@const status = centralAddonAvailability(centralStyle, addon)}
                       {@const enabled = status === 'Available' && centralStyleSelection.addonIds.includes(addon.id)}
@@ -626,8 +667,22 @@
                         <p id={descriptionId} class="display-preset-meta">{addon.description}</p>
                       {/if}
                       {#if addon.companionApp}
+                        {@const appHref = githubRepositoryHref(addon.companionApp.sourceFork)}
+                        {@const docsHref = companionDocsHref(addon.companionApp.docsPath)}
                         <p id={companionNoticeId} class="display-preset-meta">
-                          Host telemetry requires {addon.companionApp.name}. See <code>{addon.companionApp.docsPath}</code> in the firmware repository.
+                          Host telemetry requires
+                          {#if appHref}
+                            <a class="display-addon-link" href={appHref} target="_blank" rel="noopener noreferrer">{addon.companionApp.name}</a>
+                          {:else}
+                            {addon.companionApp.name}
+                          {/if}.
+                          See
+                          {#if docsHref}
+                            <a class="display-addon-link" href={docsHref} target="_blank" rel="noopener noreferrer"><code>{addon.companionApp.docsPath}</code></a>
+                          {:else}
+                            <code>{addon.companionApp.docsPath}</code>
+                          {/if}
+                          in the firmware repository.
                         </p>
                       {/if}
                       {#if overlayNoteId}

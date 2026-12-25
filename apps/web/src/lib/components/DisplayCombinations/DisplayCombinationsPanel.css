@@ -259,6 +259,25 @@
   margin: 0;
 }
 
+.display-addon-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.display-addon-link code {
+  color: inherit;
+  font-size: inherit;
+}
+
+.display-addon-link:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 .display-central-styles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
