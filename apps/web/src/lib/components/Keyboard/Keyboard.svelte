@@ -320,17 +320,19 @@
     return cancelMeasureRaf
   })
 
+  const KEY_SHADOW = 10
+
   const scale = $derived.by(() => {
     if (bounds.width <= 0 || bounds.height <= 0) return 1
     if (stageW < 8 || stageH < 8) return 1
     const availableHeight = marksEl
       ? Math.max(Math.min(88, stageH), stageH - marksH - 6)
       : stageH
-    return Math.min(stageW / bounds.width, availableHeight / bounds.height)
+    return Math.min(stageW / bounds.width, availableHeight / (bounds.height + KEY_SHADOW))
   })
 
   const fitStyle = $derived(
-    `width:${bounds.width * scale}px;height:${bounds.height * scale}px`
+    `width:${bounds.width * scale}px;height:${(bounds.height + KEY_SHADOW) * scale}px`
   )
   const canvasStyle = $derived(
     `width:${bounds.width}px;height:${bounds.height}px;transform-origin:0 0;transform:scale(${scale}) translate(${-bounds.minX}px,${-bounds.minY}px)`
