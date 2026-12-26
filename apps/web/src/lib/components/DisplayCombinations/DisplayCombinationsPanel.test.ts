@@ -301,7 +301,7 @@ describe('DisplayCombinationsPanel', () => {
     for (const [label, status] of [
       ['Modifiers', 'Available'],
       ['HID locks', 'Available'],
-      ['Raw HID host telemetry', 'Pending firmware'],
+      ['Raw HID host telemetry', 'Available'],
       ['RGB Control Overlay', 'Available']
     ]) {
       const input = centralInput(label)

@@ -99,7 +99,7 @@ describe('Sharp MiP central catalog', () => {
     )).toEqual([
       ['modifiers', true, false, true],
       ['hid_indicators', true, false, true],
-      ['raw_hid_telemetry', false, false, true],
+      ['raw_hid_telemetry', true, false, true],
       ['rgb_control_overlay', true, false, true]
     ])
     expect(strataStyle.options[0]).toMatchObject({
@@ -171,7 +171,8 @@ describe('Sharp MiP central catalog', () => {
     expect(isCentralStyleAvailable({ ...defaultStyle, implemented: false })).toBe(false)
     expect(isCentralStyleAvailable({ ...defaultStyle, license: { ...defaultStyle.license, cleared: false } })).toBe(false)
     expect(isCentralAddonAvailable(modifiers)).toBe(true)
-    expect(isCentralAddonAvailable(telemetry)).toBe(false)
+    expect(isCentralAddonAvailable(telemetry)).toBe(true)
+    expect(isCentralAddonAvailable({ ...telemetry, implemented: false })).toBe(false)
     expect(isCentralAddonAvailable({ ...modifiers, license: { ...modifiers.license, cleared: false } })).toBe(false)
     expect(isCentralAddonCompatible(defaultStyle, modifiers)).toBe(true)
     expect(isCentralAddonCompatible(strataStyle, modifiers)).toBe(false)
@@ -399,7 +400,12 @@ describe('Sharp MiP central catalog', () => {
     expect(() => emitCentralStyleKconfig({ ...defaultStyle, supportsRotate180: false }, { rotate180: true })).toThrow(/rotation/)
     expect(() => emitCentralStyleKconfig(defaultStyle, { addonIds: ['missing'] })).toThrow(/Unknown central add-on/)
     expect(() => emitCentralStyleKconfig(strataStyle, { addonIds: ['modifiers'] })).toThrow(/incompatible/)
-    expect(() => emitCentralStyleKconfig(defaultStyle, { addonIds: [telemetry.id] })).toThrow(/add-on "raw_hid_telemetry" is unavailable/)
+    telemetry.implemented = false
+    try {
+      expect(() => emitCentralStyleKconfig(defaultStyle, { addonIds: [telemetry.id] })).toThrow(/add-on "raw_hid_telemetry" is unavailable/)
+    } finally {
+      telemetry.implemented = true
+    }
     expect(() => emitCentralStyleKconfig(defaultStyle, { addonOptions: { time: true } })).toThrow(/Unknown central add-on option/)
   })
 

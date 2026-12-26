@@ -158,7 +158,15 @@
         "code": "MIT",
         "artwork": "consent-granted-to-upstream-author-only (use west module)",
         "cleared": false
-      }
+      },
+      "externalWestModule": {
+        "name": "hammerbeam-slideshow",
+        "repo": "forgegod/GPeye-hammerbeam-slideshow",
+        "pinnedRef": "9c16436efa4c87d19e2e4558927969c7ddd5851d",
+        "shield": "nice_view_custom",
+        "vendoredBytes": 0
+      },
+      "notes": "Pinned as opt-in external west module in config/west.yml (zero frames vendored into keebart-zmk-config or zmkee). Select shield nice_view_custom only on explicit opt-in builds."
     },
     {
       "id": "central_bongo_cat",
@@ -176,9 +184,12 @@
       "requiresLvgl": 8,
       "license": {
         "code": "MIT",
-        "artwork": "audit-required-before-copy",
+        "artwork": "non-commercial attribution (@StrayRogue, @DitzyFlama); rights retained, external reference only",
+        "noticePath": "LICENSES/BONGO_CAT_NOTICE.md",
+        "attribution": "@StrayRogue (original drawing, 2018), @DitzyFlama (bongo meme, 2018)",
         "cleared": false
-      }
+      },
+      "notes": "External reference only (zero bytes vendored). See LICENSES/BONGO_CAT_NOTICE.md for provenance and non-commercial attribution terms."
     }
   ],
   "centralStyles": [
@@ -590,7 +601,7 @@
       "description": "Shows host information such as time, volume, and input layout.",
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_RAW_HID",
       "defaultEnabled": false,
-      "implemented": false,
+      "implemented": true,
       "compatibleStyles": [
         "default",
         "compact"
@@ -654,7 +665,7 @@
         "artwork": "none (text-only)",
         "cleared": true
       },
-      "notes": "The clean-room widget implements the MIT qmk-hid-host wire format. It remains unmounted and disabled under the AGENTS.md USB rule."
+      "notes": "Clean-room USB HID telemetry against the MIT qmk-hid-host wire format (no code reused from mctechnology17, zmk-raw-hid, or zmk-hid-io). Mounted by default and compact central styles behind opt-in CONFIG_SHARP_MIP_CENTRAL_RAW_HID (default n) as an approved alternative USB HID protocol (omit studio-rpc-usb-uart)."
     },
     {
       "id": "rgb_control_overlay",

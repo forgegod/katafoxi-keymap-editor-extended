@@ -55,6 +55,16 @@ export interface DisplayPresetLicense {
   code: string
   artwork: string
   cleared: boolean
+  noticePath?: string
+  attribution?: string
+}
+
+export interface ExternalWestModule {
+  name: string
+  repo: string
+  pinnedRef: string
+  shield: string
+  vendoredBytes: number
 }
 
 export interface DisplayPreset {
@@ -74,6 +84,8 @@ export interface DisplayPreset {
   sourceFork?: string
   pinnedRef?: string
   previewFrames?: string[]
+  externalWestModule?: ExternalWestModule
+  notes?: string
   license: DisplayPresetLicense
 }
 

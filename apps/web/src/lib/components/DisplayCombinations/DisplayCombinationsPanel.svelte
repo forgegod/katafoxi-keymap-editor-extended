@@ -484,6 +484,11 @@
       `Code: ${preset.license.code}`,
       `Artwork: ${preset.license.artwork}${preset.license.cleared ? '' : ' (review pending)'}`
     ]
+    if (preset.license.attribution) parts.push(`Attribution: ${preset.license.attribution}`)
+    if (preset.license.noticePath) parts.push(`Notice: ${preset.license.noticePath}`)
+    if (preset.externalWestModule) {
+      parts.push(`External module: ${preset.externalWestModule.name} (shield ${preset.externalWestModule.shield}, ${preset.externalWestModule.vendoredBytes} B vendored)`)
+    }
     if (preset.sourceFork) parts.push(`Source: ${preset.sourceFork}`)
     if (preset.pinnedRef) parts.push(`Ref: ${preset.pinnedRef}`)
     return parts.join(' · ')

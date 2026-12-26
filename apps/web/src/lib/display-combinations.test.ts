@@ -65,14 +65,9 @@ describe('central status settings', () => {
       }
     }
     for (const addon of catalog.centralAddons!) {
-      const pending = addon.id === 'raw_hid_telemetry'
-      expect(centralAddonAvailability(defaultStyle, addon)).toBe(pending ? 'Pending firmware' : 'Available')
+      expect(centralAddonAvailability(defaultStyle, addon)).toBe('Available')
       const selection = toggleCentralAddon(catalog, initial, addon.id)
-      if (pending) {
-        expect(selection).toBe(initial)
-      } else {
-        expect(selection).toEqual({ ...initial, addonIds: [addon.id], explicit: true })
-      }
+      expect(selection).toEqual({ ...initial, addonIds: [addon.id], explicit: true })
     }
     expect(previewCentralStyleConfig(catalog, selectCentralStyle(catalog, initial, 'default'))?.lines)
       .toEqual(['CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y'])
