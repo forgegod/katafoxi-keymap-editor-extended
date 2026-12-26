@@ -40,6 +40,7 @@ export interface HostLayoutKlcOptions {
 }
 
 const SHIFT_ORDER = [0, 1, 2, 6, 7] as const
+const CHARACTER_KEYS = HOST_KEY_IDS.filter(key => key.scan !== undefined)
 
 /** Host levels 0..3 land on these shift states. Ctrl (2) is not a host level. */
 const LEVEL_SHIFT = [0, 1, 6, 7] as const
@@ -335,7 +336,9 @@ function assignVks(
 function usedAltGrLevels(layout: HostLayout): { level2: boolean; level3: boolean } {
   let level2 = false
   let level3 = false
-  for (const levels of layout.byZmk.values()) {
+  for (const key of CHARACTER_KEYS) {
+    const levels = layout.byZmk.get(key.zmk)
+    if (!levels) continue
     if (!level2 && cellToken(levels.keysyms[2] ?? 'NoSymbol') !== '-1') level2 = true
     if (!level3 && cellToken(levels.keysyms[3] ?? 'NoSymbol') !== '-1') level3 = true
     if (level2 && level3) break
@@ -530,9 +533,8 @@ export function hostLayoutToKlc(layout: HostLayout, options: HostLayoutKlcOption
   const warnings = options.warnings
   const language = caseLanguage(locale)
   const states = shiftStates(layout, locale, capsLayout)
-  const keys = HOST_KEY_IDS.filter(key => key.scan !== undefined)
-  const vks = assignVks(keys, layout, locale, warnings)
-  const rows: LayoutRow[] = keys
+  const vks = assignVks(CHARACTER_KEYS, layout, locale, warnings)
+  const rows: LayoutRow[] = CHARACTER_KEYS
     .filter(key => layout.byZmk.has(key.zmk) || capsLayout?.byZmk.has(key.zmk))
     .map(key =>
       characterRow(

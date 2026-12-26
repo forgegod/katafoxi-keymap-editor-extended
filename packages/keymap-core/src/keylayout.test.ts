@@ -51,6 +51,19 @@ describe('macOS keylayout', () => {
     expect(parseKeylayout(Buffer.from('\ufeff' + xml, 'utf16le'))).toEqual(parsed)
   })
 
+  it('fills only missing Space and Return levels in partially populated rows', () => {
+    const source = hostLayoutFromKeysyms('partial', [
+      ['SPACE', ['space', 'NoSymbol', 'nobreakspace']],
+      ['ENTER', ['Return', 'Return']]
+    ])
+    const file = hostLayoutToKeylayout(source, { name })
+    const imported = parseKeylayout(file)
+    expect(imported.warnings).toEqual([])
+    expect(imported.layout.byZmk.get('SPACE')?.glyphs).toEqual([' ', ' ', '\u00a0', ' '])
+    expect(imported.layout.byZmk.get('ENTER')?.keysyms).toEqual(Array(4).fill('Return'))
+    expect(hostLayoutToKeylayout(imported.layout, { name })).toBe(file)
+  })
+
   it.each([
     ['XKB', hostLayoutFromXkb('xkb_symbols "work" { key <AC01> { [ a, A ] }; };', 'work', { fileName: 'work.xkb' })],
     ['KLC', parseKlc('KBD\tX\t"Work"\nSHIFTSTATE\n0\n1\nLAYOUT\n1E\tA\t1\ta\tA\nENDKBD\n').base]

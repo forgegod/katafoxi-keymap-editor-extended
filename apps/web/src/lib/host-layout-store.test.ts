@@ -164,6 +164,25 @@ describe('host layout store', () => {
     expect(editor.hostLegend.osTag).toBeUndefined()
   })
 
+  it('clears the chip and active view metadata when a remembered layout was deleted', async () => {
+    editor.beginCopyHostProfile('en')
+    expect(await editor.confirmHostProfileName('Custom English')).toBeNull()
+    await editor.rememberHostAssembly()
+    const { id } = editor.hostAssemblies[0]
+    expect(await editor.editHostAssembly(id, { label: 'Work', osTag: 'macos' })).toBeNull()
+    editor.beginDeleteHostProfile('en')
+    await editor.deleteActiveHostProfile()
+
+    await editor.showHostAssembly(id)
+    expect(editor.hostProfileNote).toBe(UNKNOWN_HOST_LAYOUT_NOTE)
+    expect(editor.activeProfileId('en')).toBe(primarySystemLayoutId('en'))
+    expect(editor.hostLegend.label).toBeUndefined()
+    expect(editor.hostLegend.osTag).toBeUndefined()
+    expect(editor.hostAssemblies[0]).toEqual({ id, view: editor.hostLegend })
+    await openBoard()
+    expect(editor.hostAssemblies[0]).toEqual({ id, view: editor.hostLegend })
+  })
+
   it('rejects stateful XML before mutation and persists direct imports and edited Option profiles', async () => {
     const xml = hostLayoutToKeylayout(hostLayout('system-us')!, { name: 'Work', language: 'en' })
     const invalid = xml.replace('</keyboard>', '<actions/></keyboard>')

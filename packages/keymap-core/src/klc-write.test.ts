@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { builtinHostLayoutSpecs, primarySystemLayoutId } from './host-layout-catalog.js'
 import { HOST_LANGUAGE_IDS } from './host-languages.js'
+import { hostLayoutToKeylayout } from './host-keymap-deliverables.js'
+import { parseKeylayout } from './host-layout-import.js'
 import { hostLayoutFromSymbols, withHostKey, type HostLayout } from './host-layout.js'
 import { windowsLocale, type WindowsLocale } from './klc-locale.js'
 import {
@@ -200,6 +202,15 @@ describe('klc export', () => {
     expect(row?.[1]).toBe('A')
     expect(row).toContain('b')
     expect(text).toContain('\r\n6\t//Column 7')
+  })
+
+  it('ignores macOS Option spaces when choosing KLC shift states', () => {
+    const xml = hostLayoutToKeylayout(systemLayout('system-us'), { name: 'US' })
+    const { layout } = parseKeylayout(xml)
+    expect(layout.byZmk.get('SPACE')?.glyphs.slice(2)).toEqual([' ', ' '])
+    const text = hostLayoutToKlc(layout, { name: 'US', locale: windowsLocale('en') })
+    expect(text).not.toMatch(/\r\n[67]\t\/\//)
+    expect(layoutRows(text).get('39')).toEqual(['39', 'SPACE', '0', '0020', '0020', '0020'])
   })
 
   it('emits an SGCap continuation when the locale names a caps-lock character', () => {

@@ -483,10 +483,10 @@ export async function showHostAssembly(this: EditorState, id: string): Promise<v
   const index = this.hostAssemblies.findIndex(item => item.id === id)
   if (index < 0) return
   const assembly = this.hostAssemblies[index]
-  const { view, replaced } = sanitizeAvailableHostView(this, assembly.view)
+  const { view, replaced } = sanitizeAvailableHostView(this, hostAssemblyView(assembly))
   if (replaced.length > 0) {
     const next = this.hostAssemblies.slice()
-    next[index] = { ...next[index], view }
+    next[index] = hostAssemblyFromView(id, view)
     this.hostAssemblies = next
     this.hostProfileNote = UNKNOWN_HOST_LAYOUT_NOTE
     await this._persistHostAssemblies(assembliesSettingId, generation)
@@ -494,7 +494,7 @@ export async function showHostAssembly(this: EditorState, id: string): Promise<v
   }
   if (generation !== this._selectGeneration) return
   if (epoch !== this._hostCacheEpoch) return
-  await this.commitHostMap(hostAssemblyView({ ...assembly, view }), legendSettingId, generation)
+  await this.commitHostMap(view, legendSettingId, generation)
 }
 
 export async function forgetHostAssembly(this: EditorState, id: string): Promise<void> {

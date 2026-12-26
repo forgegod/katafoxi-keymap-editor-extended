@@ -30,19 +30,20 @@ function directMap(layout: HostLayout, level: number, warnings: Set<string>): Ma
   MACOS_KEYS.forEach((zmk, code) => {
     if (!zmk) return
     const levels = layout.byZmk.get(zmk)
-    if (!levels) {
+    const sym = levels?.keysyms[level]
+    if (!levels || !sym || sym === 'NoSymbol') {
       if (zmk === 'SPACE') values.set(code, ' ')
-      if (zmk === 'ENTER') values.set(code, '\r')
+      else if (zmk === 'ENTER') values.set(code, '\r')
+      else if (levels) values.set(code, '')
       return
     }
-    const sym = levels.keysyms[level]
     let glyph = sym === 'Return' ? '\r' : levels.glyphs[level]
     if (sym.startsWith('dead_')) {
       const accent = windowsDeadKey(sym)
       if (accent) glyph = String.fromCodePoint(accent.id)
       warnings.add('Dead keys export as literal marks only. Accent composition is unavailable.')
     }
-    if ((!glyph && !['NoSymbol', 'VoidSymbol'].includes(sym)) ||
+    if ((!glyph && sym !== 'VoidSymbol') ||
         [...glyph].length > 1 || /[\x00\ud800-\udfff\ufffe\uffff]/u.test(glyph)) {
       warnings.add(`Unsupported output on ${zmk} at level ${level + 1} was left blank.`)
       glyph = ''

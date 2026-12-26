@@ -126,6 +126,18 @@ async function expectAccessibleTarget(control: Locator, hasText = true) {
   expect((await contrast(control, 'borderTopColor')).ratio).toBeGreaterThanOrEqual(3)
 }
 
+async function expectSingleHeaderRow(lane: Locator) {
+  const rows = await lane.evaluate(element => {
+    const controls = Array.from(element.querySelectorAll('.lane-label, button'))
+      .filter(control => control.checkVisibility())
+    return new Set(controls.map(control => {
+      const { top, height } = control.getBoundingClientRect()
+      return Math.round(top + height / 2)
+    })).size
+  })
+  expect(rows, 'ZMKee, Undo/Redo, View and Host sit on one row').toBe(1)
+}
+
 function columnPositions(table: Locator) {
   return table.locator('thead tr:last-child th').evaluateAll(cells => cells.map(cell => {
     const { left, right } = cell.getBoundingClientRect()
@@ -204,12 +216,7 @@ for (const theme of ['light', 'dark'] as const) {
           return chevronLeft - element.getBoundingClientRect().right
         })
         expect(chevronGap, 'Source label ends before the chevron area').toBeGreaterThan(0)
-        const rows = await page.locator('.chrome-lane').evaluate(lane => {
-          const controls = Array.from(lane.querySelectorAll('.lane-label, button'))
-            .filter(control => control.checkVisibility())
-          return new Set(controls.map(control => Math.round(control.getBoundingClientRect().top + control.getBoundingClientRect().height / 2))).size
-        })
-        expect(rows, 'ZMKee, Undo/Redo, View and Host sit on one row').toBe(1)
+        await expectSingleHeaderRow(page.locator('.chrome-lane'))
       }
 
       const release = await contrast(page.locator('.app-release'))
@@ -499,6 +506,10 @@ for (const theme of ['light', 'dark'] as const) {
       const beforeEdit = await actionPosition()
       await pickHostCatalogGlyph(page, key, 'α Greek_alpha')
       await expect(pipeline.locator('.chrome-status')).toHaveText('Custom (export for OS) Changed')
+      if (viewport.width === 1280) {
+        await expectSingleHeaderRow(page.locator('.chrome-lane'))
+        await expectReachable(pipeline.locator('.chrome-status'))
+      }
       await expectReadable(pipeline.locator('.chrome-status'))
       await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
 
