@@ -18,6 +18,7 @@
   let { editing = $bindable(false) }: Props = $props()
 
   const addButtonId = $props.id()
+  let rulesEl = $state<HTMLDivElement>()
   let draftEl = $state<HTMLDivElement>()
   let drafting = $state(false)
   let held = $state<number[]>([])
@@ -90,8 +91,13 @@
     void closeDraft()
   }
 
-  function remove(id: string) {
-    editor.updateConditionalLayers(rules.filter(rule => rule.id !== id))
+  async function remove(index: number) {
+    editor.updateConditionalLayers(rules.filter((_, i) => i !== index))
+    await tick()
+    const buttons = rulesEl?.querySelectorAll<HTMLButtonElement>('.when-remove')
+    const next = buttons?.[index] ?? buttons?.[index - 1] ??
+      document.getElementById(addButtonId) ?? draftEl?.querySelector<HTMLButtonElement>('.when-chip')
+    next?.focus()
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -113,8 +119,8 @@
 {/if}
 {#if rules.length > 0 || drafting}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape bubbles from the rule controls.) -->
-  <div class="when-block" role="group" aria-label="Conditional layers" onkeydown={onKeydown}>
-    {#each rules as rule (rule.id)}
+  <div class="when-block" bind:this={rulesEl} role="group" aria-label="Conditional layers" onkeydown={onKeydown}>
+    {#each rules as rule, index (rule.id)}
       {@const sentence = conditionalLayerSentence(rule, names)}
       {@const warning = conditionalLayerCoverWarning(rule)}
       <div class="when-rule" class:warn={warning != null} data-conditional-rule={rule.id}>
@@ -124,7 +130,7 @@
           class="when-remove"
           aria-label={`Remove ${sentence}`}
           title={warning ?? 'Remove this rule'}
-          onclick={() => remove(rule.id)}
+          onclick={() => remove(index)}
         >
           ×
         </button>

@@ -1391,6 +1391,21 @@ describe('KeyEditor board session', () => {
     }
   })
 
+  it('labels absent scheme keys beyond the physical rows as Top and Bottom', () => {
+    prepareBoard()
+    board.initCatalogs()
+    board.schemeMode = true
+    board.layout = [0, 1, 2, 3].map(row => ({ x: 0, y: row, row, col: 0, absent: row === 0 || row === 3 }))
+    board.draftKeymap = { layers: [board.layout.map(() => parseKeyBinding('&none'))] }
+    view = mount(EditorKeyboardHarness, { target })
+    flushSync()
+    for (const [position, label] of [[1, 'Key 0 Top'], [4, 'Key 3 Bottom']]) {
+      click(`.key:nth-child(${position}) .layer-slot`)
+      expect(target.querySelector('.key-editor-identity')?.textContent).toContain(label)
+      click('.key-editor-cancel')
+    }
+  })
+
   it('pads missing bindings on short layers without discarding other edits', () => {
     prepareBoard()
     board.initCatalogs()
@@ -1456,6 +1471,26 @@ describe('KeyEditor board session', () => {
     expect(button('.key-editor-revert').disabled).toBe(true)
     click('.key-editor-ok')
     expect(board.undoStack).toHaveLength(0)
+  })
+
+  it.each(['revert', 'change behaviour'])('clears a sibling timing edit that now matches baseline on %s', action => {
+    open(0, ['&mt LCTRL A', '&mt LCTRL B'], [timing])
+    setTiming('term', '250')
+    select(1)
+    setTiming('term', '200')
+    expect(tabs()[1].textContent).toContain('Edited')
+    select(0)
+    if (action === 'revert') click('.key-editor-revert')
+    else {
+      clickChip(target, '&none')
+      flushSync()
+    }
+    expect(tabs()[1].textContent).not.toContain('Edited')
+    select(1)
+    expect(button('.key-editor-revert').disabled).toBe(true)
+    click('.key-editor-ok')
+    expect(board.draftKeymap?.holdTaps).toEqual([timing])
+    expect(board.undoStack).toHaveLength(action === 'revert' ? 0 : 1)
   })
 
   it('drops the previous hold-tap timing when switching behaviour and preserves sibling edits', () => {

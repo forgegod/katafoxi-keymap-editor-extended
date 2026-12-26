@@ -60,6 +60,10 @@ for (const viewport of viewports) {
         for (const control of cornerControls) await expect(control).toBeVisible()
 
         await page.evaluate(() => document.fonts.ready)
+        if (viewport.width === 1280 && viewport.height === 720) {
+          const board = page.locator('.board-stack')
+          await expect.poll(() => board.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(320)
+        }
         await expect.poll(() => page.locator('#app-root').evaluate(root => {
           const tolerance = 1
           const problems: string[] = []

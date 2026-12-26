@@ -326,6 +326,7 @@
     font-size: var(--font-sm);
   }
 
+  #app-root .key-editor .key-editor-behavior-fields select,
   .key-editor.key-editor .key-editor-behavior-fields :is(input, select) {
     box-sizing: border-box;
     height: var(--chrome-h);

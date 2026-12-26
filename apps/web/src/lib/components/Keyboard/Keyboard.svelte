@@ -365,8 +365,8 @@
     const physical = visible.map(i => layout[i]).filter(item => !item.absent)
     if (key.row != null) {
       const rows = physical.flatMap(item => item.row == null ? [] : [item.row])
-      if (key.row === Math.min(...rows)) return 'Top'
-      if (key.row === Math.max(...rows)) return 'Bottom'
+      if (key.row <= Math.min(...rows)) return 'Top'
+      if (key.row >= Math.max(...rows)) return 'Bottom'
     } else {
       // Without matrix metadata allow up to half a key of column stagger.
       const heights = physical.map(item => item.y)

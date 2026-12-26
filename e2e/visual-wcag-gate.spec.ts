@@ -478,10 +478,27 @@ for (const theme of ['light', 'dark'] as const) {
       await marks.locator('.mini-keycap.moved').scrollIntoViewIfNeeded()
       await expect(positionMark).toBeInViewport()
       await capture(page, directory, '03-symbol-difference-marks')
+      const anchors = [page.locator('.align-key'), marks.locator('.mark-details'), marks.locator('.mini-keycap').first()]
+      const readX = () => Promise.all(anchors.map(async anchor => {
+        const box = await anchor.boundingBox()
+        if (!box) throw new Error(`Missing bounding box for ${anchor}`)
+        return box.x
+      }))
+      const initialX = await readX()
       await explanations.press('Enter')
-      await expect(marks.getByRole('button', { name: 'Hide details' })).toHaveAttribute('aria-expanded', 'true')
+      const hideDetails = marks.getByRole('button', { name: 'Hide details' })
+      await expect(hideDetails).toHaveAttribute('aria-expanded', 'true')
       await audit(marks, 'Symbol difference marks', info)
       await noPageOverflow(page, 'Symbol difference marks')
+      await capture(page, directory, '03a-symbol-difference-marks-expanded')
+      const expandedX = await readX()
+      await hideDetails.press('Enter')
+      await expect(explanations).toHaveAttribute('aria-expanded', 'false')
+      const collapsedX = await readX()
+      for (const [index, anchor] of anchors.entries()) {
+        const positions = [initialX[index], expandedX[index], collapsedX[index]]
+        expect(Math.max(...positions) - Math.min(...positions), `${anchor} x positions: ${positions}`).toBeLessThanOrEqual(0.5)
+      }
 
       await loadMockBoard(page)
       const dock = page.getByRole('region', { name: 'Sensor bindings' })

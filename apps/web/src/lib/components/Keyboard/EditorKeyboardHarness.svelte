@@ -27,6 +27,7 @@
   <Keyboard
     layout={editor.layout}
     keymap={editor.draftKeymap}
+    schemeMode={editor.schemeMode}
     onUpdate={next => editor.updateKeymap(next)}
   />
 {/if}

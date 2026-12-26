@@ -231,6 +231,9 @@
   background-image: var(--mark-basic-hatch), var(--held-hatch, none);
 }
 /* Keep the hatch visible around legends, including where both patterns cross. */
+.key .layer-slot:is(.when-held, .symbol-basic) .zmk-row:not(.legend-hit) {
+  width: fit-content;
+}
 .key .layer-slot:is(.when-held, .symbol-basic) :is(.glyph:not(.dead), .zmk-row:not(.legend-hit)),
 .key .layer-slot:is(.when-held, .symbol-basic).altgr-conflict::after {
   background-color: color-mix(in srgb, var(--key-face) 60%, transparent);
@@ -479,4 +482,8 @@
   border-radius: 3px;
   padding: 0 2px;
   color: var(--key-ink);
+}
+
+.key .layer-slot .face.legend-hit .glyph:not(.dead) {
+  background-color: transparent;
 }

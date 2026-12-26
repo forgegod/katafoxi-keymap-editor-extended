@@ -57,10 +57,18 @@
     if (!binding) return null
     if (binding.value === '&trans') return 'Transparent, inherits lower layer'
 
+    // These can send keystrokes without a single tap code to sample.
+    const keymap = editor.draftKeymap
+    const dynamicKey = binding.params.length === 0 && (
+      binding.value === '&gresc' || binding.value === '&key_repeat' ||
+      keymap?.macros?.some(macro => macro.code === binding.value && macro.arity === 0) ||
+      keymap?.behaviorDefinitions?.some(def => def.code === binding.value &&
+        def.compatible === 'zmk,behavior-mod-morph' && def.arity === 0)
+    )
     // resolveBinding also returns the first argument of firmware commands.
     const sendsKey = getBehaviorCatalog().byCode[binding.value]?.params?.[0] === 'code' ||
       isHoldTapBinding(binding)
-    if (!sendsKey || !resolveBinding(binding).tap) return 'Not OS-mapped'
+    if (!dynamicKey && (!sendsKey || !resolveBinding(binding).tap)) return 'Not OS-mapped'
     if (cells.some(cell => cell.pair || cell.altGr || cell.altGrShift)) return null
     return 'No sample glyph for this key'
   })

@@ -192,6 +192,31 @@ describe('HostLegendPicker', () => {
     expect(editor.layerOperationBlocker()).toBeNull()
   })
 
+  it.each([false, true])('restores focus after removing conditional rules (drafting: %s)', async drafting => {
+    await open({
+      ...keymapOf(['Base', 'Lower', 'Raise', 'Adjust']),
+      conditionalLayers: [
+        { id: 'first', ifLayers: [0, 1], thenLayer: 2 },
+        { id: 'second', ifLayers: [0, 2], thenLayer: 3 },
+        { id: 'third', ifLayers: [1, 2], thenLayer: 3 }
+      ]
+    })
+    const add = target.querySelector<HTMLButtonElement>('.add-when')!
+    if (drafting) {
+      add.click()
+      flushSync()
+      await vi.waitFor(() => expect(document.activeElement).toBe(target.querySelector('.when-chip')))
+    }
+    const [first, second, third] = target.querySelectorAll<HTMLButtonElement>('.when-remove')
+    second.focus()
+    second.click()
+    await vi.waitFor(() => expect(document.activeElement).toBe(third))
+    third.click()
+    await vi.waitFor(() => expect(document.activeElement).toBe(first))
+    first.click()
+    await vi.waitFor(() => expect(document.activeElement).toBe(drafting ? target.querySelector('.when-chip') : add))
+  })
+
   it('keeps all firmware layers manageable while languages are stacked', async () => {
     await open(keymapOf(['default', 'raise', 'adjust']))
     editor.hostLegend = addHostLanguage(addHostLanguage(editor.hostLegend, 'ru'), 'uk')
@@ -294,6 +319,8 @@ describe('HostLegendPicker', () => {
     ['&kp LSHIFT', 'No sample glyph for this key'],
     ['&kp F1', 'No sample glyph for this key'],
     ['&mt LCTRL F1', 'No sample glyph for this key'],
+    ['&gresc', 'No sample glyph for this key'],
+    ['&key_repeat', 'No sample glyph for this key'],
     ['&trans', 'Transparent, inherits lower layer'],
     ['&bt BT_CLR', 'Not OS-mapped'],
     ['&none', 'Not OS-mapped']
@@ -305,6 +332,25 @@ describe('HostLegendPicker', () => {
     expect(marker?.textContent).toBe('—')
     expect(marker?.getAttribute('aria-label')).toBe(reason)
     expect(marker?.getAttribute('title')).toBe(reason)
+  })
+
+  it('explains missing samples for zero-argument macros and mod-morphs', async () => {
+    const keymap = keymapOf(['Base', 'Macro', 'Morph'])
+    keymap.layers[1][0] = parseKeyBinding('&greeting')
+    keymap.layers[2][0] = parseKeyBinding('&punct')
+    keymap.macros = [{
+      code: '&greeting', label: 'greeting', nodeName: 'greeting', container: 'macros', arity: 0,
+      steps: [{ kind: 'behavior', binding: '&kp A' }], editable: true, diagnostics: []
+    }]
+    keymap.behaviorDefinitions = [{
+      code: '&punct', label: 'punct', nodeName: 'punct', compatible: 'zmk,behavior-mod-morph',
+      arity: 0, cellProperty: '#binding-cells', bindings: ['&kp DOT', '&kp COMMA'],
+      properties: { mods: 2 }, editable: true, diagnostics: []
+    }]
+    await open(keymap)
+    for (const row of panelRows().slice(1)) {
+      expect(row.querySelector('td [role="img"]')?.getAttribute('aria-label')).toBe('No sample glyph for this key')
+    }
   })
 
   it('preserves nested keycode arguments in the sample header', async () => {

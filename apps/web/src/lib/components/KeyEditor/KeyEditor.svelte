@@ -218,11 +218,22 @@
     return list
   })
 
+  // Removing an earlier edit can make a later one redundant.
+  function setTimingEdits(edits: TimingEdit[]) {
+    const kept: TimingEdit[] = []
+    for (const edit of edits) {
+      const { code, field } = edit
+      const previous = kept.findLast(item => item.code === code && item.field === field)
+      const value = previous ? previous.value : timingBase?.find(node => node.code === code)?.[field]
+      if (edit.value !== value) kept.push(edit)
+    }
+    timingEdits = kept
+  }
+
   function editTiming(list: ZmkHoldTap[]) {
     const code = behaviourCode
     const before = sharedTiming?.find(node => node.code === code)
     const after = list.find(node => node.code === code)
-    const baseline = timingBase?.find(node => node.code === code)
     let edits = timingEdits
     for (const field of timingFields) {
       const value = after?.[field]
@@ -230,12 +241,9 @@
       edits = edits.filter(edit =>
         edit.layer !== activeLayer || edit.code !== code || edit.field !== field
       )
-      const previous = edits.findLast(edit => edit.code === code && edit.field === field)
-      if (value !== (previous ? previous.value : baseline?.[field])) {
-        edits.push({ layer: activeLayer, code, field, value })
-      }
+      edits.push({ layer: activeLayer, code, field, value })
     }
-    timingEdits = edits
+    setTimingEdits(edits)
   }
   const onChangeHoldTaps = $derived(key ? editTiming : originalOnChangeHoldTaps)
 
@@ -570,10 +578,10 @@
     if (!session) return originalOnSelectBehaviour(choice)
     // Only keep edits contributed by layers still using this hold-tap.
     const previous = String(session.slots[0]?.value)
-    if (choice.code !== previous) {
-      timingEdits = timingEdits.filter(edit => edit.layer !== activeLayer || edit.code !== previous)
-    }
     session.selectBehaviour(choice)
+    if (choice.code !== previous) {
+      setTimingEdits(timingEdits.filter(edit => edit.layer !== activeLayer || edit.code !== previous))
+    }
   }
 
   function chooseBehaviour(choice: Choice) {
@@ -660,7 +668,7 @@
       const { session } = rows[index]
       session.closeEditor()
       session.openRow(0)
-      timingEdits = timingEdits.filter(edit => edit.layer !== index)
+      setTimingEdits(timingEdits.filter(edit => edit.layer !== index))
       unicodeVersions[index] = (unicodeVersions[index] ?? 0) + 1
       delete unicodeValid[index]
     }
