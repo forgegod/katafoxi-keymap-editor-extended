@@ -38,6 +38,7 @@ export interface HostLayoutChoice {
   /** Symbols section, shown next to the flag (`us`, `au`, `winkeys`). */
   layoutName: string
   flag: string
+  osTag?: 'macos'
   kind: HostLayoutKind
   /** The usual OS layout for this language. */
   primary?: boolean
@@ -110,9 +111,23 @@ function systemSpec(language: HostLanguage, section: string): BuiltinHostLayoutS
   }
 }
 
-export const hostLayoutChoices: readonly HostLayoutChoice[] = HOST_LANGUAGES.flatMap(language =>
-  language.sections.map(section => systemChoice(language, section))
-)
+function macOsChoices(language: HostLanguage): HostLayoutChoice[] {
+  if (language.id !== 'en' && language.id !== 'de') return []
+  return [{
+    id: `system-macos-${language.xkbModule}`,
+    language: language.id,
+    languageName: language.name,
+    layoutName: language.id === 'en' ? 'macOS US' : 'macOS German',
+    flag: language.flag,
+    kind: 'system',
+    osTag: 'macos'
+  }]
+}
+
+export const hostLayoutChoices: readonly HostLayoutChoice[] = HOST_LANGUAGES.flatMap(language => [
+  ...language.sections.map(section => systemChoice(language, section)),
+  ...macOsChoices(language)
+])
 
 /** Builtin sections the registry parses lazily. Importing this list does not parse. */
 export const builtinHostLayoutSpecs: readonly BuiltinHostLayoutSpec[] = HOST_LANGUAGES.flatMap(

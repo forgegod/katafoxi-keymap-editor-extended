@@ -1,7 +1,6 @@
 <script lang="ts">
   import {
-    ALT_GR_COLUMN_LABEL,
-    ALT_GR_SHIFT_COLUMN_LABEL,
+    hostLevelLabels,
     addHostLanguage,
     hostLanguageName,
     hostLanguagesAvailable,
@@ -49,6 +48,8 @@
   }: Props = $props()
 
   const choice = $derived(column ? hostLayoutChoice(column.layoutId) : undefined)
+  const labels = $derived(hostLevelLabels(choice?.osTag))
+  const modifier = $derived(choice?.osTag === 'macos' ? 'Option' : 'AltGr')
   const language = $derived(column?.language)
   const extra = $derived(language != null && isAddableHostLanguage(language))
   const needsHostLanguage = $derived(editor.hostLegend.columns.length < 2)
@@ -139,7 +140,11 @@
   }
 
   function hoverAlt(kind: 'altGr' | 'altGrShift') {
-    editor.setLegendHover({ kind })
+    if (choice?.osTag === 'macos') {
+      editor.setLegendHover({ kind: kind === 'altGr' ? 'option' : 'optionShift' })
+    } else {
+      editor.setLegendHover({ kind })
+    }
   }
 
   function clearHover() {
@@ -349,14 +354,14 @@
             class="col-toggle"
             density="pill"
             pressed={column.altGr}
-            aria-label="AltGr"
-            title="AltGr"
+            aria-label={modifier}
+            title={modifier}
             onclick={() => toggleAlt('altGr', column.altGr)}
           >
-            {ALT_GR_COLUMN_LABEL}
+            {labels[2]}
           </PressToggle>
         {:else}
-          <span class="alt-label">{ALT_GR_COLUMN_LABEL}</span>
+          <span class="alt-label">{labels[2]}</span>
         {/if}
       </div>
     </th>
@@ -372,14 +377,14 @@
             class="col-toggle"
             density="pill"
             pressed={column.altGrShift}
-            aria-label="AltGr+Shift"
-            title="AltGr+Shift"
+            aria-label="{modifier}+Shift"
+            title="{modifier}+Shift"
             onclick={() => toggleAlt('altGrShift', column.altGrShift)}
           >
-            {ALT_GR_SHIFT_COLUMN_LABEL}
+            {labels[3]}
           </PressToggle>
         {:else}
-          <span class="alt-label">{ALT_GR_SHIFT_COLUMN_LABEL}</span>
+          <span class="alt-label">{labels[3]}</span>
         {/if}
       </div>
     </th>

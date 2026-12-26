@@ -38,6 +38,8 @@ describe('HOST_LANGUAGES table', () => {
       const system = catalogLayoutsForLanguage(language.id).filter(choice => choice.kind === 'system')
       const expectedNames =
         language.sections.length === 1 ? [language.xkbModule] : [...language.sections]
+      if (language.id === 'en') expectedNames.push('macOS US')
+      if (language.id === 'de') expectedNames.push('macOS German')
       expect(system.map(choice => choice.layoutName)).toEqual(expectedNames)
       expect(hostLanguageName(language.id)).toBe(language.name)
     }

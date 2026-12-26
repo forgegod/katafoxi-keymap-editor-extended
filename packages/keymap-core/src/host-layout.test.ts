@@ -414,7 +414,7 @@ describe('system English us(basic)', () => {
   })
 
   it('groups system variants by language', () => {
-    expect(catalogLayoutsForLanguage('en').map(choice => choice.kind)).toEqual(['system'])
+    expect(catalogLayoutsForLanguage('en').map(choice => choice.kind)).toEqual(['system', 'system'])
     const russian = catalogLayoutsForLanguage('ru')
     expect(russian[0]?.id).toBe('system-ru')
     expect(russian[0]?.primary).toBe(true)
@@ -667,7 +667,8 @@ describe('German system layout', () => {
       'bone_eszett_home',
       'neo_qwertz',
       'neo_qwerty',
-      'noted'
+      'noted',
+      'macOS German'
     ])
     const nodead = assignHostLanguageLayout(
       addHostLanguage(standardHostLegendView(), 'de'),

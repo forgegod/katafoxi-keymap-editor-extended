@@ -14,7 +14,7 @@ export interface HostLayoutXkbSectionOptions {
 }
 
 function quoteXkb(value: string): string {
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+  return `"${value.replace(/[\x00-\x1f\x7f\u2028\u2029]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }
 
 function keysymName(name: string): string {

@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addHostLanguage,
   assignHostLanguageLayout,
+  hostLayout,
+  hostLayoutToKeylayout,
   parseKeyBinding,
+  parseKeylayout,
   primarySystemLayoutId,
   standardHostLegendView
 } from '@keymap-editor/keymap-core'
@@ -50,13 +53,14 @@ describe('HostPipeline', () => {
     expect(hostStatus?.getAttribute('aria-label')).toBe('Ready (OS built-in)')
     const support = root?.querySelector('.host-export .os-support')
     expect(support?.textContent).toContain('Linux .xkb · Windows .klc')
-    expect(support?.textContent).toContain('macOS .keylayout export unavailable')
+    expect(support?.textContent).toContain('macOS .keylayout')
     const buttons = [...target.querySelectorAll('button.download')] as HTMLButtonElement[]
-    expect(buttons).toHaveLength(2)
+    expect(buttons).toHaveLength(3)
     expect(buttons.every(button => !button.disabled)).toBe(true)
     expect(buttons.map(button => button.title)).toEqual([
       'Open Linux install guide',
-      'Open Windows install guide'
+      'Open Windows install guide',
+      'Open macOS install guide'
     ])
     expect(buttons.every(button => button.classList.contains('ready'))).toBe(false)
 
@@ -81,7 +85,8 @@ describe('HostPipeline', () => {
     expect(buttons.every(button => button.classList.contains('ready'))).toBe(true)
     expect(buttons.map(button => button.title)).toEqual([
       'Open Linux install guide',
-      'Open Windows install guide'
+      'Open Windows install guide',
+      'Open macOS install guide'
     ])
     expect(editor.activeProfileId('en')).not.toBe(primarySystemLayoutId('en')!)
   })
@@ -138,6 +143,44 @@ describe('HostPipeline', () => {
     flushSync()
     expect(badge()?.dataset.unicodeHost).toBe('incompatible')
     expect(badge()?.title).toMatch(/no longer types unshifted 1/)
+  })
+
+  it('previews direct macOS XML and discloses dead-key limitations before downloading', async () => {
+    mountPipeline()
+    await editor.selectLanguageProfile('en', 'system-macos-us')
+    await editor.setHostKeyLevel('en', 'A', 2, 'Ω')
+    flushSync()
+    target.querySelector<HTMLButtonElement>('[aria-label="Install host layout on macOS"]')!.click()
+    flushSync()
+    const dialog = modalRoot.querySelector('[aria-labelledby="macos-install-title"]')!
+    expect(dialog.textContent).toContain('~/Library/Keyboard Layouts/')
+    expect(dialog.textContent).toContain('Dead keys export as literal marks only')
+    expect(dialog.textContent).toContain('Download .keylayout')
+    const xml = dialog.querySelector('pre')!.textContent!
+    expect(parseKeylayout(xml).layout.byZmk.get('A')?.glyphs[2]).toBe('Ω')
+    expect(editor.isHostDirty).toBe(true)
+  })
+
+  it('distinguishes macOS downloads for identically named language profiles', async () => {
+    editor.hostLegend = addHostLanguage(editor.hostLegend, 'de')
+    for (const language of ['en', 'de'] as const) {
+      const layout = hostLayout(primarySystemLayoutId(language)!)!
+      const file = hostLayoutToKeylayout(layout, { name: 'Work' })
+      expect(await editor.importHostLayoutFromKeylayout(language, file, 'work.keylayout')).toBeNull()
+    }
+    const names: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download)
+    })
+    mountPipeline()
+    target.querySelector<HTMLButtonElement>('[aria-label="Install host layout on macOS"]')!.click()
+    flushSync()
+    const buttons = modalRoot.querySelectorAll<HTMLButtonElement>('button[aria-label^="Download .keylayout"]')
+    expect([...buttons].map(button => button.getAttribute('aria-label'))).toEqual([
+      'Download .keylayout for English · Work', 'Download .keylayout for German · Work'
+    ])
+    for (const button of buttons) button.click()
+    expect(names).toEqual(['EN · Work.keylayout', 'DE · Work.keylayout'])
   })
 
   it('opens a Linux install dialog with copy/download actions', async () => {

@@ -69,6 +69,25 @@ describe('GitHub host keymap snapshot', () => {
     await editor.restoreHostProfiles()
   })
 
+  it('publishes the live assembly metadata only and restores the private chip list independently', async () => {
+    const snapshot = snapshotWithLayouts([])
+    const hostSnapshot = { ...snapshot, view: { ...snapshot.view, label: 'Work', osTag: 'macos' as const } }
+    const selection = { ...BOARD, github: { ...BOARD.github, keymapPath: 'config/board.keymap', headSha: 's1' }, hostSnapshot }
+    await editor.selectKeyboard(selection)
+    expect(editor.isHostRepoDirty).toBe(false)
+    expect(editor.hostAssemblies).toEqual([])
+    await editor.rememberHostAssembly()
+    const first = editor.hostAssemblies[0]
+    await editor.editHostAssembly(first.id, { label: 'Away', osTag: 'linux' }, true)
+    expect(editor.isHostRepoDirty).toBe(true)
+    await editor.showHostAssembly(first.id)
+    expect(editor.buildCurrentHostKeymapSnapshot()).toEqual(hostSnapshot)
+    expect(editor.isHostRepoDirty).toBe(false)
+    await editor.selectKeyboard(selection)
+    expect(editor.hostAssemblies.map(chip => chip.label)).toEqual(['Work', 'Away'])
+    expect(editor.hostAssemblies.map(chip => chip.osTag)).toEqual(['macos', 'linux'])
+  })
+
   it('applies a repo snapshot over IndexedDB and clears host-repo dirty', async () => {
     const snapshot = {
       version: 1 as const,

@@ -8,7 +8,7 @@ import {
   type HostLegendColumn
 } from './host-legend-view.js'
 import { effectiveShownLayers, standardLayerView } from './layer-view.js'
-import { isRAltCode, isShiftKeyCode } from './modifiers.js'
+import { isHostAltCode, isShiftKeyCode } from './modifiers.js'
 import type { HostLanguageId } from './host-languages.js'
 import type {
   ComposedLegend,
@@ -44,7 +44,9 @@ function holdRefMatchesHover(hold: HoldRef | undefined, hover: LegendHover): boo
   if (hover.kind === 'layers') {
     return hold.kind === 'layer' && hoverLayerTargets(hover).includes(hold.layer)
   }
-  if (hover.kind === 'altGr') return hold.kind === 'mod' && isRAltCode(hold.code)
+  if (hover.kind === 'altGr' || hover.kind === 'option') {
+    return hold.kind === 'mod' && isHostAltCode(hold.code, hover.kind === 'option')
+  }
   return hold.kind === 'mod' && isShiftKeyCode(hold.code)
 }
 
@@ -66,12 +68,13 @@ export function legendHoverHit(
       ? 'hold'
       : 'combo'
   }
-  if (hover.kind === 'altGr') {
-    if (!bindingSendsAltGr(binding)) return 'none'
+  const option = hover.kind === 'option' || hover.kind === 'optionShift'
+  if (hover.kind === 'altGr' || hover.kind === 'option') {
+    if (!bindingSendsAltGr(binding, option)) return 'none'
     return holdRefMatchesHover(resolved.hold, hover) ? 'hold' : 'combo'
   }
-  if (bindingIsAltGrShiftChord(binding)) return 'combo'
-  if (!bindingSendsAltGr(binding) && !bindingSendsShift(binding)) return 'none'
+  if (bindingIsAltGrShiftChord(binding, option)) return 'combo'
+  if (!bindingSendsAltGr(binding, option) && !bindingSendsShift(binding)) return 'none'
   return holdRefMatchesHover(resolved.hold, hover) ? 'hold' : 'combo'
 }
 

@@ -26,8 +26,9 @@ For `source = github`, a **Commit** publishes one git commit that can include:
 1. ZMK files as today (`config/*.keymap`, `config/keymap.json`) per [ADR 0002](0002-keymap-file-contract.md).
 2. A **host snapshot** at `host_keymap/snapshot.json` (repo root, sibling of `config/`).
 
-Firmware CI must not require host files. OS install (Linux / Windows) stays the
-Host chrome lane; there is no single “flash MCU and install Windows” button.
+Firmware CI must not require host files. The **Host** lane offers separate
+manual install guides for Linux (.xkb), Windows (.klc) and macOS (.keylayout).
+Flashing firmware leaves the OS input source unchanged.
 
 Demo and Clipboard stay browser-local for host data. Dev-local may adopt the
 same file later; this ADR only requires the GitHub path.
@@ -38,10 +39,10 @@ same file later; this ADR only requires the GitHub path.
 |-------|------|
 | Path | `host_keymap/snapshot.json` |
 | `version` | `1` |
-| `view` | `HostLegendView` (`columns`, `open`, optional `keycap`) |
+| `view` | `HostLegendView` (`columns`, `open`, optional `keycap`, `label` and `osTag`) |
 | `layouts` | User layout tables referenced by `view` (`user:…` only). System ids stay pointers in `view`. |
 
-Each layout row: `id`, `name`, `language`, `origin` (`copy` / `xkb` / `klc`), and
+Each layout row: `id`, `name`, `language`, `origin` (`copy` / `xkb` / `klc` / `keylayout`), and
 `keys[]` with `zmk`, four `keysyms`, four `glyphs` (same shape as IndexedDB).
 
 Encode/parse live in `packages/keymap-core`. The API and SPA do not invent a
@@ -57,6 +58,7 @@ must not be hand-edited as the round-trip path.
 | Path | When | Content |
 |------|------|---------|
 | `host_keymap/linux/<lang>.xkb` | Column is a **user** layout | `xkb_symbols` section (UTF-8) |
+| `host_keymap/macos/<lang>.keylayout` | Column is a **user** layout | Four-level macOS XML (UTF-8) |
 | `host_keymap/windows/<lang>.klc` | Column is a **user** layout | One-language MSKLC source (UTF-8 text, CRLF) |
 | `host_keymap/windows/en-<lang>.klc` | English column + that language on the board | Combined Caps Lock file (`hostLayoutsToCapsKlc`, `pairedKbdId` version `1`) |
 
@@ -74,7 +76,7 @@ must not be hand-edited as the round-trip path.
   the live legend + registered layouts and sends both with the keyboard-files
   POST body.
 - Every Commit that includes a snapshot writes/updates `host_keymap/snapshot.json`
-  and the matching `linux/` / `windows/` deliverables in the same git tree as
+  and the matching `linux/`, `macos/` and `windows/` deliverables in the same git tree as
   the ZMK files.
 - Commit is enabled when the ZMK draft is dirty **or** the live host snapshot
   differs from the last loaded/committed repo baseline (`isHostRepoDirty`).
@@ -103,7 +105,11 @@ must not be hand-edited as the round-trip path.
 ### Assemblies
 
 Remembered assembly chips stay IndexedDB-only in this ADR. The snapshot covers
-the live legend view and the layout tables it points at.
+the live legend view and the layout tables it points at. Its optional label
+and OS tag (`win`, `linux`, `macos` or `any`) describe that view only. Missing
+metadata preserves the original v1 encoding. Invalid metadata makes the
+snapshot invalid. A copied macOS profile keeps `osTag: "macos"` in its copy
+origin so Option labels survive even when the source table is absent.
 
 ## CHG-004 amendment — owned snapshots and safe omission
 
@@ -118,7 +124,7 @@ Local.
 
 - Ownership mode follows ADR 0002. Legacy mode retains `host_keymap/`. Scoped
   mode owns only `host_keymap/keymaps/<full-keymap-filename>/`, containing
-  `snapshot.json`, `linux/<lang>.xkb`, `windows/<lang>.klc` and
+  `snapshot.json`, `linux/<lang>.xkb`, `macos/<lang>.keylayout`, `windows/<lang>.klc` and
   `windows/en-<lang>.klc`. Legacy and other files' roots remain untouched; no
   cleanup deletes orphan deliverables. The snapshot schema remains version 1.
 - Reads distinguish missing, compatible, invalid, unsupported version and

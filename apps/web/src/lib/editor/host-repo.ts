@@ -8,6 +8,7 @@ import {
   parseHostKeymapSnapshot,
   standardHostLegendView,
   cloneHostLegendView,
+  cloneHostAssembly,
   cloneHostLayoutTable,
   assignHostLanguageLayout,
   primarySystemLayoutId,
@@ -92,7 +93,7 @@ export function buildCurrentHostKeymapSnapshot(this: EditorState): HostKeymapSna
 }
 
 /**
- * Linux xkb + Windows `.klc` sources for the same Commit as the host snapshot.
+ * Linux, Windows and macOS sources for the same Commit as the host snapshot.
  * Empty when every column is still a system layout, or when the repo snapshot
  * must be left untouched.
  */
@@ -174,7 +175,7 @@ export function _persistGithubHostCache(this: EditorState, deletedLayoutIds: rea
   const cache = { baselineEncoded: this._hostRepoBaselineEncoded, baselineSha: this._hostRepoBaselineSha, workingEncoded: this._encodeLiveHostSnapshot(), headSha: this.githubMeta?.headSha ?? '', ...(this._hostLocalOriginEncoded ? { originEncoded: this._hostLocalOriginEncoded } : {}) }
   const generation = this._selectGeneration
   const epoch = this._hostCacheEpoch
-  const working = { deletedLayoutIds: [...pendingDeletes], view: cloneHostLegendView(this.hostLegend), assemblies: this.hostAssemblies.map(item => ({ id: item.id, view: cloneHostLegendView(item.view) })), layouts: this.userLayouts.flatMap(meta => {
+  const working = { deletedLayoutIds: [...pendingDeletes], view: cloneHostLegendView(this.hostLegend), assemblies: this.hostAssemblies.map(cloneHostAssembly), layouts: this.userLayouts.flatMap(meta => {
     const layout = hostLayout(meta.id)
     return layout && isGithubHostLayoutOwnedBy(meta.id, key) && !pendingDeletes.has(meta.id) ? [{ ...meta, origin: { ...meta.origin }, layout: cloneHostLayoutTable(layout, meta.id) }] : []
   }) }

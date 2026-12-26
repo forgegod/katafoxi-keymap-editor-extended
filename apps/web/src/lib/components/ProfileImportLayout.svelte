@@ -3,6 +3,7 @@
   import './ProfileImport.css'
 
   interface Props {
+    format: 'klc' | 'keylayout'
     importText?: string
     importError?: string
     importPaneEl?: HTMLDivElement | undefined
@@ -13,6 +14,7 @@
   }
 
   let {
+    format,
     importText = $bindable(''),
     importError = '',
     importPaneEl = $bindable(),
@@ -27,17 +29,22 @@
   class="profile-import"
   role="dialog"
   aria-modal="true"
-  aria-label="Import klc"
+  aria-label={format === 'klc' ? 'Import klc' : 'Import .keylayout'}
   tabindex="-1"
   bind:this={importPaneEl}
 >
-  <input type="file" accept=".klc" aria-label="klc file" onchange={onFile} />
+  <input type="file" accept=".{format}" aria-label="{format} file" onchange={onFile} />
   <p class="profile-import-hint">
-    A one-language file fills this column. A Caps Lock alphabet also fills that language.
+    {#if format === 'keylayout'}
+      Import base, Shift, Option and Shift+Option characters for this language.
+      Dead keys, actions and terminators are unsupported.
+    {:else}
+      A one-language file fills this column. A Caps Lock alphabet also fills that language.
+    {/if}
   </p>
   <textarea
-    aria-label="klc text"
-    placeholder="Paste klc…"
+    aria-label="{format} text"
+    placeholder="Paste {format}…"
     bind:value={importText}
     oninput={onTextInput}
   ></textarea>

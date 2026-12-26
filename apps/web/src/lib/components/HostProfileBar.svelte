@@ -11,7 +11,7 @@
       : editor.displayedHostLayoutSaveFailed
         ? 'Custom OS layout is previewed here (.keymap unchanged).'
         : 'Custom OS layout is saved in this browser only (.keymap unchanged).'
-    return `${preview} Use Host → Export (Linux / Windows) and install it in your OS to type these characters.`
+    return `${preview} Use Host → Export (Linux / Windows / macOS) and install it in your OS to type these characters.`
   }
 </script>
 

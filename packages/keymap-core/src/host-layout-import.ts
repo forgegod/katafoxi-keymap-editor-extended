@@ -54,3 +54,5 @@ export function hostLayoutFromXkb(
     warnings: options.warnings
   })
 }
+
+export { parseKeylayout } from './keylayout-read.js'

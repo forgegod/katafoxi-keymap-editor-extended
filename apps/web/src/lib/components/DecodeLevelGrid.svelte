@@ -1,7 +1,6 @@
 <script lang="ts">
   import {
-    ALT_GR_COLUMN_LABEL,
-    ALT_GR_SHIFT_COLUMN_LABEL,
+    hostLevelLabels,
     ALT_LEVEL_EMPTY,
     hostLanguageName,
     type HostLanguageId,
@@ -31,11 +30,9 @@
     busy = false
   }: Props = $props()
 
-  const LEVEL_LABELS = ['tap', '⇧', ALT_GR_COLUMN_LABEL, ALT_GR_SHIFT_COLUMN_LABEL] as const
-
-  function levelTitle(language: HostLanguageId, index: number): string {
-    const name = hostLanguageName(language)
-    const level = LEVEL_LABELS[index] ?? `level ${index}`
+  function levelTitle(column: LegendDecodeColumn, index: number): string {
+    const name = hostLanguageName(column.language)
+    const level = hostLevelLabels(column.osTag)[index] ?? `level ${index}`
     return `${name} ${level}`
   }
 </script>
@@ -63,7 +60,7 @@
   <div class="row levels" role="row">
     {#each current as column (column.language)}
       <div class="lang" data-language={column.language} data-tone={column.tone} role="none">
-        {#each LEVEL_LABELS as label, index (`${column.language}-lvl-${index}`)}
+        {#each hostLevelLabels(column.osTag) as label, index (`${column.language}-lvl-${index}`)}
           <span class="level-label" role="columnheader">{label}</span>
         {/each}
       </div>
@@ -109,8 +106,8 @@
                 data-dead={slot.dead ? '1' : undefined}
                 disabled={!zmk}
                 aria-label={slot.dead
-                  ? `Edit ${levelTitle(column.language, index)} dead key ${slot.text}`
-                  : `Edit ${levelTitle(column.language, index)}`}
+                  ? `Edit ${levelTitle(column, index)} dead key ${slot.text}`
+                  : `Edit ${levelTitle(column, index)}`}
                 aria-expanded={isEditing}
                 aria-haspopup="dialog"
               >
@@ -144,7 +141,7 @@
                   data-language={column.language}
                   data-level={index}
                   title="Revert to system"
-                  aria-label={`Revert ${levelTitle(column.language, index)}`}
+                  aria-label={`Revert ${levelTitle(column, index)}`}
                   disabled={busy || !zmk}
                 >
                   ↺

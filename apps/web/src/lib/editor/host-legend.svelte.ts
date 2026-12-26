@@ -1,10 +1,18 @@
 import { untrack } from 'svelte'
 import {
   addHostLanguage,
+  cloneHostColumns,
+  macOsLayoutName,
   assignHostLanguageLayout,
   decodeKlc,
   encodeKlc,
   HOST_ASSEMBLY_LIMIT,
+  hostAssemblyFromView,
+  hostAssemblyView,
+  parseHostAssemblyMetadata,
+  type HostAssemblyMetadata,
+  hostLayoutToKeylayout,
+  parseKeylayout,
   hostLanguage,
   hostLanguageName,
   hostLanguagesAvailable,
@@ -88,7 +96,7 @@ function sanitizeAvailableHostView(state: EditorState, view: HostLegendView) {
     column.layoutId = primarySystemLayoutId(column.language) ?? ''
     unavailable.push(column.language)
   }
-  const result = sanitizeHostLegendView(next)
+  const result = sanitizeHostLegendView(unavailable.length ? cloneHostColumns(next) : next)
   return { view: result.view, replaced: [...unavailable, ...result.replaced] }
 }
 
@@ -145,6 +153,8 @@ export function _registerUserLayout(this: EditorState, record: UserHostLayoutRec
       language: record.language,
       name: record.name,
       flag: hostLanguage(record.language).flag,
+      osTag: record.origin.from === 'keylayout' ? 'macos'
+        : record.origin.from === 'copy' ? record.origin.osTag : undefined,
       origin: 'user'
     },
     record.layout
@@ -165,6 +175,9 @@ export async function _materializeUserHostLayoutFromTable(this: EditorState,
 ): Promise<string> {
   if (this.hostRecoveryBusy) throw new Error('Host recovery reset is in progress')
   if (origin.from === 'copy' && !hostLayoutAvailable(this, origin.layoutId)) throw new Error('Host layout belongs to another GitHub identity')
+  if (origin.from === 'copy' && hostLayoutMeta(origin.layoutId)?.osTag === 'macos') {
+    origin = { ...origin, osTag: 'macos' }
+  }
   const name = uniqueUserHostLayoutName(language, preferredName, this.userLayouts)
   const wireId = `user:${crypto.randomUUID()}`
   const identity = this.currentDraftIdentity()
@@ -381,7 +394,7 @@ export async function _restoreHostAssemblies(this: EditorState, selectToken: num
     for (const item of items) {
       const { view, replaced } = sanitizeAvailableHostView(this, item.view)
       if (replaced.length > 0) replacedAny = true
-      next.push({ id: item.id, view })
+      next.push({ ...item, view })
     }
     this.hostAssemblies = next
     if (replacedAny) {
@@ -417,29 +430,48 @@ export function hostAssemblyLabel(this: EditorState, view: HostLegendView): stri
   return `${visible} (${languages})`
 }
 
-export function hostAssemblyActive(this: EditorState, view: HostLegendView): boolean {
-  return sameHostLegendView(view, this.hostLegend)
+export function hostAssemblyActive(this: EditorState, item: StoredHostAssembly): boolean {
+  return sameHostLegendView(hostAssemblyView(item), this.hostLegend)
 }
 
-/** The live columns are already one of the remembered sets. */
 export function hostAssemblySaved(this: EditorState): boolean {
-  return this.hostAssemblies.some(item => sameHostLegendView(item.view, this.hostLegend))
+  return this.hostAssemblies.some(item => this.hostAssemblyActive(item))
 }
 
-/** Three sets are kept and the live columns are not one of them. */
 export function hostAssemblyRememberBlocked(this: EditorState): boolean {
   return this.hostAssemblies.length >= HOST_ASSEMBLY_LIMIT && !this.hostAssemblySaved()
 }
 
 export async function rememberHostAssembly(this: EditorState): Promise<void> {
-  if (this.hostRecoveryBusy) return
-  if (this.hostAssemblySaved() || this.hostAssemblyRememberBlocked()) return
-  const generation = this._selectGeneration
-  const settingId = this._hostAssembliesSettingId()
+  if (this.hostRecoveryBusy || this.hostAssemblySaved() || this.hostAssemblyRememberBlocked()) return
   const { view } = sanitizeAvailableHostView(this, this.hostLegend)
-  this.hostAssemblies = [...this.hostAssemblies, { id: crypto.randomUUID(), view }]
-  if (generation !== this._selectGeneration) return
-  await this._persistHostAssemblies(settingId, generation)
+  this.hostAssemblies = [...this.hostAssemblies, hostAssemblyFromView(crypto.randomUUID(), view)]
+  await this._persistHostAssemblies()
+}
+
+/** Only the active view's metadata travels with a GitHub snapshot. */
+export async function editHostAssembly(
+  this: EditorState, id: string, input: HostAssemblyMetadata, duplicate = false
+): Promise<string | null> {
+  const item = this.hostAssemblies.find(entry => entry.id === id)
+  const metadata = parseHostAssemblyMetadata(input)
+  if (this.hostRecoveryBusy || !item || !metadata) return 'Cannot update this assembly.'
+  if (duplicate && this.hostAssemblies.length >= HOST_ASSEMBLY_LIMIT) return 'The assembly list is full.'
+  const updated = { id: duplicate ? crypto.randomUUID() : id, ...metadata, view: cloneHostLegendView(item.view) }
+  const view = hostAssemblyView(updated)
+  if (this.hostAssemblies.some(entry => entry.id !== updated.id && sameHostLegendView(hostAssemblyView(entry), view))) {
+    return 'Choose a different label or OS for this layout pair.'
+  }
+  const active = this.hostAssemblyActive(item)
+  this.hostAssemblies = duplicate ? [...this.hostAssemblies, updated]
+    : this.hostAssemblies.map(entry => entry.id === id ? updated : entry)
+  const generation = this._selectGeneration
+  if (active) this.hostLegend = cloneHostLegendView(view)
+  await this._persistHostAssemblies()
+  if (active && !(this.source === 'github' && this.githubMeta?.keymapPath)) {
+    await this._persistHostLegend(undefined, generation)
+  }
+  return null
 }
 
 export async function showHostAssembly(this: EditorState, id: string): Promise<void> {
@@ -450,12 +482,11 @@ export async function showHostAssembly(this: EditorState, id: string): Promise<v
   const assembliesSettingId = this._hostAssembliesSettingId()
   const index = this.hostAssemblies.findIndex(item => item.id === id)
   if (index < 0) return
-  const { view, replaced } = sanitizeAvailableHostView(this,
-    cloneHostLegendView(this.hostAssemblies[index].view)
-  )
+  const assembly = this.hostAssemblies[index]
+  const { view, replaced } = sanitizeAvailableHostView(this, assembly.view)
   if (replaced.length > 0) {
     const next = this.hostAssemblies.slice()
-    next[index] = { id, view }
+    next[index] = { ...next[index], view }
     this.hostAssemblies = next
     this.hostProfileNote = UNKNOWN_HOST_LAYOUT_NOTE
     await this._persistHostAssemblies(assembliesSettingId, generation)
@@ -463,7 +494,7 @@ export async function showHostAssembly(this: EditorState, id: string): Promise<v
   }
   if (generation !== this._selectGeneration) return
   if (epoch !== this._hostCacheEpoch) return
-  await this.commitHostMap(view, legendSettingId, generation)
+  await this.commitHostMap(hostAssemblyView({ ...assembly, view }), legendSettingId, generation)
 }
 
 export async function forgetHostAssembly(this: EditorState, id: string): Promise<void> {
@@ -662,6 +693,34 @@ export function beginCopyHostProfile(this: EditorState, language: HostLanguageId
   this.hostProfilePrompt = { kind: 'copy', language, layoutId }
 }
 
+export async function importHostLayoutFromKeylayout(
+  this: EditorState, language: HostLanguageId, source: string | Uint8Array, fileName: string
+): Promise<string | null> {
+  if (this.hostRecoveryBusy) return 'Host recovery reset is in progress'
+  try {
+    const generation = this._selectGeneration
+    const { name, layout, warnings } = parseKeylayout(source)
+    await this._materializeUserHostLayoutFromTable(language, name, layout, { from: 'keylayout', fileName })
+    if (warnings.length && generation === this._selectGeneration && !this.displayedHostLayoutSaveFailed) {
+      this.hostProfileNote = warnings.join(' ')
+    }
+    return null
+  } catch (error) {
+    return error instanceof Error ? error.message : 'Could not import .keylayout'
+  }
+}
+
+export function exportUserHostLayoutKeylayout(this: EditorState, layoutId: string) {
+  if (!isUserHostLayoutId(layoutId) || !hostLayoutAvailable(this, layoutId)) return null
+  const profile = this.userLayouts.find(item => item.id === layoutId)
+  const layout = hostLayout(layoutId)
+  if (!profile || !layout) return null
+  const warnings: string[] = []
+  const { name, language } = profile
+  const text = hostLayoutToKeylayout(layout, { name, language, warnings })
+  return { text, warnings, fileStem: macOsLayoutName(name, language) }
+}
+
 /** Import an xkb section as a user layout and assign it to the language column. */
 export async function importHostLayoutFromXkb(this: EditorState, 
   language: HostLanguageId,
@@ -706,7 +765,7 @@ export function _showHostLanguage(this: EditorState, language: HostLanguageId) {
     return
   }
   if (this.hostLegend.open !== language) {
-    this.hostLegend = { ...this.hostLegend, open: language }
+    this.hostLegend = { ...cloneHostColumns(this.hostLegend), open: language }
   }
 }
 
@@ -1058,7 +1117,7 @@ export function isHostDirty(this: EditorState): boolean {
   )
 }
 
-/** Mark the current host layouts as exported (Linux/Windows install dialog). */
+/** Mark the current host layouts as exported (Host install dialog). */
 export function markHostDelivered(this: EditorState) {
   this.hostDeliveredFingerprint = this.hostDeliverableFingerprint
 }

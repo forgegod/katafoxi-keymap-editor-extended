@@ -1,3 +1,4 @@
+import type { HostAssemblyMetadata } from './host-assembly.js'
 import type { HostLanguageId } from './host-languages.js'
 import type { KeycodeOsSupport } from './keycode-os.js'
 
@@ -280,7 +281,7 @@ export interface HostColumn {
  * and `open` are both drawn. `keycap` is oldest first, at most two.
  * Omitted on older saves: the visible base, plus `open` when that column is visible.
  */
-export interface HostLegendView {
+export interface HostLegendView extends HostAssemblyMetadata {
   columns: HostColumn[]
   open: HostLanguageId | null
   keycap?: HostLanguageId[]
@@ -312,3 +313,5 @@ export type LegendHover =
     }
   | { kind: 'altGr' }
   | { kind: 'altGrShift' }
+  | { kind: 'option' }
+  | { kind: 'optionShift' }

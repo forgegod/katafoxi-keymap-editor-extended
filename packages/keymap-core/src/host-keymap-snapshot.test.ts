@@ -313,3 +313,23 @@ describe('host-keymap-snapshot', () => {
     expect(parsed.snapshot.view.keycap).toEqual(['en', 'ru'])
   })
 })
+
+describe('snapshot v1 assembly fields', () => {
+  it('retains the live label, OS and imported layout provenance and leaves legacy views unchanged', () => {
+    const view = { ...VIEW, label: 'Work', osTag: 'macos' as const }
+    const snapshot = buildHostKeymapSnapshot(view, [{
+      id: 'user:ru-1', name: 'Work', language: 'ru', layout: sampleLayout('user:ru-1'),
+      origin: { from: 'keylayout', fileName: 'work.keylayout' }
+    }])
+    expect(snapshot.view).toEqual(view)
+    expect(parseHostKeymapSnapshot(encodeHostKeymapSnapshot(snapshot))).toEqual({ ok: true, snapshot, warnings: [] })
+    const legacy = { ...snapshot, view: VIEW }
+    expect(parseHostKeymapSnapshot(legacy)).toEqual({ ok: true, snapshot: legacy, warnings: [] })
+  })
+
+  it.each([{ label: 4 }, { label: ' ' }, { label: 'x'.repeat(33) }, { osTag: 'other' }, { osTag: null }])(
+    'rejects malformed metadata %o', metadata => {
+      expect(parseHostKeymapSnapshot({ version: 1, view: { ...VIEW, ...metadata }, layouts: [] }))
+        .toEqual({ ok: false, error: 'invalid' })
+    })
+})

@@ -4,6 +4,7 @@
  * @see docs/adr/0005-host-keymap-github-snapshot.md
  */
 
+import { parseHostAssemblyMetadata } from './host-assembly.js'
 import { hostLayoutKeyByZmk } from './host-key-id.js'
 import { isHostLanguageId, type HostLanguageId } from './host-languages.js'
 import type { HostKeyLevels, HostLayout } from './host-layout.js'
@@ -23,7 +24,8 @@ export const HOST_KEYMAP_SNAPSHOT_MAX_KEYS = 128
 export const HOST_KEYMAP_SNAPSHOT_MAX_COLUMNS = 32
 
 export type HostKeymapLayoutOrigin =
-  | { from: 'copy'; layoutId: string }
+  | { from: 'copy'; layoutId: string; osTag?: 'macos' }
+  | { from: 'keylayout'; fileName: string }
   | { from: 'xkb'; fileName: string; section: string }
   | { from: 'klc'; fileName: string; role: 'single' | 'base' | 'caps' }
 
@@ -125,7 +127,11 @@ function parseOrigin(raw: unknown): HostKeymapLayoutOrigin | null {
   if (!raw || typeof raw !== 'object') return null
   const origin = raw as Record<string, unknown>
   if (origin.from === 'copy' && typeof origin.layoutId === 'string') {
-    return { from: 'copy', layoutId: origin.layoutId }
+    if (origin.osTag !== undefined && origin.osTag !== 'macos') return null
+    return { from: 'copy', layoutId: origin.layoutId, ...(origin.osTag ? { osTag: origin.osTag } : {}) }
+  }
+  if (origin.from === 'keylayout' && typeof origin.fileName === 'string') {
+    return { from: 'keylayout', fileName: origin.fileName }
   }
   if (
     origin.from === 'xkb' &&
@@ -238,7 +244,9 @@ function parseView(raw: unknown): HostLegendView | null {
     if (typeof view.open !== 'string' || !isHostLanguageId(view.open)) return null
     open = view.open
   }
-  const next: HostLegendView = { columns, open }
+  const metadata = parseHostAssemblyMetadata(view)
+  if (!metadata) return null
+  const next: HostLegendView = { columns, open, ...metadata }
   if (view.keycap !== undefined) {
     if (!Array.isArray(view.keycap) || view.keycap.length === 0) return null
     const keycap: HostLanguageId[] = []

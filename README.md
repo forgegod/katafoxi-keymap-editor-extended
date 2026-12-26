@@ -48,10 +48,10 @@ The list below describes implemented behavior in this checkout. It does not clai
 ### Host layouts and composed legends
 
 - Composed keycap faces with four modifier-level slots per displayed language and up to two languages on a keycap.
-- System and user host-layout profiles, persistent language selection, remembered legend assemblies, and language-stack/difference views.
+- System and user host-layout profiles, persistent language selection, up to eight named, OS-tagged assemblies per keyboard, and language-stack/difference views.
 - Read-only hover decode; **Alt+click** begins an explicit host-edit session. Editing a system layout first creates a user copy.
 - Host glyph editing independent from ZMK undo/redo, with explicit Accept/Cancel session controls.
-- Import of supported xkb/KLC layouts and downloadable Linux xkb and Windows `.klc` deliverables from the Host lane.
+- Import Linux xkb, Windows `.klc` and macOS `.keylayout` profiles. Download custom layouts from the Host lane for manual installation.
 - GitHub commits can co-commit a compatible, owned host-layout snapshot and generated host deliverables with the firmware. The server rejects invalid, unsupported, ambiguous, or unowned host output instead of publishing browser state it cannot prove.
 - Clear source boundaries: browser Filesystem saves never write host snapshots or installation files; browser-only host work stays browser-local until a compatible GitHub commit.
 
@@ -103,7 +103,7 @@ Additional workflow improvements:
 
 - This is not a firmware compiler, flasher, general DTS/C-preprocessor editor, or OS-layout installer.
 - Macro and behavior authoring intentionally supports a bounded, validated subset. It does not turn opaque source, remote repositories, or arbitrary ZMK definitions into safe editable syntax.
-- Host-layout imports/exports support documented xkb/KLC subsets, not every feature of those formats.
+- Host-layout imports and exports cover [documented subsets](docs/TARGET_SYSTEM.md#macos-keylayout) of xkb, KLC and macOS XML. Stateful macOS dead keys are unsupported.
 - Physical geometry is accepted only from supplied metadata or an explicit reviewed catalog choice. A fallback rectangle is not a hardware claim.
 - Browser storage and recovery are not publication. Review generated firmware diffs and build/flash through your normal ZMK workflow.
 

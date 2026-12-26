@@ -1,6 +1,8 @@
 import {
   addHostLanguage,
   encodeKlc,
+  hostLayout,
+  hostLayoutToKeylayout,
   type HostLegendView,
   type KeyBindingNode,
   type ParsedKeymap
@@ -105,7 +107,7 @@ describe('HostLegendPicker', () => {
     await editor.setHostKeyLevel('de', 'E', 0, '€')
     flushSync()
     expect(cue()).toContain('Custom OS layout is saved in this browser only (.keymap unchanged).')
-    expect(cue()).toContain('Host → Export (Linux / Windows)')
+    expect(cue()).toContain('Host → Export (Linux / Windows / macOS)')
     expect(editor.draftKeymap).toBe(firmwareBefore)
   })
 
@@ -456,7 +458,7 @@ describe('HostLegendPicker', () => {
     const items = [...target.querySelectorAll('.profile-list .profile-item')].map(
       el => el.textContent?.trim()
     )
-    expect(items).toEqual(['System'])
+    expect(items).toEqual(['System', 'macOS US'])
     const system = [...target.querySelectorAll('.profile-list .profile-item')].find(
       el => el.textContent?.trim() === 'System'
     )
@@ -669,7 +671,7 @@ describe('HostLegendPicker', () => {
     expect(items[0]).toBe('System')
     expect(items).toContain('nodeadkeys')
     expect(items).toContain('neo')
-    expect(items.at(-1)).toBe('noted')
+    expect(items.slice(-2)).toEqual(['noted', 'macOS German'])
     const copies = [...target.querySelectorAll('.profile-list .profile-icon')].filter(
       el => el.getAttribute('title') === 'Copy profile'
     )
@@ -816,6 +818,29 @@ describe('HostLegendPicker', () => {
     expect(englishPair()).toBe('αΑ')
   })
 
+  it('imports a direct keylayout as an Option profile after rejecting stateful XML', async () => {
+    await open(keymapOf(['default']))
+    target.querySelector<HTMLButtonElement>('.profile-trigger')!.click()
+    flushSync()
+    const action = [...target.querySelectorAll<HTMLButtonElement>('.profile-action')]
+      .find(button => button.textContent?.includes('Import .keylayout'))!
+    action.click()
+    flushSync()
+    const paste = (text: string) => {
+      const input = target.querySelector<HTMLTextAreaElement>('[aria-label="keylayout text"]')!
+      input.value = text
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      flushSync()
+      target.querySelector<HTMLButtonElement>('.profile-import-actions button')!.click()
+    }
+    paste('<keyboard><terminators/></keyboard>')
+    await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toContain('terminators'))
+    expect(editor.userLayouts).toHaveLength(0)
+    paste(hostLayoutToKeylayout(hostLayout('system-macos-us')!, { name: 'Work' }))
+    await vi.waitFor(() => expect(target.querySelector('[aria-label="Option"]')?.textContent?.trim()).toBe('⌥'))
+    expect(editor.userLayouts[0]?.origin).toEqual({ from: 'keylayout', fileName: 'paste' })
+  })
+
   it('imports a klc file into the column', async () => {
     await clearHostLayoutStore()
     await open(keymapOf(['default']))
@@ -940,6 +965,30 @@ describe('HostLegendPicker', () => {
     expect(labels('.forget')).toEqual([`Forget ${single}`, `Forget ${pair}`])
   })
 
+  it('edits an assembly label and OS tag and keeps the remembered columns', async () => {
+    await open(keymapOf(['Base']))
+    await editor.rememberHostAssembly()
+    flushSync()
+    const before = editor.draftKeymap
+    target.querySelector<HTMLButtonElement>('.chip .edit')!.click()
+    flushSync()
+    const form = target.querySelector<HTMLFormElement>('.assembly-editor')!
+    const label = form.querySelector('input')!
+    label.value = 'Work'
+    label.dispatchEvent(new Event('input', { bubbles: true }))
+    const os = form.querySelector('select')!
+    os.value = 'macos'
+    os.dispatchEvent(new Event('change', { bubbles: true }))
+    flushSync()
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await vi.waitFor(() => {
+      expect(target.querySelector('.assembly-editor')).toBeNull()
+      expect(target.querySelector('.chip.on .show')?.getAttribute('aria-label')).toBe('macOS · Work')
+    })
+    expect(editor.hostLegend.columns[0].layoutId).toBe('system-us')
+    expect(editor.draftKeymap).toBe(before)
+  })
+
   it('remembers a column set and switches back to it', async () => {
     const keymap = keymapOf(['Base'])
     await open(keymap)
@@ -960,7 +1009,7 @@ describe('HostLegendPicker', () => {
       expect(chipLabels()).toEqual(['OS built-in'])
     })
     expect(remember().disabled).toBe(true)
-    expect(target.querySelector('.saved-count')?.textContent).toBe('Saved pairs (1/3):')
+    expect(target.querySelector('.saved-count')?.textContent).toBe('Saved pairs (1/8):')
 
     await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'ru'))
     flushSync()
@@ -971,7 +1020,7 @@ describe('HostLegendPicker', () => {
     await vi.waitFor(() => {
       expect(chipLabels()).toEqual(['OS built-in', 'OS built-in + OS built-in'])
     })
-    expect(target.querySelector('.saved-count')?.textContent).toBe('Saved pairs (2/3):')
+    expect(target.querySelector('.saved-count')?.textContent).toBe('Saved pairs (2/8):')
     const second = target.querySelectorAll('.legend-panel .chip .show')[1]
     expect(
       [...(second?.querySelectorAll('img') ?? [])].map(img => img.getAttribute('src'))
@@ -1000,7 +1049,7 @@ describe('HostLegendPicker', () => {
     await vi.waitFor(() => {
       expect(chipLabels()).toEqual(['OS built-in'])
     })
-    expect(target.querySelector('.saved-count')?.textContent).toBe('Saved pairs (1/3):')
+    expect(target.querySelector('.saved-count')?.textContent).toBe('Saved pairs (1/8):')
 
     await editor.selectKeyboard({
       source: 'local',
@@ -1012,7 +1061,7 @@ describe('HostLegendPicker', () => {
       expect(chipLabels()).toEqual(['OS built-in'])
     })
 
-    for (const language of ['ru', 'de'] as const) {
+    for (const language of ['ru', 'de', 'fr', 'es', 'it', 'pt', 'pl'] as const) {
       await editor.commitHostMap(addHostLanguage(editor.hostLegend, language))
       flushSync()
       remember().click()
@@ -1020,9 +1069,9 @@ describe('HostLegendPicker', () => {
     }
     await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'uk'))
     flushSync()
-    expect(target.querySelector('.saved-count')?.textContent).toBe('Saved pairs (3/3):')
+    expect(target.querySelector('.saved-count')?.textContent).toBe('Saved pairs (8/8):')
     expect(target.querySelector('.save-hint')?.textContent).toBe('Forget a saved pair to make room.')
     expect(remember().disabled).toBe(true)
-    expect(chipLabels()).toHaveLength(3)
+    expect(chipLabels()).toHaveLength(8)
   })
 })

@@ -8,6 +8,8 @@ import {
   hostLayout,
   hostLayoutsToCapsKlc,
   hostLayoutToKlc,
+  hostLayoutToKeylayout,
+  hostLayoutMeta,
   hostLayoutFromSymbols,
   hostLayoutFromXkb,
   windowsLocale,
@@ -131,6 +133,54 @@ describe('host layout store', () => {
     await clearHostLayoutStore()
     await openBoard()
     editor.hostLegend = addHostLanguage(editor.hostLegend, 'ru')
+  })
+
+  it('restores legacy and named OS assemblies for identical columns without touching firmware', async () => {
+    const firmware = editor.draftKeymap
+    await editor.rememberHostAssembly()
+    const original = editor.hostAssemblies[0]
+    expect(original.label).toBeUndefined()
+    for (const osTag of ['win', 'linux', 'macos'] as const) {
+      expect(await editor.editHostAssembly(original.id, { label: 'Work', osTag }, true)).toBeNull()
+    }
+    expect(editor.draftKeymap).toBe(firmware)
+    await openBoard()
+    expect(editor.hostAssemblies.map(item => item.osTag)).toEqual([undefined, 'win', 'linux', 'macos'])
+    expect(editor.hostAssemblies[0]).toEqual(original)
+    await editor.showHostAssembly(editor.hostAssemblies[3].id)
+    expect(editor.hostLegend).toMatchObject({ label: 'Work', osTag: 'macos' })
+    await openBoard()
+    expect(editor.hostLegend).toMatchObject({ label: 'Work', osTag: 'macos' })
+    await editor.selectLanguageProfile('en', 'system-macos-us')
+    expect(editor.hostLegend.label).toBeUndefined()
+    expect(editor.hostLegend.osTag).toBeUndefined()
+    await editor.rememberHostAssembly()
+    expect(editor.hostAssemblies.at(-1)?.label).toBeUndefined()
+    expect(editor.hostAssemblies.at(-1)?.osTag).toBeUndefined()
+    await editor.showHostAssembly(editor.hostAssemblies[3].id)
+    expect(editor.hostLegend).toMatchObject({ label: 'Work', osTag: 'macos' })
+    await editor.showHostAssembly(original.id)
+    expect(editor.hostLegend.label).toBeUndefined()
+    expect(editor.hostLegend.osTag).toBeUndefined()
+  })
+
+  it('rejects stateful XML before mutation and persists direct imports and edited Option profiles', async () => {
+    const xml = hostLayoutToKeylayout(hostLayout('system-us')!, { name: 'Work', language: 'en' })
+    const invalid = xml.replace('</keyboard>', '<actions/></keyboard>')
+    expect(await editor.importHostLayoutFromKeylayout('en', invalid, 'bad.keylayout')).toMatch(/dead-key/)
+    expect(editor.activeProfileId('en')).toBe('system-us')
+    expect(await loadUserHostLayouts()).toEqual([])
+    expect(await editor.importHostLayoutFromKeylayout('en', xml, 'work.keylayout')).toBeNull()
+    const imported = editor.activeProfileId('en')
+    expect(editor.exportUserHostLayoutKeylayout(imported)?.text).toBe(xml)
+    await editor.selectLanguageProfile('en', 'system-macos-us')
+    await editor.setHostKeyLevel('en', 'A', 2, 'Ω')
+    const copy = editor.activeProfileId('en')
+    await editor.restoreHostProfiles()
+    expect(hostLayoutMeta(copy)?.osTag).toBe('macos')
+    expect(hostLayoutMeta(imported)?.osTag).toBe('macos')
+    expect(hostLayout(copy)?.byZmk.get('A')?.glyphs[2]).toBe('Ω')
+    expect(hostLayout('system-macos-us')?.byZmk.get('A')?.glyphs[2]).toBe('å')
   })
 
   it('switches a language column without asking for a name', async () => {

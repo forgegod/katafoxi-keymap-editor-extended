@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { decodeKlc, parseKlc } from '@keymap-editor/keymap-core'
+import { decodeKlc, parseKlc, parseKeylayout } from '../packages/keymap-core/dist/index.js'
 import fs from 'node:fs'
 import {
   clickAndDownload,
@@ -10,21 +10,16 @@ import {
 const CORNE_E = '.key[data-label="E"]'
 const HOST_GLYPH_LABEL = 'α Greek_alpha'
 
-async function openHostSheetWithUserLayout(page: Page, os: 'Linux' | 'Windows') {
+async function openHostSheetWithUserLayout(page: Page, os: 'Linux' | 'Windows' | 'macOS') {
   await skipCoachAndOpenEditor(page)
   await pickHostCatalogGlyph(
     page,
     page.locator(CORNE_E).getByRole('button', { name: '&kp E, layer 0' }),
     HOST_GLYPH_LABEL
   )
-  const label =
-    os === 'Linux'
-      ? 'Install host layout on Linux'
-      : 'Install host layout on Windows'
+  const label = `Install host layout on ${os}`
   await page.getByRole('button', { name: label }).click()
-  const dialog = page.getByRole('dialog', {
-    name: os === 'Linux' ? 'Install on Linux' : 'Install on Windows'
-  })
+  const dialog = page.getByRole('dialog', { name: `Install on ${os}` })
   await expect(dialog).toBeVisible()
   return dialog
 }
@@ -39,6 +34,72 @@ function xkbKeysyms(text: string): string[] {
 }
 
 test.describe('Host install downloads', () => {
+  test('macOS downloads well-formed XML and reimports the edited key', async ({ page }) => {
+    const dialog = await openHostSheetWithUserLayout(page, 'macOS')
+    await expect(dialog).toContainText('~/Library/Keyboard Layouts/')
+    await expect(dialog).toContainText('Log out and log back in')
+    await expect(dialog).toContainText('System Settings → Keyboard → Input Sources')
+    await expect(dialog).toContainText('Others')
+    await expect(dialog).toContainText('ANSI')
+    const download = await clickAndDownload(page, dialog.getByRole('button', { name: /^Download \.keylayout for English · .+/ }))
+    expect(download.suggestedFilename()).toMatch(/^EN · .+\.keylayout$/i)
+    const file = (await download.path())!
+    const bytes = fs.readFileSync(file)
+    const xml = bytes.toString('utf8')
+    expect(xml).toMatch(/^<\?xml version="1\.1" encoding="UTF-8"\?>/)
+    expect(xml).toContain('<key code="51" output="&#x0008;"/>')
+    expect(xml.match(/<keyMap index=/g)).toHaveLength(7)
+    // Browser DOMParser only supports XML 1.0. Validate the unmodified download with the XML 1.1 reader.
+    const parsed = parseKeylayout(bytes)
+    expect(parsed.name + '.keylayout').toBe(download.suggestedFilename())
+    expect(parsed.layout.byZmk.get('E')?.glyphs[0]).toBe('α')
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    const legend = page.getByRole('region', { name: 'Layer', exact: true })
+    await legend.getByRole('button', { name: 'Unfold table & actions' }).click()
+    await legend.getByRole('button', { name: /^Profile English:/ }).click()
+    await legend.getByRole('menuitem', { name: 'Import .keylayout…' }).click()
+    const pane = legend.getByRole('dialog', { name: 'Import .keylayout' })
+    await pane.getByRole('textbox').fill('<keyboard><actions/></keyboard>')
+    await pane.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(pane.getByRole('alert')).toContainText('dead-key')
+    await pane.locator('input[type=file]').setInputFiles(file)
+    await expect(pane).toBeHidden()
+    await expect(legend.getByRole('button', { name: 'Option', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+  })
+
+  test('eight named assemblies stay reachable by keyboard at 360×640', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 })
+    await skipCoachAndOpenEditor(page)
+    const legend = page.getByRole('region', { name: 'Layer', exact: true })
+    await legend.getByRole('button', { name: 'Unfold table & actions' }).click()
+    await legend.getByRole('button', { name: 'Computer language', exact: true }).click()
+    await legend.getByRole('option', { name: 'German', exact: true }).click()
+    await legend.getByRole('button', { name: /^Profile German:/ }).click()
+    await legend.getByRole('menuitem', { name: 'macOS German', exact: true }).click()
+    await expect(legend.getByRole('button', { name: 'Option', exact: true })).toHaveText('⌥')
+    await legend.getByRole('button', { name: 'Save layout pair' }).click()
+    const bar = legend.getByRole('group', { name: 'Saved layout pairs' })
+    const modal = page.getByRole('dialog', { name: 'Edit layout assembly' })
+    for (let i = 0; i < 8; i++) {
+      await bar.getByRole('button', { name: /^Edit assembly/ }).last().press('Enter')
+      await modal.getByLabel('Assembly label').fill(`EN + DE ${i + 1}`)
+      await modal.getByLabel('Operating system').selectOption(i === 0 ? 'macos' : i % 2 ? 'linux' : 'win')
+      await modal.getByRole('button', { name: i === 0 ? 'Save' : 'Save as copy', exact: true }).click()
+      await expect(modal).toBeHidden()
+    }
+    await expect(bar).toContainText('8/8')
+    for (const name of ['macOS · EN + DE 1', 'Linux · EN + DE 8']) {
+      const chip = bar.getByRole('button', { name, exact: true })
+      await chip.scrollIntoViewIfNeeded()
+      await expect(chip).toBeInViewport({ ratio: 1 })
+      await chip.press('Enter')
+      await expect(chip).toHaveAttribute('aria-pressed', 'true')
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
+    await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+  })
+
   test('Windows Host lane downloads a UTF-16 LE .klc that parseKlc can read', async ({
     page
   }) => {

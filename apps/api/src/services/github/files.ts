@@ -52,6 +52,7 @@ export function isAllowedHostKeymapPath(filePath: string): boolean {
   if (normalized.split('/').includes('..')) return false
 
   if (normalized === HOST_KEYMAP_SNAPSHOT_PATH) return true
+  if (/^host_keymap\/macos\/[a-z]{2}\.keylayout$/.test(normalized)) return true
 
   for (const prefix of [HOST_KEYMAP_LINUX_PREFIX, HOST_KEYMAP_WINDOWS_PREFIX]) {
     if (!normalized.startsWith(prefix)) continue

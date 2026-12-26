@@ -69,9 +69,12 @@ describe('host-keymap-deliverables', () => {
     const paths = files.map(file => file.path).sort()
     expect(paths).toEqual([
       `${HOST_KEYMAP_DIR}/linux/ru.xkb`,
+      `${HOST_KEYMAP_DIR}/macos/ru.keylayout`,
       `${HOST_KEYMAP_DIR}/windows/en-ru.klc`,
       `${HOST_KEYMAP_DIR}/windows/ru.klc`
     ])
+    const mac = files.find(file => file.path.endsWith('/ru.keylayout'))?.content
+    expect(mac).toContain('name="RU · typewriter"')
     const xkb = files.find(file => file.path.endsWith('/ru.xkb'))?.content ?? ''
     expect(xkb).toContain('xkb_symbols "typewriter"')
     expect(xkb).toContain('key <AD01>')
@@ -128,6 +131,7 @@ describe('host-keymap-deliverables', () => {
     const paths = files.map(file => file.path).sort()
     expect(paths).toEqual([
       `${HOST_KEYMAP_DIR}/linux/fr.xkb`,
+      `${HOST_KEYMAP_DIR}/macos/fr.keylayout`,
       `${HOST_KEYMAP_DIR}/windows/fr.klc`
     ])
     expect(paths.some(path => path.includes('en-fr'))).toBe(false)

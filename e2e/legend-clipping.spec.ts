@@ -402,7 +402,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(legend.locator('.profile-popover')).toBeInViewport({ ratio: 1 })
       await page.screenshot({ path: info.outputPath('legend-profile-open.png') })
       const items = menu.getByRole('menuitem')
-      await expect(items).toHaveCount(46) // 22 system profiles, their Copy actions and two imports.
+      await expect(items).toHaveCount(49) // 23 system profiles, their Copy actions and three imports.
       for (const item of await items.all()) {
         // Copy actions paint an SVG rather than a text node; still check their full boxes.
         await expectReachable(item, !(await item.getAttribute('aria-label'))?.startsWith('Copy '))
@@ -478,7 +478,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(pipeline.locator('.chrome-status')).toHaveText('Ready (OS built-in)')
       await expectReadable(pipeline.locator('.chrome-status'))
       await expect(pipeline.locator('.os-support')).toContainText('Linux .xkb · Windows .klc')
-      await expect(pipeline.locator('.os-support')).toContainText('macOS .keylayout export unavailable')
+      await expect(pipeline.locator('.os-support')).toContainText('macOS .keylayout')
       await expectReadable(pipeline.locator('.os-support'))
 
       const legend = page.getByRole('region', { name: 'Layer', exact: true })
@@ -502,7 +502,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expectReadable(pipeline.locator('.chrome-status'))
       await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
 
-      const disclosure = 'Custom OS layout is saved in this browser only (.keymap unchanged). Use Host → Export (Linux / Windows) and install it in your OS to type these characters.'
+      const disclosure = 'Custom OS layout is saved in this browser only (.keymap unchanged). Use Host → Export (Linux / Windows / macOS) and install it in your OS to type these characters.'
       const cue = legend.locator('.layer-details > .layout-cue')
       await expect(cue).toHaveText(disclosure)
       expect(await actionPosition()).toEqual(beforeEdit)
@@ -515,12 +515,12 @@ for (const theme of ['light', 'dark'] as const) {
       expect((await contrast(profile.locator('.custom-dot'), 'backgroundColor')).ratio).toBeGreaterThanOrEqual(3)
       await profile.click()
       await expect(legend.locator('.profile-orientation')).toContainText('System 2 — Custom · browser-local')
-      const guide = legend.getByText('Open Host → Export for the Linux (.xkb) and Windows (.klc) install guides.')
+      const guide = legend.getByText('Open Host → Export for the Linux (.xkb), Windows (.klc) and macOS (.keylayout) install guides.')
       await expectReachable(guide)
       await expectReadable(guide)
       await page.keyboard.press('Escape')
       await expect(profile).toBeFocused()
-      for (const os of ['Linux', 'Windows']) {
+      for (const os of ['Linux', 'Windows', 'macOS']) {
         const install = pipeline.getByRole('button', { name: `Install host layout on ${os}`, exact: true })
         await expectAccessibleTarget(install)
         await install.click()

@@ -97,13 +97,15 @@ export function modifierHoldForKey(
   return HOLD_BY_KEY.get(code) ?? HOLD_BY_KEY.get(MODIFIER_KEY_ALIASES[code])
 }
 
+/** macOS Option accepts either Alt key. PC AltGr uses the right key. */
+export function isHostAltCode(value: string | number | undefined, option = false): boolean {
+  const modifier = modifierHoldForKey(value) ?? modifierHoldForWrap(value)
+  return modifier?.role === 'alt' && (option || modifier.side === 'R')
+}
+
 /** True when the token is right Alt (`RALT` / `RA`). */
 export function isRAltCode(value: string | number | undefined | null): boolean {
-  if (value == null) return false
-  const key = modifierHoldForKey(value)
-  if (key) return key.role === 'alt' && key.side === 'R'
-  const wrap = modifierHoldForWrap(value)
-  return wrap?.role === 'alt' && wrap.side === 'R'
+  return isHostAltCode(value ?? undefined)
 }
 
 /** True when the token is a Shift key (`LSHFT` / `RSHFT`), not a `LS()` wrap. */
@@ -208,4 +210,11 @@ export function writeModifierChain<T extends ModifierChainNode>(
     node = makeNode(ordered[i], [node])
   }
   return node
+}
+
+/** The same two stored level slots correspond to Option in a macOS profile. */
+export function hostLevelLabels(osTag?: 'macos') {
+  return osTag === 'macos'
+    ? ['tap', '⇧', '⌥', '⇧⌥'] as const
+    : ['tap', '⇧', ALT_GR_COLUMN_LABEL, ALT_GR_SHIFT_COLUMN_LABEL] as const
 }

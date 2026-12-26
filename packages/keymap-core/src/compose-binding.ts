@@ -1,6 +1,6 @@
 import {
   isModifierWrapCode,
-  isRAltCode,
+  isHostAltCode,
   isShiftKeyCode,
   modifierHoldForKey,
   modifierHoldForWrap,
@@ -114,13 +114,14 @@ export function bindingReferencesLayer(node: KeyBindingNode, layer: number): boo
   return (node.params ?? []).some(child => bindingReferencesLayer(child, layer))
 }
 
-/** True when the bind is RAlt / `RA()` — the key that produces AltGr. */
-export function bindingSendsAltGr(node: KeyBindingNode): boolean {
+/** Right Alt by default, either Alt when previewing Option. */
+export function bindingSendsAltGr(node: KeyBindingNode, option = false): boolean {
   const behavior = String(node.value)
-  if (behavior === '&kp') return isRAltCode(node.params[0]?.value)
-  if (behavior === '&mt' || isUnknownHoldTap(node)) return isRAltCode(node.params[0]?.value)
-  if (isRAltCode(behavior)) return true
-  return (node.params ?? []).some(bindingSendsAltGr)
+  if (behavior === '&kp' || behavior === '&mt' || isUnknownHoldTap(node)) {
+    return isHostAltCode(node.params[0]?.value, option)
+  }
+  if (isHostAltCode(behavior, option)) return true
+  return (node.params ?? []).some(child => bindingSendsAltGr(child, option))
 }
 
 /** True when the bind is a Shift key (`LSHFT` / `RSHFT` / `&mt LSHIFT`). Not `LS(A)`. */
@@ -135,23 +136,24 @@ export function bindingSendsShift(node: KeyBindingNode): boolean {
  * `&kp LS(RALT)` and `&kp RA(LSHFT)`: the key is the AltGr+Shift chord itself.
  * A letter inside the wraps (`LS(A)`) is not that key.
  */
-export function bindingIsAltGrShiftChord(node: KeyBindingNode): boolean {
+export function bindingIsAltGrShiftChord(node: KeyBindingNode, option = false): boolean {
   if (String(node.value) !== '&kp' || node.params.length !== 1) return false
-  const parts = new Set<'shift' | 'ralt'>()
+  const parts = new Set<'shift' | 'alt'>()
   const root = node.params[0]
-  if (!root || !collectAltGrShiftParts(root, parts)) return false
-  return parts.has('shift') && parts.has('ralt')
+  if (!root || !collectAltGrShiftParts(root, parts, option)) return false
+  return parts.has('shift') && parts.has('alt')
 }
 
 function collectAltGrShiftParts(
   node: KeyBindingNode,
-  parts: Set<'shift' | 'ralt'>
+  parts: Set<'shift' | 'alt'>,
+  option: boolean
 ): boolean {
   const hold = modifierHoldForWrap(node.value) ?? modifierHoldForKey(node.value)
   if (hold?.role === 'shift') parts.add('shift')
-  else if (hold?.role === 'alt' && hold.side === 'R') parts.add('ralt')
+  else if (isHostAltCode(node.value, option)) parts.add('alt')
   else return false
-  return (node.params ?? []).every(child => collectAltGrShiftParts(child, parts))
+  return (node.params ?? []).every(child => collectAltGrShiftParts(child, parts, option))
 }
 
 export function isLayerLegendSymbol(text: string): boolean {

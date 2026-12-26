@@ -9,6 +9,10 @@ import {
   catalogLayoutsForLanguage,
   cloneHostLayoutTable,
   HOST_ASSEMBLY_LIMIT,
+  parseHostAssemblyMetadata,
+  cloneHostAssembly,
+  type HostAssembly,
+  type HostKeymapLayoutOrigin,
   HOST_LANGUAGE_IDS,
   hostLayout,
   hostLayoutMeta,
@@ -16,6 +20,7 @@ import {
   primarySystemLayoutId,
   reservedHostProfileNames,
   standardHostLegendView,
+  cloneHostColumns,
   cloneHostLegendView,
   parseHostKeymapSnapshot,
   buildHostKeymapSnapshot,
@@ -50,16 +55,10 @@ export function hostAssembliesSettingId(identityKey: string): string {
   return `assemblies:${identityKey}`
 }
 
-export interface StoredHostAssembly {
-  id: string
-  view: HostLegendView
-}
+export type StoredHostAssembly = HostAssembly
 const LEGACY_ACTIVE_SETTING_ID = 'active'
 
-export type UserHostLayoutOrigin =
-  | { from: 'copy'; layoutId: string }
-  | { from: 'xkb'; fileName: string; section: string }
-  | { from: 'klc'; fileName: string; role: 'single' | 'base' | 'caps' }
+export type UserHostLayoutOrigin = HostKeymapLayoutOrigin
 
 export interface UserHostLayout {
   id: string
@@ -248,7 +247,7 @@ function isStoredUserLayout(row: unknown): row is StoredUserLayout {
 function isHostLegendView(value: unknown): value is HostLegendView {
   if (!value || typeof value !== 'object') return false
   const view = value as HostLegendView
-  if (!Array.isArray(view.columns)) return false
+  if (!Array.isArray(view.columns) || !parseHostAssemblyMetadata(view)) return false
   if (view.open != null && !isHostLanguageId(view.open)) return false
   if (
     view.keycap != null &&
@@ -274,8 +273,7 @@ export function sanitizeHostLegendView(view: HostLegendView): {
   replaced: HostLanguageId[]
 } {
   const next: HostLegendView = {
-    columns: view.columns.map(column => ({ ...column })),
-    open: view.open,
+    ...cloneHostLegendView(view),
     ...(view.keycap ? { keycap: view.keycap.filter(language => isHostLanguageId(language)).slice(-2) } : {})
   }
   const replaced: HostLanguageId[] = []
@@ -287,7 +285,7 @@ export function sanitizeHostLegendView(view: HostLegendView): {
     column.layoutId = primary
     replaced.push(column.language)
   }
-  return { view: next, replaced }
+  return { view: replaced.length ? cloneHostColumns(next) : next, replaced }
 }
 
 /** Skip `afterOpen` migration work after the first successful check this module load. */
@@ -423,7 +421,8 @@ export async function loadUserHostLayouts(): Promise<UserHostLayoutRecord[]> {
 }
 
 function plainOrigin(origin: UserHostLayoutOrigin): UserHostLayoutOrigin {
-  if (origin.from === 'copy') return { from: 'copy', layoutId: origin.layoutId }
+  if (origin.from === 'copy') return { from: 'copy', layoutId: origin.layoutId, ...(origin.osTag ? { osTag: origin.osTag } : {}) }
+  if (origin.from === 'keylayout') return { from: 'keylayout', fileName: origin.fileName }
   if (origin.from === 'klc') return { from: 'klc', fileName: origin.fileName, role: origin.role }
   return { from: 'xkb', fileName: origin.fileName, section: origin.section }
 }
@@ -469,11 +468,7 @@ export async function loadHostLegendView(
     )
     await txDone(tx)
     if (!row || !isHostLegendView(row)) return null
-    return {
-      columns: row.columns.map(column => ({ ...column })),
-      open: row.open,
-      ...(row.keycap ? { keycap: [...row.keycap] } : {})
-    }
+    return cloneHostLegendView(row)
   } finally {
     db.close()
   }
@@ -494,12 +489,7 @@ export async function saveHostLegendView(
   view: HostLegendView,
   settingId: string = VIEW_SETTING_ID
 ): Promise<void> {
-  const record: StoredView = {
-    id: settingId,
-    columns: view.columns.map(column => ({ ...column })),
-    open: view.open,
-    ...(view.keycap ? { keycap: [...view.keycap] } : {})
-  }
+  const record: StoredView = { id: settingId, ...cloneHostLegendView(view) }
   const db = await openHostDb()
   try {
     const tx = db.transaction(SETTINGS_STORE, 'readwrite')
@@ -529,7 +519,7 @@ export async function loadHostAssemblies(settingId: string): Promise<StoredHostA
     for (const item of row.items) {
       if (!isStoredAssembly(item)) continue
       if (items.some(kept => kept.id === item.id)) continue
-      items.push({ id: item.id, view: cloneHostLegendView(item.view) })
+      items.push(cloneHostAssembly(item))
       if (items.length >= HOST_ASSEMBLY_LIMIT) break
     }
     return items
@@ -544,10 +534,7 @@ export async function saveHostAssemblies(
 ): Promise<void> {
   const record = {
     id: settingId,
-    items: items.slice(0, HOST_ASSEMBLY_LIMIT).map(item => ({
-      id: item.id,
-      view: cloneHostLegendView(item.view)
-    }))
+    items: items.slice(0, HOST_ASSEMBLY_LIMIT).map(cloneHostAssembly)
   }
   const db = await openHostDb()
   try {
@@ -598,7 +585,7 @@ export async function saveGithubHostCache(identityKey: string, cache: Omit<Githu
     await idbRequest(store.put({ id, ...(previous?.resetRevision ? { resetRevision: previous.resetRevision } : {}), ...cache, revision }))
     if (working) {
       await idbRequest(store.put({ id: hostLegendSettingId(identityKey), ...cloneHostLegendView(working.view) }))
-      await idbRequest(store.put({ id: hostAssembliesSettingId(identityKey), items: working.assemblies.map(item => ({ id: item.id, view: cloneHostLegendView(item.view) })) }))
+      await idbRequest(store.put({ id: hostAssembliesSettingId(identityKey), items: working.assemblies.slice(0, HOST_ASSEMBLY_LIMIT).map(cloneHostAssembly) }))
       const layouts = tx.objectStore(LAYOUTS_STORE)
       const retained = new Set(working.layouts.map(record => record.id))
       // Absence from live layouts is not deletion: hydration may omit inactive profiles.

@@ -13,14 +13,17 @@ import type { HostLayout } from './host-layout.js'
 import { hostLayoutToKlc, hostLayoutsToCapsKlc, klcIdentifier, pairedKbdId } from './klc-write.js'
 import { windowsLocale } from './klc-locale.js'
 import { hostLayoutToXkbSection } from './xkb-write.js'
+import { hostLayoutToKeylayout } from './keylayout-write.js'
 import type { HostLegendView } from './types.js'
+
+export { hostLayoutToKeylayout, macOsLayoutName } from './keylayout-write.js'
 
 export const HOST_KEYMAP_DIR = 'host_keymap'
 
 export type HostKeymapDeliverableFile = {
   /** Path from the repository root (e.g. `host_keymap/linux/ru.xkb`). */
   path: string
-  /** UTF-8 text (xkb section or CRLF `.klc` source before UTF-16 packaging). */
+  /** UTF-8 xkb, keylayout XML or CRLF `.klc` source before UTF-16 packaging. */
   content: string
 }
 
@@ -29,13 +32,13 @@ export type HostKeymapDeliverableLayout = {
   name: string
   language: HostLanguageId
   layout: HostLayout
-  /** User layouts get per-language Linux/Windows files. */
+  /** User layouts get per-language Linux, Windows and macOS files. */
   user: boolean
 }
 
 /**
- * Build Linux xkb sections and Windows `.klc` sources for the live legend.
- * One language → one `linux/<lang>.xkb` and `windows/<lang>.klc` when that
+ * Build Linux xkb, macOS keylayout and Windows `.klc` files for the live legend.
+ * One per-language file in each OS directory when that
  * column is a user layout. When English and another language are both on the
  * board, also write `windows/en-<lang>.klc` (English letters + Caps Lock).
  */
@@ -96,5 +99,12 @@ export function buildHostKeymapDeliverableFiles(
     }
   }
 
+  // Append so an existing repository file limit never displaces older OS files.
+  for (const column of view.columns) {
+    const record = layoutsById.get(column.layoutId)
+    if (!record?.user) continue
+    push(`${HOST_KEYMAP_DIR}/macos/${column.language}.keylayout`,
+      hostLayoutToKeylayout(record.layout, { name: record.name, language: column.language }))
+  }
   return files
 }

@@ -11,11 +11,12 @@
   import logoWindows from '../assets/logo-windows.png'
   import ChromeStatus from './Common/ChromeStatus.svelte'
   import Button from './Common/Button.svelte'
+  import MacOsInstallSheet from './MacOsInstallSheet.svelte'
   import LinuxInstallSheet from './LinuxInstallSheet.svelte'
   import WindowsInstallSheet from './WindowsInstallSheet.svelte'
   import { downloadBytes, downloadFileName, downloadText } from '../download'
 
-  type InstallSheet = 'linux' | 'windows' | null
+  type InstallSheet = 'linux' | 'windows' | 'macos' | null
 
   let sheet = $state<InstallSheet>(null)
   let copyNote = $state('')
@@ -99,7 +100,7 @@
     return pairedKbdId(baseName, capsName, upcomingPairedVersion(language))
   }
 
-  function openSheet(next: 'linux' | 'windows') {
+  function openSheet(next: NonNullable<InstallSheet>) {
     copyNote = ''
     if (next === 'windows') {
       const versions: Record<string, number> = {}
@@ -194,9 +195,19 @@
       <img class="os-icon" src={logoWindows} alt="" width="16" height="16" />
       <span class="dl-label">Windows</span>
     </Button>
+    <Button
+      variant="softReady"
+      class="download"
+      ready={dirty}
+      aria-label="Install host layout on macOS"
+      title="Open macOS install guide"
+      onclick={() => openSheet('macos')}
+    >
+      <span class="dl-label">macOS</span>
+    </Button>
     <span class="os-support">
       <span>Linux .xkb · Windows .klc</span>
-      <span>macOS .keylayout export unavailable</span>
+      <span>macOS .keylayout</span>
     </span>
   </div>
 </div>
@@ -222,6 +233,10 @@
     onDownloadCapsKlc={downloadCapsKlc}
     onClose={closeSheet}
   />
+{/if}
+
+{#if sheet === 'macos'}
+  <MacOsInstallSheet {exports} onClose={closeSheet} />
 {/if}
 
 <style>
@@ -311,6 +326,12 @@
     flex-shrink: 0;
     border-radius: 2px;
     object-fit: contain;
+  }
+
+  /* Leave room for all three OS names on compact desktop headers. */
+  @media (min-width: 75rem) and (max-width: 90rem) {
+    .os-icon { display: none; }
+    .host-pipeline, .host-export { gap: 3px; }
   }
 
   .dl-label {

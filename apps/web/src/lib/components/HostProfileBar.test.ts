@@ -66,7 +66,7 @@ describe('HostProfileBar', () => {
     editor.endHostEditSession()
     flushSync()
     expect(target.querySelector('.profile-note .layout-cue')?.textContent)
-      .toContain('Custom OS layout is saved in this browser only (.keymap unchanged). Use Host → Export (Linux / Windows)')
+      .toContain('Custom OS layout is saved in this browser only (.keymap unchanged). Use Host → Export (Linux / Windows / macOS)')
     expect(editor.draftKeymap).toBe(firmwareBefore)
     expect(editor.isDirty).toBe(false)
   })

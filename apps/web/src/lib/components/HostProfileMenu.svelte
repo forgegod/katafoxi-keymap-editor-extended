@@ -13,7 +13,7 @@
   import { legendPopover } from '../actions/legend-popover'
   import { pushEscapeHandler } from '../escape-stack'
   import { customLayoutCanBeSharedOnGitHub } from './HostProfileBar.svelte'
-  import ProfileImportKlc from './ProfileImportKlc.svelte'
+  import ProfileImportLayout from './ProfileImportLayout.svelte'
   import ProfileImportXkb from './ProfileImportXkb.svelte'
   import { downloadFileName, downloadText } from '../download'
 
@@ -50,12 +50,14 @@
     return activeChoice ? hostLayoutChoiceLabel(activeChoice) : ''
   })
   const triggerLabel = $derived(
-    activeChoice?.primary ? 'OS built-in' : fullLabel.match(/\(([^)]+)\)\s*$/)?.[1] ?? fullLabel
+    activeChoice?.primary ? 'OS built-in'
+      : activeChoice?.kind === 'system' && activeChoice.osTag === 'macos' ? 'macOS'
+      : fullLabel.match(/\(([^)]+)\)\s*$/)?.[1] ?? fullLabel
   )
 
   type XkbSectionChoice = { section: string; name: string }
 
-  let importKind = $state<'xkb' | 'klc' | null>(null)
+  let importKind = $state<'xkb' | 'klc' | 'keylayout' | null>(null)
   let importText = $state('')
   let importFileName = $state('paste')
   let importSections = $state<XkbSectionChoice[]>([])
@@ -97,7 +99,7 @@
     return () => popover?.destroy()
   })
 
-  function beginImport(kind: 'xkb' | 'klc', event: MouseEvent) {
+  function beginImport(kind: 'xkb' | 'klc' | 'keylayout', event: MouseEvent) {
     event.stopPropagation()
     importKind = kind
     importText = ''
@@ -162,37 +164,40 @@
     onClose()
   }
 
-  async function onImportKlcFile(event: Event) {
+  async function onLayoutFile(event: Event) {
     const input = event.currentTarget
     if (!(input instanceof HTMLInputElement)) return
     const file = input.files?.[0]
     input.value = ''
     if (!file) return
-    const message = await editor.importHostLayoutFromKlc(
-      language,
-      new Uint8Array(await file.arrayBuffer()),
-      file.name
-    )
-    if (message) {
-      importError = message
+    const kind = importKind
+    const generation = editor._selectGeneration
+    let bytes: Uint8Array
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer())
+    } catch {
+      importError = 'Could not read the selected file.'
       return
     }
-    importKind = null
-    onClose()
+    if (generation !== editor._selectGeneration || kind !== importKind || !open) return
+    await submitLayout(bytes, file.name)
   }
 
-  async function submitKlcImport() {
-    if (!importText.trim()) {
-      importError = 'Paste klc text or choose a file'
+  async function submitLayout(source: string | Uint8Array, fileName: string) {
+    if (typeof source === 'string' && !source.trim()) {
+      importError = `Paste ${importKind} text or choose a file`
       return
     }
-    const message = await editor.importHostLayoutFromKlc(language, importText, importFileName)
+    const message = importKind === 'keylayout'
+      ? await editor.importHostLayoutFromKeylayout(language, source, fileName)
+      : await editor.importHostLayoutFromKlc(language, source, fileName)
     if (message) {
       importError = message
       return
     }
     importKind = null
     onClose()
+    trigger?.focus({ preventScroll: true })
   }
 
   function selectLayout(id: string) {
@@ -282,14 +287,15 @@
       onSubmit={() => void submitImport()}
       onBack={() => (importKind = null)}
     />
-  {:else if open && importKind === 'klc'}
-    <ProfileImportKlc
+  {:else if open && (importKind === 'klc' || importKind === 'keylayout')}
+    <ProfileImportLayout
+      format={importKind}
       bind:importText
       bind:importPaneEl
       {importError}
-      onFile={event => void onImportKlcFile(event)}
+      onFile={event => void onLayoutFile(event)}
       onTextInput={() => (importError = '')}
-      onSubmit={() => void submitKlcImport()}
+      onSubmit={() => void submitLayout(importText, importFileName)}
       onBack={() => (importKind = null)}
     />
   {:else if open}
@@ -298,9 +304,9 @@
         {#if customActive}
           <p><strong>{fullLabel} — {profileKind}</strong></p>
         {/if}
-        <p>Match your PC's active OS layout, or Alt+click a key to create a custom layout to export (Linux .xkb / Windows .klc; macOS not yet supported).</p>
+        <p>Match your PC's active OS layout, or Alt+click a key to create a custom layout to export (Linux .xkb / Windows .klc / macOS .keylayout).</p>
         {#if customActive}
-          <p>Open <strong>Host → Export</strong> for the Linux (.xkb) and Windows (.klc) install guides.</p>
+          <p>Open <strong>Host → Export</strong> for the Linux (.xkb), Windows (.klc) and macOS (.keylayout) install guides.</p>
         {/if}
       </div>
       <ul class="profile-list" role="menu" aria-label="Profile {languageName}" aria-describedby={orientationId}>
@@ -455,6 +461,12 @@
             onclick={event => beginImport('klc', event)}
           >
             Import klc…
+          </button>
+        </li>
+        <li class="profile-row" role="none">
+          <button type="button" class="profile-action" role="menuitem"
+            onclick={event => beginImport('keylayout', event)}>
+            Import .keylayout…
           </button>
         </li>
       </ul>

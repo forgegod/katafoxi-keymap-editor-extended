@@ -257,20 +257,28 @@ describe('selected keymap ownership', () => {
     expect(f.writes[0].content).not.toContain('A ONLY')
   })
 
-  it.each(['not json', '', '{"version":99}', JSON.stringify({ ...snapshot, view: { ...snapshot.view, columns: [{ ...snapshot.view.columns[0], layoutId: 'user:missing' }] } })])('omits every host path for incompatible remote snapshot %s', async remote => {
+  it.each(['not json', '', '{"version":99}',
+    JSON.stringify({ ...snapshot, view: { ...snapshot.view, osTag: 'unknown' } }),
+    JSON.stringify({ ...snapshot, view: { ...snapshot.view, columns: [{ ...snapshot.view.columns[0], layoutId: 'user:missing' }] } })])('omits every host path for incompatible remote snapshot %s', async remote => {
     const f = fixture({ ...baseBlobs(), 'host_keymap/keymaps/b.keymap/snapshot.json': remote })
     const loaded = await files.fetchKeyboardFiles('1', repo, 'main', { keymapPath: b })
     expect(loaded.hostSnapshotError).toBe(remote.includes('99') ? 'unsupported_version' : remote.includes('user:missing') ? 'incompatible' : 'invalid')
-    const result = await save({ keymapPath: b, jsonChoice: choice() }, snapshot, [{ path: 'host_keymap/linux/en.xkb', content: 'no' }])
+    const result = await save({ keymapPath: b, jsonChoice: choice() }, snapshot, [
+      { path: 'host_keymap/linux/en.xkb', content: 'no' },
+      { path: 'host_keymap/macos/en.keylayout', content: 'no' }
+    ])
     expect(result.hostWritesOmitted).toBe(true)
     expect(f.writes.map(w => w.path)).toEqual([b, `${b}.json`])
   })
 
   it.each(['legacy', 'dts'] as const)('publishes owned compatible host in the same commit after %s JSON choice', async input => {
     const f = fixture({ ...baseBlobs(), 'host_keymap/keymaps/b.keymap/snapshot.json': JSON.stringify(snapshot) })
-    const result = await save({ keymapPath: b, jsonChoice: choice(input) }, snapshot, [{ path: 'host_keymap/linux/en.xkb', content: 'sent' }])
+    const result = await save({ keymapPath: b, jsonChoice: choice(input) }, snapshot, [
+      { path: 'host_keymap/linux/en.xkb', content: 'sent' },
+      { path: 'host_keymap/macos/en.keylayout', content: 'sent' }
+    ])
     expect(result.hostWritesOmitted).toBe(false)
-    expect(f.writes.map(w => w.path)).toEqual([b, `${b}.json`, 'host_keymap/keymaps/b.keymap/snapshot.json', 'host_keymap/keymaps/b.keymap/linux/en.xkb'])
+    expect(f.writes.map(w => w.path)).toEqual([b, `${b}.json`, 'host_keymap/keymaps/b.keymap/snapshot.json', 'host_keymap/keymaps/b.keymap/linux/en.xkb', 'host_keymap/keymaps/b.keymap/macos/en.keylayout'])
   })
 
   it('rejects invalid owned geometry before mutation', async () => {

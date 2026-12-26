@@ -15,8 +15,18 @@ export function cloneHostLegendView(view: HostLegendView): HostLegendView {
   return {
     columns: view.columns.map(column => ({ ...column })),
     open: view.open,
+    ...(view.label !== undefined ? { label: view.label } : {}),
+    ...(view.osTag !== undefined ? { osTag: view.osTag } : {}),
     ...(view.keycap ? { keycap: [...view.keycap] } : {})
   }
+}
+
+/** Assembly metadata describes only the saved column configuration. */
+export function cloneHostColumns(view: HostLegendView): HostLegendView {
+  const copy = cloneHostLegendView(view)
+  delete copy.label
+  delete copy.osTag
+  return copy
 }
 
 /** Languages drawn on the keycap, oldest first. At most two, and only visible columns. */
@@ -115,7 +125,7 @@ export function replaceHostLanguage(
   if (!hostLanguagesAvailable(view).includes(to)) return view
   const layoutId = primarySystemLayoutId(to)
   if (!layoutId) return view
-  const next = cloneHostLegendView(view)
+  const next = cloneHostColumns(view)
   const slot = next.columns.find(column => column.language === from)
   if (!slot || slot === next.columns[0]) return view
   slot.language = to
@@ -133,7 +143,7 @@ export function removeHostLanguage(
   if (!isAddableHostLanguage(language)) return view
   const index = view.columns.findIndex(column => column.language === language)
   if (index <= 0) return view
-  const next = cloneHostLegendView(view)
+  const next = cloneHostColumns(view)
   next.columns.splice(index, 1)
   if (next.keycap) next.keycap = next.keycap.filter(id => id !== language)
   if (next.open !== language) return next
@@ -156,7 +166,7 @@ export function addHostLanguage(
   if (!hostLanguagesAvailable(view).includes(language)) return view
   const layoutId = primarySystemLayoutId(language)
   if (!layoutId) return view
-  const next = cloneHostLegendView(view)
+  const next = cloneHostColumns(view)
   next.columns.push({
     language,
     layoutId,
@@ -180,7 +190,7 @@ export function toggleHostLanguage(
 ): HostLegendView {
   const column = columnOf(view, language)
   if (!column) return view
-  const next = cloneHostLegendView(view)
+  const next = cloneHostColumns(view)
   const target = columnOf(next, language)!
   const base = next.columns[0]?.language
   if (shownKeycap(next).includes(language)) {
@@ -204,8 +214,9 @@ export function setHostColumnAlt(
   field: 'altGr' | 'altGrShift',
   on: boolean
 ): HostLegendView {
-  if (!columnOf(view, language)) return view
-  const next = cloneHostLegendView(view)
+  const column = columnOf(view, language)
+  if (!column || column[field] === on) return view
+  const next = cloneHostColumns(view)
   columnOf(next, language)![field] = on
   return next
 }
@@ -216,14 +227,16 @@ export function assignHostLanguageLayout(
   language: HostLanguageId,
   layoutId: string
 ): HostLegendView {
-  if (!columnOf(current, language)) return current
-  const next = cloneHostLegendView(current)
+  const column = columnOf(current, language)
+  if (!column || column.layoutId === layoutId) return current
+  const next = cloneHostColumns(current)
   columnOf(next, language)!.layoutId = layoutId
   return next
 }
 
 /** Column choices and the languages drawn on the key. Layout tables are not compared. */
 export function sameHostLegendView(left: HostLegendView, right: HostLegendView): boolean {
+  if (left.label !== right.label || left.osTag !== right.osTag) return false
   if (left.open !== right.open) return false
   if (left.columns.length !== right.columns.length) return false
   for (let index = 0; index < left.columns.length; index++) {

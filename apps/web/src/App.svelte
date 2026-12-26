@@ -647,6 +647,18 @@
     }
   }
 
+  @media (min-width: 75rem) and (max-width: 90rem) {
+    .chrome-lane.loaded,
+    .chrome-lane.loaded .chrome-group {
+      column-gap: 3px;
+    }
+
+    .chrome-lane.loaded :global(.view-toggle) {
+      padding-inline: 4px;
+      gap: 3px;
+    }
+  }
+
   .chrome-firmware > .lane-label {
     text-transform: none;
     letter-spacing: 0.04em;
