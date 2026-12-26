@@ -115,7 +115,10 @@ export function _dropUnavailableHostLayouts(this: EditorState) {
     !this.userLayouts.some(layout => layout.id === id)
   ))
   this.hostLegend = sanitizeAvailableHostView(this, this.hostLegend).view
-  this.hostAssemblies = this.hostAssemblies.map(item => ({ ...item, view: sanitizeAvailableHostView(this, item.view).view }))
+  this.hostAssemblies = this.hostAssemblies.map(item => {
+    const { view, replaced } = sanitizeAvailableHostView(this, item.view)
+    return replaced.length > 0 ? hostAssemblyFromView(item.id, view) : { ...item, view }
+  })
   this.cancelHostProfilePrompt()
   this.hostProfileNote = null
 }
@@ -394,7 +397,7 @@ export async function _restoreHostAssemblies(this: EditorState, selectToken: num
     for (const item of items) {
       const { view, replaced } = sanitizeAvailableHostView(this, item.view)
       if (replaced.length > 0) replacedAny = true
-      next.push({ ...item, view })
+      next.push(replaced.length > 0 ? hostAssemblyFromView(item.id, view) : { ...item, view })
     }
     this.hostAssemblies = next
     if (replacedAny) {

@@ -164,7 +164,7 @@ describe('host layout store', () => {
     expect(editor.hostLegend.osTag).toBeUndefined()
   })
 
-  it('clears the chip and active view metadata when a remembered layout was deleted', async () => {
+  async function deleteProfileFromNamedAssembly() {
     editor.beginCopyHostProfile('en')
     expect(await editor.confirmHostProfileName('Custom English')).toBeNull()
     await editor.rememberHostAssembly()
@@ -172,7 +172,11 @@ describe('host layout store', () => {
     expect(await editor.editHostAssembly(id, { label: 'Work', osTag: 'macos' })).toBeNull()
     editor.beginDeleteHostProfile('en')
     await editor.deleteActiveHostProfile()
+    return id
+  }
 
+  it('clears the chip and active view metadata when a remembered layout was deleted', async () => {
+    const id = await deleteProfileFromNamedAssembly()
     await editor.showHostAssembly(id)
     expect(editor.hostProfileNote).toBe(UNKNOWN_HOST_LAYOUT_NOTE)
     expect(editor.activeProfileId('en')).toBe(primarySystemLayoutId('en'))
@@ -181,6 +185,19 @@ describe('host layout store', () => {
     expect(editor.hostAssemblies[0]).toEqual({ id, view: editor.hostLegend })
     await openBoard()
     expect(editor.hostAssemblies[0]).toEqual({ id, view: editor.hostLegend })
+  })
+
+  it('clears deleted profile metadata before showing a restored assembly', async () => {
+    const id = await deleteProfileFromNamedAssembly()
+    await openBoard()
+    expect(editor.hostAssemblies[0].id).toBe(id)
+    expect(editor.hostAssemblies[0].label).toBeUndefined()
+    expect(editor.hostAssemblies[0].osTag).toBeUndefined()
+
+    await editor.showHostAssembly(id)
+    expect(editor.activeProfileId('en')).toBe(primarySystemLayoutId('en'))
+    expect(editor.hostLegend.label).toBeUndefined()
+    expect(editor.hostLegend.osTag).toBeUndefined()
   })
 
   it('rejects stateful XML before mutation and persists direct imports and edited Option profiles', async () => {

@@ -64,6 +64,16 @@ describe('macOS keylayout', () => {
     expect(hostLayoutToKeylayout(imported.layout, { name })).toBe(file)
   })
 
+  it('keeps explicit VoidSymbol outputs blank on Space and Return', () => {
+    const source = hostLayoutFromKeysyms('blank', [
+      ['SPACE', ['VoidSymbol']],
+      ['ENTER', ['VoidSymbol']]
+    ])
+    const base = hostLayoutToKeylayout(source, { name }).split('</keyMap>')[0]
+    expect(base).toContain('<key code="49" output=""/>')
+    expect(base).toContain('<key code="36" output=""/>')
+  })
+
   it.each([
     ['XKB', hostLayoutFromXkb('xkb_symbols "work" { key <AC01> { [ a, A ] }; };', 'work', { fileName: 'work.xkb' })],
     ['KLC', parseKlc('KBD\tX\t"Work"\nSHIFTSTATE\n0\n1\nLAYOUT\n1E\tA\t1\ta\tA\nENDKBD\n').base]
