@@ -10,54 +10,64 @@
 </script>
 
 {#if marksOn}
-  <section class="align-key" aria-label="Symbol difference marks" bind:this={element}>
-    <ul class="samples">
-      <li class="sample">
-        <span class="mini-keycap moved" aria-hidden="true"><span>●</span></span>
-        <span><strong>Position</strong> · Different key or missing</span>
-      </li>
-      <li class="sample">
-        <span class="mini-keycap basic" aria-hidden="true"></span>
-        <span><strong>Basic</strong> · Punctuation differs</span>
-      </li>
-      {#if showWin}
-        <li class="sample">
-          <span class="mini-keycap win" aria-hidden="true"><span>!</span></span>
-          <span><strong>Win AltGr</strong> · Windows pairing conflict</span>
-        </li>
-      {/if}
-    </ul>
+  <section class="align-key" class:expanded aria-label="Symbol difference marks" bind:this={element}>
     <Button
       class="mark-details"
       aria-expanded={expanded}
       aria-controls={detailsId}
       onclick={() => (expanded = !expanded)}
     >{expanded ? 'Hide details' : 'Full explanations'}</Button>
-    <dl id={detailsId} hidden={!expanded}>
-      <dt>Position</dt>
-      <dd>A national or other non-basic symbol has no shared key, or is missing from one layout.</dd>
-      <dt>Basic</dt>
-      <dd>Typewriter punctuation differs on this key. With separate Linux layouts, you may need to switch layouts to type it.</dd>
+    <ul class="samples" id={detailsId}>
+      <li class="sample">
+        <span class="mini-keycap moved" aria-hidden="true"><span>●</span></span>
+        <span>
+          <strong>Position</strong> · {expanded
+            ? 'A national or other non-basic symbol has no shared key, or is missing from one layout.'
+            : 'Different key or missing'}
+        </span>
+      </li>
+      <li class="sample">
+        <span class="mini-keycap basic" aria-hidden="true"></span>
+        <span>
+          <strong>Basic</strong> · {expanded
+            ? 'Typewriter punctuation differs on this key. With separate Linux layouts, you may need to switch layouts to type it.'
+            : 'Punctuation differs'}
+        </span>
+      </li>
       {#if showWin}
-        <dt>Win AltGr</dt>
-        <dd>The paired Windows layout keeps the other language’s AltGr or AltGr+Shift symbol at this position.</dd>
+        <li class="sample">
+          <span class="mini-keycap win" aria-hidden="true"><span>!</span></span>
+          <span>
+            <strong>Win AltGr</strong> · {expanded
+              ? 'The paired Windows layout keeps the other language’s AltGr or AltGr+Shift symbol at this position.'
+              : 'Windows pairing conflict'}
+          </span>
+        </li>
       {/if}
-    </dl>
+    </ul>
   </section>
 {/if}
 
 <style>
   .align-key {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     flex: none;
-    flex-wrap: wrap;
-    align-items: center;
+    align-self: flex-start;
+    align-items: start;
     gap: 4px 10px;
-    max-width: 100%;
+    width: 100%;
+    text-align: left;
     margin-top: 6px;
     color: var(--text-muted);
     font-size: var(--font-xs);
     line-height: 1.35;
+  }
+
+  @media (max-width: 40rem) {
+    .align-key {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   .samples {
@@ -69,14 +79,17 @@
     list-style: none;
   }
 
+  .expanded .samples {
+    flex-flow: column nowrap;
+  }
+
   .sample {
     display: flex;
     align-items: center;
     gap: 5px;
   }
 
-  strong,
-  dt {
+  strong {
     color: var(--text);
     font-weight: 700;
   }
@@ -114,17 +127,12 @@
   }
 
   .align-key :global(.mark-details) {
+    /* Reserve the same space for both labels so the list stays anchored. */
+    width: 12em;
+    min-width: 24px;
     min-height: 24px;
-    height: 24px;
+    height: auto;
+    margin-top: 2px;
     font-size: var(--font-xs);
-  }
-
-  dl {
-    flex-basis: 100%;
-    margin: 0;
-  }
-
-  dd {
-    margin: 0 0 4px;
   }
 </style>

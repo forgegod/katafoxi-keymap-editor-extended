@@ -36,19 +36,26 @@ describe('SymbolAlignKey', () => {
     expect(target.querySelector('.align-key')).toBeNull()
   })
 
-  it('shows position, basic, and Win AltGr samples once highlighting is on', () => {
+  it('expands and collapses explanations beside the same three swatches in one list', () => {
     editor.hostLegend = addHostLanguage(editor.hostLegend, 'ru')
     editor.symbolAlignOn = true
     mountKey()
 
     const region = target.querySelector('[aria-label="Symbol difference marks"]')!
-    const samples = [...region.querySelectorAll('.sample')]
+    const list = region.querySelector('ul.samples')!
+    const samples = [...list.querySelectorAll('li.sample')]
+    const captions = () => samples.map(sample =>
+      sample.querySelector('.mini-keycap')?.nextElementSibling?.textContent?.trim()
+    )
+    const compactCopy = [
+      'Position · Different key or missing',
+      'Basic · Punctuation differs',
+      'Win AltGr · Windows pairing conflict'
+    ]
     expect(samples).toHaveLength(3)
-    expect(samples[0]?.textContent).toContain('Different key or missing')
+    expect(captions()).toEqual(compactCopy)
     expect(samples[0]?.querySelector('.mini-keycap.moved')?.textContent).toBe('●')
-    expect(samples[1]?.textContent).toContain('Punctuation differs')
     expect(samples[1]?.querySelector('.mini-keycap.basic')).toBeTruthy()
-    expect(samples[2]?.textContent).toContain('Windows pairing conflict')
     expect(samples[2]?.querySelector('.mini-keycap.win')?.textContent).toBe('!')
     for (const [index, label] of ['Position', 'Basic', 'Win AltGr'].entries()) {
       expect(samples[index]?.querySelector('strong')?.textContent).toBe(label)
@@ -57,18 +64,30 @@ describe('SymbolAlignKey', () => {
     expect(region.querySelector('[title]')).toBeNull()
 
     const toggle = region.querySelector<HTMLButtonElement>('button[aria-expanded]')!
-    const details = document.getElementById(toggle.getAttribute('aria-controls')!)!
-    expect(details.hidden).toBe(true)
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toBe(list)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(toggle.textContent).toBe('Full explanations')
+    expect(region.querySelector('dl')).toBeNull()
+
     toggle.click()
     flushSync()
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(details.hidden).toBe(false)
-    expect(details.textContent).toContain('separate Linux layouts')
     expect(toggle.textContent).toBe('Hide details')
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toBe(list)
+    expect(region.querySelectorAll('ul')).toHaveLength(1)
+    expect(region.querySelector('dl')).toBeNull()
+    expect(region.querySelectorAll('strong')).toHaveLength(3)
+    expect(captions()).toEqual([
+      'Position · A national or other non-basic symbol has no shared key, or is missing from one layout.',
+      'Basic · Typewriter punctuation differs on this key. With separate Linux layouts, you may need to switch layouts to type it.',
+      'Win AltGr · The paired Windows layout keeps the other language’s AltGr or AltGr+Shift symbol at this position.'
+    ])
+
     toggle.click()
     flushSync()
-    expect(details.hidden).toBe(true)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.textContent).toBe('Full explanations')
+    expect(captions()).toEqual(compactCopy)
   })
 
   it('hides Win AltGr when the keycap pair is two national languages', () => {
@@ -84,5 +103,12 @@ describe('SymbolAlignKey', () => {
     expect(samples[0]?.querySelector('strong')?.textContent).toBe('Position')
     expect(samples[1]?.querySelector('strong')?.textContent).toBe('Basic')
     expect(target.querySelector('.mini-keycap.win')).toBeNull()
+
+    target.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click()
+    flushSync()
+    expect(target.querySelectorAll('li.sample')).toHaveLength(2)
+    expect(target.textContent).toContain('separate Linux layouts')
+    expect(target.textContent).not.toContain('Win AltGr')
+    expect(target.textContent).not.toContain('paired Windows layout')
   })
 })
