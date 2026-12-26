@@ -43,6 +43,12 @@ async function openLocalEditor(page: Page) {
   await expect(popover).toBeHidden()
 }
 
+async function expandLayers(page: Page) {
+  const unfold = page.getByRole('button', { name: 'Unfold table & actions' })
+  if (await unfold.isVisible()) await unfold.press('Enter')
+  await expect(page.getByRole('region', { name: 'Layer actions & rules' })).toBeVisible()
+}
+
 async function waitForPersistedDraft(page: Page) {
   await expect.poll(() => readDraftCount(page)).toBeGreaterThan(0)
 }
@@ -167,6 +173,7 @@ test.describe('local adapter smoke', () => {
     await expect(layer0Row).toBeVisible()
     await expect(key.locator('.keycap')).not.toContainText(hostGlyph)
 
+    await expandLayers(page)
     const addLanguage = page.getByRole('button', { name: 'Computer language' })
     await expect(addLanguage).toBeVisible()
     await addLanguage.click()
@@ -193,7 +200,7 @@ test.describe('local adapter smoke', () => {
     await expect(catalog).toBeVisible()
     await expect(greekShelf).toHaveAttribute('data-open', 'true')
 
-    await expect(page.getByRole('status')).toContainText('Created copy')
+    await expect(page.getByRole('status').filter({ hasText: 'Created copy' })).toBeVisible()
     await expect(key.locator('.keycap')).toContainText(hostGlyph)
 
     await page.reload()

@@ -30,6 +30,12 @@ async function loadClipboard(page: Page, source: string) {
   await expect(picker).toBeHidden()
 }
 
+async function expandLayers(page: Page) {
+  const unfold = page.getByRole('button', { name: 'Unfold table & actions' })
+  if (await unfold.isVisible()) await unfold.press('Enter')
+  await expect(page.getByRole('region', { name: 'Layer actions & rules' })).toBeVisible()
+}
+
 async function copyKeymap(page: Page) {
   await page.getByRole('button', { name: 'Copy .keymap', exact: true }).click()
   const exported = page.getByRole('dialog', { name: 'Exported keymap' })
@@ -166,7 +172,7 @@ for (const source of ['Start', 'Clipboard']) {
     await panel.getByLabel('Child 1 binding', { exact: true }).fill('&mo 1')
     await action('Preview changes'); await action('Apply changes'); await action('Close')
 
-    await page.getByRole('button', { name: /^Show host legend / }).first().focus()
+    await expandLayers(page)
     const names = await page.locator('#host-legend-layers .layer-name').allTextContents()
     expect(names.length).toBeGreaterThan(1)
     await page.getByRole('button', { name: `Duplicate layer ${names[1]} (1)`, exact: true }).click()
@@ -177,7 +183,7 @@ for (const source of ['Start', 'Clipboard']) {
     await page.getByRole('button', { name: 'Apply layer move' }).click()
     await expect(page.locator('#host-legend-layers .layer-name')).toHaveText([names[0], copiedName, ...names.slice(1)])
     await page.getByRole('button', { name: 'Undo', exact: true }).click()
-    await page.getByRole('button', { name: /^Show host legend / }).first().focus()
+    await expandLayers(page)
     await expect(page.locator('#host-legend-layers .layer-name')).toHaveText([...names, copiedName])
     await page.getByRole('button', { name: 'Redo', exact: true }).click()
     await page.getByRole('button', { name: 'Behaviors', exact: true }).click()
