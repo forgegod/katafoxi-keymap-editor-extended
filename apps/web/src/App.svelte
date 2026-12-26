@@ -427,29 +427,6 @@
 
           {#if editor.draftKeymap}
             <HostLegendView />
-            <div class="chrome-group chrome-host" role="group" aria-label="What the OS types">
-              <HostPipeline />
-              {#if editor.source === 'github' && editor._omitHostKeymapSnapshotOnCommit && editor.hasLocalHostRecovery}
-                <Button variant="danger" disabled={editor.hostRecoveryBusy || editor.saving} onclick={() => void editor.discardLocalHostEdits()}>
-                  Discard local host edits
-                </Button>
-              {:else if editor.source === 'github' && !editor._omitHostKeymapSnapshotOnCommit && editor.isHostRepoDirty}
-                <Button
-                  variant="danger"
-                  title="Revert the host layout to the GitHub repository baseline (or default system English if none is committed)"
-                  disabled={editor.hostRecoveryBusy || editor.saving}
-                  onclick={() => {
-                    const ok = window.confirm(
-                      'Discard unpublished host layout changes and revert to the GitHub repository baseline (or default system English if no host snapshot is committed)?\n\nFirmware edits and remote GitHub files are unchanged.'
-                    )
-                    if (!ok) return
-                    void editor.discardHostRepoChanges()
-                  }}
-                >
-                  Discard host changes
-                </Button>
-              {/if}
-            </div>
           {/if}
         </div>
 
@@ -491,7 +468,30 @@
       </div>
 
       {#if editor.draftKeymap}
-        <div class="chrome-tools" aria-label="Legend tools">
+        <div class="chrome-tools" role="region" aria-label="Legend tools">
+          <div class="chrome-group chrome-host" role="group" aria-label="What the OS types">
+            <HostPipeline />
+            {#if editor.source === 'github' && editor._omitHostKeymapSnapshotOnCommit && editor.hasLocalHostRecovery}
+              <Button variant="danger" disabled={editor.hostRecoveryBusy || editor.saving} onclick={() => void editor.discardLocalHostEdits()}>
+                Discard local host edits
+              </Button>
+            {:else if editor.source === 'github' && !editor._omitHostKeymapSnapshotOnCommit && editor.isHostRepoDirty}
+              <Button
+                variant="danger"
+                title="Revert the host layout to the GitHub repository baseline (or default system English if none is committed)"
+                disabled={editor.hostRecoveryBusy || editor.saving}
+                onclick={() => {
+                  const ok = window.confirm(
+                    'Discard unpublished host layout changes and revert to the GitHub repository baseline (or default system English if no host snapshot is committed)?\n\nFirmware edits and remote GitHub files are unchanged.'
+                  )
+                  if (!ok) return
+                  void editor.discardHostRepoChanges()
+                }}
+              >
+                Discard host changes
+              </Button>
+            {/if}
+          </div>
           <div class="host-legend-wrap">
             <HostLegendPicker forceOpen={tourExpandLegend} />
             <HostBasicGaps />
@@ -636,8 +636,7 @@
       column-gap: 4px;
     }
 
-    .chrome-lane :global(.legend-view),
-    .chrome-host {
+    .chrome-lane :global(.legend-view) {
       padding-inline-start: 6px;
       border-inline-start: 1px solid var(--border-soft);
     }
@@ -692,7 +691,19 @@
   }
 
   .chrome-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px 12px;
     min-width: 0;
+    padding: 4px 8px;
+    background: var(--surface);
+    border: 1px solid var(--border-soft);
+    border-radius: 10px;
+  }
+
+  .chrome-host {
+    flex: 0 1 30rem;
   }
 
   .chrome-group {
@@ -748,6 +759,13 @@
     background: var(--stage-bg);
   }
 
+  @media (min-width: 75rem) {
+    /* Let long layer tables scroll in .app-top before the board gets too short. */
+    .board-stack {
+      min-height: min(20rem, 45dvh);
+    }
+  }
+
   .board-stack :global(.keyboard-root) {
     min-width: 0;
     min-height: 0;
@@ -767,6 +785,7 @@
   }
 
   .host-legend-wrap {
+    flex: 1 1 36rem;
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;

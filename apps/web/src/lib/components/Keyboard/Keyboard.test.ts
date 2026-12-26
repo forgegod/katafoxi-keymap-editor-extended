@@ -59,12 +59,12 @@ function layerItem(root: ParentNode, index: number) {
 }
 
 function renameField(root: ParentNode) {
-  return root.querySelector('.layer-actions .action-form input')
+  return root.querySelector('.legend-table .action-form input')
 }
 
 function startRename(root: ParentNode) {
   unfoldLayerDetails(root)
-  const trigger = clickButton(root, '.layer-actions button[aria-label="Rename layer Base (0)"]')
+  const trigger = clickButton(root, '.legend-table button[aria-label="Rename layer Base (0)"]')
   const input = renameField(root)
   if (!(input instanceof HTMLInputElement)) {
     throw new Error('rename field did not appear')
@@ -371,7 +371,7 @@ describe('Keyboard layers', () => {
     expect(highlightedLayers()).toEqual([0, 1])
     expectStableDock()
 
-    clickButton(target, 'button[aria-label="Show Raise"]')
+    clickButton(target, 'button[aria-label="Show L1 Raise"]')
     expect(expectedLayers()).toEqual([0])
     expect(shownLayers()).toEqual(expectedLayers())
   })
@@ -379,7 +379,7 @@ describe('Keyboard layers', () => {
   it('adds a transparent Layer #2 when Add Layer is clicked', () => {
     const harness = open()
     unfoldLayerDetails(target)
-    clickButton(target, '.layer-actions .add-layer')
+    clickButton(target, '.layer-action-footer .add-layer')
 
     const keymap = harness.getKeymap()
     expect(keymap.layers).toHaveLength(3)
@@ -443,7 +443,7 @@ describe('Keyboard layers', () => {
     expect(renameField(target)).toBeNull()
     expect(harness.getKeymap().layer_names).toEqual(['Lower', 'Raise'])
     expect(harness.getUpdateCount()).toBe(1)
-    expect(layerItem(target, 0).querySelector('th')?.textContent?.trim()).toBe('Lower')
+    expect(layerItem(target, 0).querySelector('th')?.textContent?.trim()).toBe('L0 Lower')
     expect(trigger.getAttribute('aria-label')).toBe('Rename layer Lower (0)')
     expect(document.activeElement).toBe(trigger)
   })
@@ -492,11 +492,11 @@ describe('Keyboard layers', () => {
     const harness = open()
 
     unfoldLayerDetails(target)
-    clickButton(target, '.layer-actions button[aria-label="Delete layer Base"]')
+    clickButton(target, '.legend-table button[aria-label="Delete layer Base (0)"]')
 
     const dialog = target.querySelector('[role=alertdialog][aria-label="Delete layer"]')
     expect(dialog).toBeInstanceOf(HTMLElement)
-    expect(dialog?.textContent).toContain('Delete layer Base?')
+    expect(dialog?.textContent).toContain('Delete layer Base (0)?')
 
     clickButton(target, '.cancel-delete')
 
@@ -510,7 +510,7 @@ describe('Keyboard layers', () => {
     const harness = open()
 
     unfoldLayerDetails(target)
-    clickButton(target, '.layer-actions button[aria-label="Delete layer Raise"]')
+    clickButton(target, '.legend-table button[aria-label="Delete layer Raise (1)"]')
     clickButton(target, '.confirm-delete')
 
     expect(target.querySelector('[role=alertdialog]')).toBeNull()
@@ -539,7 +539,7 @@ describe('Keyboard layers', () => {
     flushSync()
 
     unfoldLayerDetails(target)
-    clickButton(target, '.layer-actions button[aria-label="Delete layer Raise"]')
+    clickButton(target, '.legend-table button[aria-label="Delete layer Raise (1)"]')
     clickButton(target, '.confirm-delete')
 
     expect(document.querySelector('[role="dialog"][aria-label="Edit key"]')).toBeNull()
@@ -645,7 +645,7 @@ describe('Keyboard layers', () => {
     open()
 
     unfoldLayerDetails(target)
-    clickButton(target, '.layer-actions button[aria-label="Delete layer Base"]')
+    clickButton(target, '.legend-table button[aria-label="Delete layer Base (0)"]')
     clickButton(target, '.confirm-delete')
 
     expect(target.querySelector('[role=alertdialog]')).toBeNull()

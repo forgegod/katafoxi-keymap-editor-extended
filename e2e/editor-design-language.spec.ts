@@ -244,10 +244,10 @@ for (const theme of ['light', 'dark'] as const) {
         await install.evaluate(element => element.classList.add('ready'))
         await checkButtonContrast(page, install, 'softReady', ratios)
 
-        const unfold = page.getByRole('button', { name: 'Unfold table & actions' })
+        const unfold = page.getByRole('button', { name: 'Expand table & rules' })
         if (await unfold.isVisible()) await unfold.press('Enter')
         await checkButtonContrast(page, page.getByRole('button', { name: 'Add Layer', exact: true }), 'accentOutline', ratios)
-        await page.getByRole('button', { name: 'Fold table & actions' }).press('Enter')
+        await page.getByRole('button', { name: 'Collapse table & rules' }).press('Enter')
 
         const macros = page.getByRole('button', { name: 'Macros', exact: true })
         await checkButtonContrast(page, macros, 'outline', ratios)

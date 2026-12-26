@@ -31,9 +31,9 @@ async function loadClipboard(page: Page, source: string) {
 }
 
 async function expandLayers(page: Page) {
-  const unfold = page.getByRole('button', { name: 'Unfold table & actions' })
+  const unfold = page.getByRole('button', { name: 'Expand table & rules' })
   if (await unfold.isVisible()) await unfold.press('Enter')
-  await expect(page.getByRole('region', { name: 'Layer actions & rules' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Layer table' })).toBeVisible()
 }
 
 async function copyKeymap(page: Page) {
@@ -178,9 +178,8 @@ for (const source of ['Start', 'Clipboard']) {
     await page.getByRole('button', { name: `Duplicate layer ${names[1]} (1)`, exact: true }).click()
     const copiedName = `${names[1]} copy`
     await expect(page.locator('#host-legend-layers .layer-name')).toHaveText([...names, copiedName])
-    await page.getByRole('button', { name: `Move layer ${copiedName} (${names.length})`, exact: true }).click()
-    await page.getByRole('combobox', { name: 'New layer position' }).selectOption('1')
-    await page.getByRole('button', { name: 'Apply layer move' }).click()
+    const grips = page.locator('#host-legend-layers .drag-handle')
+    await grips.last().dragTo(grips.nth(1))
     await expect(page.locator('#host-legend-layers .layer-name')).toHaveText([names[0], copiedName, ...names.slice(1)])
     await page.getByRole('button', { name: 'Undo', exact: true }).click()
     await expandLayers(page)

@@ -44,9 +44,9 @@ async function openLocalEditor(page: Page) {
 }
 
 async function expandLayers(page: Page) {
-  const unfold = page.getByRole('button', { name: 'Unfold table & actions' })
+  const unfold = page.getByRole('button', { name: 'Expand table & rules' })
   if (await unfold.isVisible()) await unfold.press('Enter')
-  await expect(page.getByRole('region', { name: 'Layer actions & rules' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Layer table' })).toBeVisible()
 }
 
 async function waitForPersistedDraft(page: Page) {

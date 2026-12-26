@@ -3,6 +3,7 @@ import {
   encodeKlc,
   hostLayout,
   hostLayoutToKeylayout,
+  parseKeyBinding,
   type HostLegendView,
   type KeyBindingNode,
   type ParsedKeymap
@@ -91,17 +92,17 @@ describe('HostLegendPicker', () => {
     await open(keymapOf(['Base', 'Raise']))
     const table = () => target.querySelector<HTMLTableElement>('.legend-scroll table')!
     const headers = () => [...table().querySelectorAll('thead tr:first-child th')]
-    expect(headers().map(header => header.getAttribute('scope'))).toEqual(['colgroup', 'colgroup'])
+    expect(headers().map(header => header.getAttribute('scope'))).toEqual(['colgroup', 'colgroup', 'colgroup'])
     expect(headers()[1].getAttribute('colspan')).toBe('4')
     expect(headers()[0].textContent).toMatch(/Firmware \(\.keymap\)\s+HID keycodes/)
-    expect(headers()[1].textContent).toMatch(/OS keyboard layout\s+Preview & edit · .keymap and OS settings unchanged/)
+    expect(headers()[1].textContent).toMatch(/OS keyboard layout · Sample key: E\s+Preview & edit · .keymap and OS settings unchanged/)
     const cue = () => target.querySelector('.layer-details > .layout-cue')?.textContent
     expect(cue()).toContain('Select the same language in your OS keyboard settings.')
 
     await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
     flushSync()
     expect(headers()[1].getAttribute('colspan')).toBe('7')
-    expect(table().querySelectorAll('thead tr:last-child th')).toHaveLength(8)
+    expect(table().querySelectorAll('thead tr:last-child th')).toHaveLength(9)
 
     const firmwareBefore = editor.draftKeymap
     await editor.setHostKeyLevel('de', 'E', 0, '€')
@@ -132,29 +133,16 @@ describe('HostLegendPicker', () => {
     expect(target.querySelector('.layer-details > .layout-cue')?.textContent).toContain(cue)
   })
 
-  it.each([
-    { listHeight: 136, reveal: 'list', block: 'nearest' },
-    { listHeight: 420, reveal: 'button', block: 'center' }
-  ])('reveals the $reveal after duplication and keeps focus on Duplicate', async ({ listHeight, reveal, block }) => {
-    await editor.selectKeyboard({
-      source: 'demo',
-      layout: [{ x: 0, y: 0, row: 0, col: 0 }],
-      keymap: keymapOf(['Base', 'Lower', 'Raise', 'Adjust'])
-    })
-    view = mount(HostLegendPicker, { target, props: { forceOpen: true } })
+  it('places both add controls directly under the table and keeps an empty live region mounted', async () => {
+    await open(keymapOf(['Base', 'Lower', 'Raise']))
+    const footer = strip().querySelector('.legend-table + .layer-action-footer')!
+    expect(footer.querySelector('.add-layer + .add-when.ui-btn')?.getAttribute('data-variant')).toBe('accentOutline')
+    const status = strip().querySelector('[role="status"][aria-live="polite"]')
+    expect(status?.textContent).toBe('')
+    strip().querySelector<HTMLButtonElement>('[data-layer-action="duplicate"]')!.click()
     flushSync()
-    const list = strip().querySelector<HTMLElement>('.action-list')!
-    const duplicate = list.querySelector<HTMLButtonElement>('[aria-label="Duplicate layer Lower (1)"]')!
-    // happy-dom has no layout. Model the narrow .app-top with single-line or wrapped rows.
-    target.classList.add('app-top')
-    Object.defineProperty(target, 'clientHeight', { value: 333 })
-    Object.defineProperty(list, 'clientHeight', { value: listHeight })
-    const scroll = vi.spyOn(reveal === 'list' ? list : duplicate, 'scrollIntoView')
-    duplicate.focus()
-    duplicate.click()
-    await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith({ block, inline: 'nearest' }))
-    expect(panelRows()).toHaveLength(5)
-    expect(document.activeElement).toBe(duplicate)
+    expect(strip().querySelector('[role="status"]')).toBe(status)
+    expect(status?.textContent).toBeTruthy()
   })
 
   it('guards layer operations while a layer name is staged', async () => {
@@ -171,7 +159,7 @@ describe('HostLegendPicker', () => {
   it('guards pending deletion and conditional drafts independently', async () => {
     await open(keymapOf(['Base', 'Lower', 'Raise']))
     const region = strip()
-    target.querySelector('[aria-label="Delete layer Lower"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    target.querySelector('[aria-label="Delete layer Lower (1)"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     flushSync()
     expect(editor.layerOperationBlocker()).toMatch(/layer deletion/)
     region.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
@@ -185,12 +173,36 @@ describe('HostLegendPicker', () => {
     expect(editor.layerOperationBlocker()).toBeNull()
   })
 
-  it('hides firmware layers and shows every language while languages are stacked', async () => {
+  it.each(['Cancel', 'Escape'])('returns keyboard focus to Add conditional layer on %s', async method => {
+    await open(keymapOf(['Base', 'Lower', 'Raise']))
+    const trigger = () => target.querySelector<HTMLButtonElement>('.add-when')!
+    trigger().focus()
+    trigger().click()
+    flushSync()
+    const group = target.querySelector('[role="group"][aria-label="Conditional layers"]')!
+    const firstHold = group.querySelector<HTMLButtonElement>('[aria-label="Hold Base"]')!
+    await vi.waitFor(() => expect(document.activeElement).toBe(firstHold))
+    if (method === 'Escape') {
+      firstHold.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    } else {
+      group.querySelector<HTMLButtonElement>('.when-cancel')!.click()
+    }
+    flushSync()
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger()))
+    expect(editor.layerOperationBlocker()).toBeNull()
+  })
+
+  it('keeps all firmware layers manageable while languages are stacked', async () => {
     await open(keymapOf(['default', 'raise', 'adjust']))
     editor.hostLegend = addHostLanguage(addHostLanguage(editor.hostLegend, 'ru'), 'uk')
     editor.multilangView = true
     flushSync()
-    expect(panelRows().map(row => row.querySelector('th')?.textContent?.trim())).toEqual(['default'])
+    expect(panelRows().map(row => row.querySelector('.layer-name')?.textContent)).toEqual(['default', 'raise', 'adjust'])
+    expect(panelRows()[1].querySelector('th')?.getAttribute('aria-label')).toContain('L1 raise, hidden on keycaps in Stack mode')
+    for (const row of panelRows()) expect(row.querySelectorAll('.row-actions button')).toHaveLength(5)
+    panelRows()[2].querySelector<HTMLButtonElement>('[data-layer-action="rename"]')!.click()
+    flushSync()
+    expect(strip().querySelector('.rename-row input')).toHaveProperty('value', 'adjust')
     const russian = target.querySelector('.legend-panel [aria-label="Russian stays on the key while languages are stacked"]')
     expect(russian).toHaveProperty('disabled', true)
     const text = (panelRows()[0]?.textContent ?? '').replace(/\s+/g, '')
@@ -206,6 +218,12 @@ describe('HostLegendPicker', () => {
     expect(detailsButton().getAttribute('aria-expanded')).toBe('false')
     expect([...strip().querySelectorAll('.switch-name')].map(el => el.textContent)).toEqual(names)
     const switches = [...strip().querySelectorAll<HTMLButtonElement>('.layer-switch')]
+    expect(detailsButton().textContent?.trim()).toBe('Table & rules')
+    expect(detailsButton().getAttribute('aria-label')).toBe('Expand table & rules')
+    expect(detailsButton().querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
+    expect(detailsButton().parentElement?.lastElementChild).toBe(detailsButton())
+    expect(switches.map(button => button.querySelector('.layer-index')?.textContent)).toEqual(names)
+    expect(strip().querySelector('.switch-state')).toBeNull()
     expect(switches.every(button => button.hasAttribute('aria-pressed'))).toBe(true)
     switches[8]!.focus()
     switches[8]!.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
@@ -221,7 +239,9 @@ describe('HostLegendPicker', () => {
     expect(detailsButton().getAttribute('aria-expanded')).toBe('true')
     expect(panelRows().map(row => row.querySelector('.layer-name')?.textContent?.trim())).toEqual(names)
     expect(strip().querySelector('.remember')).toBeInstanceOf(HTMLButtonElement)
-    expect(strip().querySelector('table .layer-actions')).toBeNull()
+    expect(detailsButton().getAttribute('aria-label')).toBe('Collapse table & rules')
+    expect(panelRows().map(row => row.querySelector('th strong')?.textContent)).toEqual(names)
+    expect(strip().querySelector('.action-list, .layer-actions')).toBeNull()
     strip().dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }))
     strip().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     flushSync()
@@ -248,37 +268,79 @@ describe('HostLegendPicker', () => {
     flushSync()
     // Sample key is E (not A); row cells show composed host glyphs for that key.
     const basePair = panelRows()[0]?.querySelector('td')?.textContent?.trim()
-    expect(basePair).toBeTruthy()
-    expect(basePair).not.toMatch(/^A$/i)
+    expect(basePair).toBe('eE')
+    expect(strip().querySelector('thead')?.textContent).toContain('Sample key: E')
+  })
+
+  it('names the first letter fallback and distinguishes firmware and Unicode samples from missing levels', async () => {
+    const keymap = keymapOf(['Base', 'Nav', 'Unicode', 'Hold'], [kp('F1'), kp('A')])
+    keymap.layers[1][1] = { value: '&mo', params: [{ value: 2, params: [] }] }
+    keymap.layers[2][1] = { value: '&uc', params: [{ value: '0x41', params: [] }] }
+    keymap.layers[3][1] = { value: '&lt', params: [{ value: 1, params: [] }, { value: 'E', params: [] }] }
+    await open(keymap)
+    expect(strip().querySelector('thead')?.textContent).toContain('Sample key: A')
+    const rows = panelRows()
+    expect(rows[0].querySelector('.alt')?.textContent?.trim()).toBe('')
+    for (const row of rows.slice(1, 3)) {
+      expect(row.querySelector('td [aria-label="Not OS-mapped"]')?.textContent).toBe('—')
+    }
+    expect(rows[3].querySelector('td')?.textContent?.trim()).toBe('eE')
+  })
+
+  it.each([
+    ['&kp HASH', 'No sample glyph for this key'],
+    ['&kp LS(E)', 'No sample glyph for this key'],
+    ['&kp SPACE', 'No sample glyph for this key'],
+    ['&kp LSHIFT', 'No sample glyph for this key'],
+    ['&kp F1', 'No sample glyph for this key'],
+    ['&mt LCTRL F1', 'No sample glyph for this key'],
+    ['&trans', 'Transparent, inherits lower layer'],
+    ['&bt BT_CLR', 'Not OS-mapped'],
+    ['&none', 'Not OS-mapped']
+  ])('explains why %s has no sample glyph', async (binding, reason) => {
+    const keymap = keymapOf(['Base', 'Other'])
+    keymap.layers[1][0] = parseKeyBinding(binding)
+    await open(keymap)
+    const marker = panelRows()[1].querySelector('td [role="img"]')
+    expect(marker?.textContent).toBe('—')
+    expect(marker?.getAttribute('aria-label')).toBe(reason)
+    expect(marker?.getAttribute('title')).toBe(reason)
+  })
+
+  it('preserves nested keycode arguments in the sample header', async () => {
+    await open(keymapOf(['Base'], [parseKeyBinding('&kp LS(E)')]))
+    expect(strip().querySelector('thead')?.textContent).toContain('Sample key: &kp LS(E)')
   })
 
   it('toggles layer0 to a raw ZMK row instead of hiding it', async () => {
     await open(keymapOf(['default', 'raise']), { unfolded: false })
     const shownBefore = editor.layerView.shown
-    const eye = target.querySelector('.legend-panel [aria-label="Show host legend default"]')
+    const eye = target.querySelector('.legend-panel [aria-label="Show host legend L0 default"]')
     if (!(eye instanceof HTMLButtonElement)) throw new Error('missing layer0 eye')
     expect(eye.getAttribute('aria-pressed')).toBe('true')
     eye.click()
     flushSync()
+    expect(eye.querySelectorAll('svg path')).toHaveLength(2)
     expect(editor.layerView.layer0Raw).toBe(true)
     expect(editor.layerView.shown).toEqual(shownBefore)
     expect(eye.getAttribute('aria-pressed')).toBe('false')
     eye.click()
     flushSync()
+    expect(eye.querySelectorAll('svg path')).toHaveLength(1)
     expect(editor.layerView.layer0Raw).toBe(false)
     expect(eye.getAttribute('aria-pressed')).toBe('true')
   })
 
   it('toggles visibility through toggleShownLayer while folded', async () => {
     await open(keymapOf(['default', 'raise']), { unfolded: false })
-    const eye = target.querySelector('.legend-panel [aria-label="Show raise"]')
+    const eye = target.querySelector('.legend-panel [aria-label="Show L1 raise"]')
     if (!(eye instanceof HTMLButtonElement)) throw new Error('missing raise eye')
     eye.click()
     flushSync()
     expect(editor.layerView.shown).toEqual([0, 2, 3])
   })
 
-  it('adds a transparent Layer #2 from the companion panel', async () => {
+  it('adds a transparent Layer #2 from the table footer', async () => {
     await open(keymapOf(['default', 'raise']), { unfolded: false })
     expect(target.querySelector('.legend-panel .add-layer')).toBeNull()
     detailsButton().click()
@@ -293,7 +355,7 @@ describe('HostLegendPicker', () => {
     expect(editor.draftKeymap?.layers[2]).toEqual([{ value: '&trans', params: [] }])
   })
 
-  it('shows a conditional layer on the then-layer row and adds one from the companion panel', async () => {
+  it('shows a conditional layer on the then-layer row and adds one from the table footer', async () => {
     await open({
       ...keymapOf(['Base', 'Lower', 'Raise', 'Adjust']),
       conditionalLayers: [
@@ -338,6 +400,7 @@ describe('HostLegendPicker', () => {
     ) {
       throw new Error('missing conditional-layer chips')
     }
+    await vi.waitFor(() => expect(document.activeElement).toBe(holdBase))
     holdBase.click()
     holdLower.click()
     showRaise.click()
@@ -348,6 +411,7 @@ describe('HostLegendPicker', () => {
     if (!(commit instanceof HTMLButtonElement)) throw new Error('missing Add')
     commit.click()
     flushSync()
+    await vi.waitFor(() => expect(document.activeElement).toBe(target.querySelector('.add-when')))
     expect(editor.draftKeymap?.conditionalLayers?.map(rule => rule.id)).toEqual([
       'when_lower_raise',
       'when_base_lower'
@@ -371,7 +435,7 @@ describe('HostLegendPicker', () => {
         { id: 'when_lower_raise', ifLayers: [1, 2], thenLayer: 3 }
       ]
     })
-    const remove = target.querySelector('.legend-panel [aria-label="Delete layer Adjust"]')
+    const remove = target.querySelector('.legend-panel [aria-label="Delete layer Adjust (3)"]')
     if (!(remove instanceof HTMLButtonElement)) throw new Error('missing delete')
     remove.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     flushSync()
@@ -386,7 +450,7 @@ describe('HostLegendPicker', () => {
   it('focuses Delete in the alertdialog and cancels on Escape', async () => {
     await open(keymapOf(['Base', 'Lower']))
     const region = strip()
-    const remove = target.querySelector('.legend-panel [aria-label="Delete layer Lower"]')
+    const remove = target.querySelector('.legend-panel [aria-label="Delete layer Lower (1)"]')
     if (!(remove instanceof HTMLButtonElement)) throw new Error('missing delete')
     remove.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     flushSync()
@@ -719,6 +783,8 @@ describe('HostLegendPicker', () => {
       rename.click()
       flushSync()
       const input = strip().querySelector<HTMLInputElement>('.action-form input')!
+      expect(input.closest('td')?.colSpan).toBe(6)
+      expect(input.closest('tr')?.previousElementSibling).toBe(rename.closest('tr'))
       expect(input.labels?.[0]?.textContent?.trim()).toBe('Layer name')
       expect(document.activeElement).toBe(input)
       input.value = 'Lower'

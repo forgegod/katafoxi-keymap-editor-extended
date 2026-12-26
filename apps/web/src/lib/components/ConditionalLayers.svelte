@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import {
     CONDITIONAL_LAYER_MIN_IF,
     conditionalLayerCoverWarning,
@@ -6,6 +7,7 @@
     conditionalLayersMatch,
     nextConditionalLayerId
   } from '@keymap-editor/keymap-core'
+  import Button from './Common/Button.svelte'
   import { editor } from '../editor.svelte.js'
 
   interface Props {
@@ -15,6 +17,8 @@
 
   let { editing = $bindable(false) }: Props = $props()
 
+  const addButtonId = $props.id()
+  let draftEl = $state<HTMLDivElement>()
   let drafting = $state(false)
   let held = $state<number[]>([])
   let shown = $state<number | null>(null)
@@ -39,7 +43,7 @@
     drafting = false
   })
 
-  function start(event: MouseEvent) {
+  async function start(event: MouseEvent) {
     event.preventDefault()
     event.stopPropagation()
     held = []
@@ -47,12 +51,16 @@
     notice = null
     drafting = true
     editing = true
+    await tick()
+    draftEl?.querySelector<HTMLButtonElement>('.when-chip')?.focus()
   }
 
-  function cancel() {
+  async function closeDraft() {
     drafting = false
     notice = null
     editing = false
+    await tick()
+    document.getElementById(addButtonId)?.focus()
   }
 
   function toggleHeld(index: number) {
@@ -79,7 +87,7 @@
       ...rules,
       { id, ifLayers: [...held], thenLayer: shown }
     ])
-    cancel()
+    void closeDraft()
   }
 
   function remove(id: string) {
@@ -90,13 +98,22 @@
     if (event.key !== 'Escape' || !drafting) return
     event.preventDefault()
     event.stopPropagation()
-    cancel()
+    void closeDraft()
   }
 </script>
 
-{#if rules.length > 0 || canAdd}
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="when-block" aria-label="Conditional layers" onkeydown={onKeydown}>
+{#if canAdd && !drafting}
+  <Button
+    id={addButtonId}
+    class="add-when"
+    variant="accentOutline"
+    title="Hold two or more layers, then choose the layer that appears."
+    onclick={start}
+  >Add conditional layer</Button>
+{/if}
+{#if rules.length > 0 || drafting}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape bubbles from the rule controls.) -->
+  <div class="when-block" role="group" aria-label="Conditional layers" onkeydown={onKeydown}>
     {#each rules as rule (rule.id)}
       {@const sentence = conditionalLayerSentence(rule, names)}
       {@const warning = conditionalLayerCoverWarning(rule)}
@@ -118,15 +135,13 @@
       <p class="when-hint">
         Hold two or more layers. The one marked Show appears while they are all held.
       </p>
-      <div class="when-draft">
-        <span class="when-kicker" style:grid-row="1" style:grid-column="1">Hold</span>
+      <div class="when-draft" bind:this={draftEl}>
+        <span class="when-kicker">Hold</span>
         {#each names as name, index (index)}
           <button
             type="button"
             class="when-chip"
             class:on={held.includes(index)}
-            style:grid-row="1"
-            style:grid-column={index + 2}
             aria-pressed={held.includes(index)}
             aria-label={`Hold ${name}`}
             onclick={() => toggleHeld(index)}
@@ -134,14 +149,12 @@
             {name}
           </button>
         {/each}
-        <span class="when-kicker" style:grid-row="2" style:grid-column="1">→ shows</span>
+        <span class="when-kicker">→ shows</span>
         {#each names as name, index (index)}
           <button
             type="button"
             class="when-chip then"
             class:on={shown === index}
-            style:grid-row="2"
-            style:grid-column={index + 2}
             disabled={held.includes(index)}
             aria-pressed={shown === index}
             aria-label={`Show ${name}`}
@@ -153,8 +166,6 @@
         <button
           type="button"
           class="when-commit"
-          style:grid-row="2"
-          style:grid-column={names.length + 2}
           disabled={!canCommit}
           title={addTitle}
           onclick={commit}
@@ -164,9 +175,7 @@
         <button
           type="button"
           class="when-cancel"
-          style:grid-row="2"
-          style:grid-column={names.length + 3}
-          onclick={cancel}
+          onclick={closeDraft}
         >
           Cancel
         </button>
@@ -179,15 +188,6 @@
       {#if notice}
         <p class="when-note" role="status">{notice}</p>
       {/if}
-    {:else if canAdd}
-      <button
-        type="button"
-        class="add-when"
-        title="Hold two or more layers, then choose the layer that appears."
-        onclick={start}
-      >
-        Add conditional layer
-      </button>
     {/if}
   </div>
 {/if}
@@ -195,11 +195,12 @@
 <style>
   .when-block {
     display: flex;
-    flex-direction: column;
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: 4px;
-    width: 100%;
-    padding: 2px 0 4px;
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
     white-space: normal;
     font-size: var(--font-sm);
     font-weight: 400;
@@ -221,11 +222,11 @@
   }
 
   .when-draft {
-    display: grid;
-    column-gap: 4px;
-    row-gap: 4px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    max-width: 100%;
     align-items: center;
-    justify-items: stretch;
   }
 
   .when-sentence {
@@ -237,7 +238,7 @@
   }
 
   .when-kicker {
-    justify-self: end;
+    flex-basis: 100%;
     color: var(--text-muted);
     white-space: nowrap;
   }
@@ -245,8 +246,9 @@
   .when-chip,
   .when-remove,
   .when-commit,
-  .when-cancel,
-  .add-when {
+  .when-cancel {
+    min-height: 26px;
+    min-width: 26px;
     margin: 0;
     border: 0;
     background: transparent;
@@ -257,20 +259,23 @@
 
   .when-chip {
     padding: 0 6px;
-    border: 1px solid color-mix(in srgb, var(--shade) 28%, transparent);
+    border: 1px solid var(--text-muted);
     border-radius: 999px;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
     text-align: center;
   }
 
   .when-chip:disabled {
-    opacity: 0.35;
+    color: var(--text-muted);
+    border-style: dashed;
     cursor: default;
   }
 
   .when-chip.on {
-    color: var(--accent);
+    color: var(--accent-strong);
     border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
 
   .when-chip.then.on {
@@ -278,37 +283,34 @@
     background: color-mix(in srgb, var(--accent) 18%, transparent);
   }
 
-  .add-when,
-  .when-commit {
-    padding: 1px 0;
-    color: var(--accent);
-  }
-
-  .add-when {
-    display: block;
-    width: 100%;
-    text-align: left;
-  }
-
-  .add-when:hover,
-  .when-commit:hover:not(:disabled) {
-    text-decoration: underline;
+  .when-commit,
+  .when-cancel {
+    padding: 2px 6px;
+    color: var(--text);
+    border: 1px solid var(--text-muted);
+    border-radius: 6px;
   }
 
   .when-commit:disabled {
-    color: var(--text-disabled);
+    color: var(--text-muted);
+    border-style: dashed;
     cursor: default;
   }
 
   .when-remove {
-    padding: 0 2px;
-    color: var(--text-disabled);
-    font-size: var(--font-md);
+    padding: 0;
+    color: var(--text-muted);
+    font-size: var(--font-icon);
     line-height: 1;
   }
 
   .when-remove:hover {
-    color: var(--danger);
+    color: var(--danger-ink);
+  }
+
+  button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 
   .when-note {

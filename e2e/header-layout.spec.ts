@@ -6,6 +6,7 @@ const viewports = [
   { width: 412, height: 915 },
   { width: 768, height: 1024 },
   { width: 1024, height: 768 },
+  { width: 1280, height: 720 },
   { width: 1600, height: 1000 }
 ]
 
@@ -25,6 +26,13 @@ for (const viewport of viewports) {
         for (const name of ['Macros', 'Behaviors', 'Displays', 'Undo', 'Redo']) {
           await expect(header.getByRole('button', { name, exact: true })).toBeVisible()
         }
+
+        const tools = header.getByRole('region', { name: 'Legend tools' })
+        const host = tools.getByRole('group', { name: 'What the OS types' })
+        await expect(host.locator('.host-pipeline')).toBeVisible()
+        await expect(host.getByRole('button', { name: /^Install host layout on / })).toHaveCount(3)
+        await expect(host.locator('.legend-view')).toHaveCount(0)
+        await expect(header.locator('.chrome-lane .legend-view')).toBeVisible()
 
         const discardDraft = header.getByRole('button', { name: 'Discard draft', exact: true })
         if (draft === 'dirty') {

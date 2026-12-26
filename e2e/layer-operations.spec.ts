@@ -51,9 +51,9 @@ async function loadClipboard(page: Page, source = SOURCE) {
 }
 
 async function expandLayers(page: Page) {
-  const unfold = page.getByRole('button', { name: 'Unfold table & actions' })
+  const unfold = page.getByRole('button', { name: 'Expand table & rules' })
   if (await unfold.isVisible()) await unfold.press('Enter')
-  await expect(page.getByRole('region', { name: 'Layer actions & rules' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Layer table' })).toBeVisible()
 }
 
 async function copySource(page: Page) {
@@ -89,23 +89,17 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 
           await duplicate.press('Enter')
           await expect(duplicate).toBeFocused()
           await expect(page.locator('#host-legend-layers .layer-name')).toHaveText(['Base', 'Lower', 'Raise', 'Adjust', 'Lower copy'])
-          await expect(page.getByRole('button', { name: 'Show Lower copy', exact: true })).toHaveAttribute('aria-pressed', 'false')
+          await expect(page.getByRole('button', { name: 'Show L4 Lower copy', exact: true })).toHaveAttribute('aria-pressed', 'false')
 
-          const move = page.getByRole('button', { name: 'Move layer Lower (1)', exact: true })
+          const down = page.getByRole('button', { name: 'Move down layer Lower (1)', exact: true })
           if (method === 'keyboard') {
-            await move.focus()
-            await move.press('Space')
-            const position = page.getByRole('combobox', { name: 'New layer position' })
-            await expect(position).toBeFocused()
-            await position.press('ArrowDown')
-            await expect(position).toHaveValue('2')
-            await position.press('Tab')
-            await expect(page.getByRole('button', { name: 'Apply layer move' })).toBeFocused()
-            await page.keyboard.press('Enter')
+            await down.press('Space')
+            await expect(page.getByRole('button', { name: 'Move down layer Lower (2)', exact: true })).toBeFocused()
           } else {
-            await move.dragTo(page.getByRole('button', { name: 'Move layer Raise (2)', exact: true }))
+            const handle = page.getByRole('img', { name: 'Drag layer Lower (1)' })
+            await handle.dragTo(page.getByRole('img', { name: 'Drag layer Raise (2)' }))
+            await expect(page.getByRole('img', { name: 'Drag layer Lower (2)' })).toBeFocused()
           }
-          await expect(page.getByRole('button', { name: 'Move layer Lower (2)', exact: true })).toBeFocused()
           await expect(page.locator('#host-legend-layers .layer-name')).toHaveText(['Base', 'Raise', 'Lower', 'Adjust', 'Lower copy'])
           await expect(page.getByRole('region', { name: 'Layer', exact: true }).getByRole('status')).toContainText('Layer priority changed')
           await expect(page.getByRole('button', { name: '&mo 1, layer 0', exact: true })).toBeVisible()
@@ -149,30 +143,24 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 
         })
       }
 
-      test('keyboard cancel, unchanged position and native drag cancellation preserve redo and clean state', async ({ page }) => {
+      test('move boundaries and drag cancellation preserve redo and clean state', async ({ page }) => {
         await loadClipboard(page)
         await expandLayers(page)
-        const move = page.getByRole('button', { name: 'Move layer Lower (1)', exact: true })
-        await move.click()
-        await page.getByRole('combobox', { name: 'New layer position' }).selectOption('2')
-        await page.getByRole('button', { name: 'Apply layer move' }).click()
+        await page.getByRole('button', { name: 'Move up layer Raise (2)' }).press('Enter')
+        const moved = page.getByRole('button', { name: 'Move up layer Raise (1)' })
+        await expect(moved).toBeFocused()
+        await expect(moved).toBeDisabled()
         await page.getByRole('button', { name: 'Undo', exact: true }).click()
         await expandLayers(page)
-        for (const cancel of ['Escape', 'Cancel', 'unchanged']) {
-          await move.focus()
-          await move.press('Enter')
-          if (cancel === 'Escape') {
-            await page.getByRole('combobox', { name: 'New layer position' }).press('ArrowDown')
-            await page.keyboard.press('Escape')
-          } else if (cancel === 'Cancel') {
-            await page.getByRole('button', { name: 'Cancel layer move' }).click()
-          } else {
-            await page.getByRole('button', { name: 'Apply layer move' }).click()
-          }
-          await expect(move).toBeFocused()
+        for (const name of ['Move up layer Base (0)', 'Move down layer Base (0)', 'Move up layer Lower (1)', 'Move down layer Adjust (3)']) {
+          const blocked = page.getByRole('button', { name, exact: true })
+          await expect(blocked).toBeDisabled()
+          await blocked.press('Space')
           await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
           await expect(page.getByRole('button', { name: 'Redo', exact: true })).toBeEnabled()
         }
+        const move = page.getByRole('img', { name: 'Drag layer Lower (1)' })
+        await move.scrollIntoViewIfNeeded()
         const box = await move.boundingBox()
         if (!box) throw new Error('Move control missing')
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -195,12 +183,10 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 
         const status = page.getByRole('region', { name: 'Layer', exact: true }).getByRole('status')
         await page.getByRole('button', { name: 'Duplicate layer Lower (1)', exact: true }).click()
         await expect(status).toContainText('Review the source or definition externally')
-        const move = page.getByRole('button', { name: 'Move layer Lower (1)', exact: true })
-        await move.click()
-        await page.getByRole('combobox', { name: 'New layer position' }).selectOption('2')
-        await page.getByRole('button', { name: 'Apply layer move' }).click()
+        await page.getByRole('button', { name: 'Move down layer Lower (1)', exact: true }).click()
         await expect(status).toContainText('unverified include')
-        const target = page.getByRole('button', { name: 'Move layer Raise (2)', exact: true })
+        const move = page.getByRole('img', { name: 'Drag layer Lower (1)' })
+        const target = page.locator('#host-legend-layers tr[data-layer="2"]')
         // Exercise the refusal at drop without starting Chromium's native drag loop.
         // The successful move and cancellation tests above drive actual pointer drags.
         const dataTransfer = await page.evaluateHandle(() => new DataTransfer())
@@ -220,10 +206,10 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 
         await loadClipboard(page)
         await expandLayers(page)
         const layer = page.getByRole('region', { name: 'Layer', exact: true })
-        const actions = layer.getByRole('region', { name: 'Layer actions & rules' })
+        const actions = layer.getByRole('table', { name: 'Layer table' })
         const rename = actions.getByRole('button', { name: 'Rename layer Lower (1)' })
         const input = actions.getByRole('textbox', { name: 'Layer name' })
-        const tableName = layer.getByRole('rowheader', { name: 'Lower', exact: true })
+        const tableName = layer.getByRole('rowheader', { name: 'L1 Lower', exact: true })
         await expect(tableName.locator('button')).toHaveCount(0)
 
         for (const cancel of ['Escape', 'Cancel']) {
@@ -247,7 +233,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 
         await expect(tableName).toBeVisible()
         await page.getByRole('button', { name: 'Redo', exact: true }).click()
         await expect(renamed).toBeVisible()
-        await expect(layer.getByRole('button', { name: 'Fold table & actions' })).toHaveAttribute('aria-expanded', 'true')
+        await expect(layer.getByRole('button', { name: 'Collapse table & rules' })).toHaveAttribute('aria-expanded', 'true')
       })
     })
   }

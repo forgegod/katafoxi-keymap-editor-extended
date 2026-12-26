@@ -4,6 +4,7 @@
     conditionalLayerHover,
     conditionalLayerRowPeer,
     conditionalLayerWhenTitle,
+    encodeKeyBinding,
     hostLanguagesAvailable,
     hostLegendColumns,
     toggleShownLayer,
@@ -55,20 +56,17 @@
   const renamingIndex = $derived(pendingRename?.index ?? null)
   let editing = $state('')
   let renameTrigger: HTMLButtonElement | null = null
-  let pendingDelete = $state.raw<(LayerDraft & { name: string }) | null>(null)
+  let pendingDelete = $state.raw<(LayerDraft & { label: string }) | null>(null)
   let editingWhen = $state(false)
   let operationMessage = $state('')
-  let pendingMove = $state.raw<LayerDraft | null>(null)
   let draggedMove = $state.raw<LayerDraft | null>(null)
   let dropTarget = $state<number | null>(null)
-  let moveTarget = $state(1)
   let panelEl: HTMLDivElement | undefined = $state()
   let confirmDeleteBtn: HTMLButtonElement | undefined = $state()
   onDestroy(editor.registerLayerOperationGuard(() => {
     if (pendingRename && isCurrentLayerDraft(pendingRename)) return 'layer name'
     if (pendingDelete && isCurrentLayerDraft(pendingDelete)) return 'layer deletion'
     if (editingWhen) return 'conditional rule'
-    if (pendingMove) return 'layer move'
     return null
   }))
   const open = $derived(forceOpen || unfolded)
@@ -86,7 +84,13 @@
       })
     )
   )
-  const visibleRows = $derived(allRows.filter(row => !multilang || row.index === 0))
+  const sampleKey = $derived.by(() => {
+    const binding = allRows[0]?.binding
+    if (!binding) return '—'
+    return binding.value === '&kp' && binding.params.length === 1 && binding.params[0].params.length === 0
+      ? binding.params[0].value
+      : encodeKeyBinding(binding)
+  })
   const showAddColumn = $derived(pickingNew || addable.length > 0)
   const addColumnWidth = $derived(view.columns.length < 2 ? 7.5 : 4.5)
   const hostColumnCount = $derived(
@@ -152,26 +156,16 @@
     node.select()
   }
 
-  async function focusLayerAction(index: number, action: 'duplicate' | 'move', revealList = false) {
+  type MoveAction = 'up' | 'down' | 'drag'
+
+  async function focusLayerAction(index: number, action: 'duplicate' | MoveAction) {
     const currentDocument = editor.draftKeymap
     await tick()
     if (editor.draftKeymap !== currentDocument) return
-    const button = panelEl?.querySelector<HTMLButtonElement>(
-      `[data-action-layer="${index}"] [data-layer-action="${action}"]`
+    const control = panelEl?.querySelector<HTMLElement>(
+      `tr[data-layer="${index}"] [data-layer-action="${action}"]`
     )
-    if (!button) return
-    if (revealList) {
-      // The new table row pushes the actions down. Reveal the drop targets
-      // before pointer-down, keeping the source in view even for long lists.
-      const list = button.closest('.action-list')
-      const port = list?.closest('.app-top')
-      if (list && port && list.clientHeight > port.clientHeight) {
-        button.scrollIntoView({ block: 'center', inline: 'nearest' })
-      } else {
-        list?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      }
-    }
-    button.focus()
+    control?.focus()
   }
 
   function duplicateLayer(index: number) {
@@ -179,42 +173,29 @@
     operationMessage = result.ok
       ? `Appended ${editor.hostLegendLayerNames.at(-1)}. References still target the original layers.`
       : result.error
-    void focusLayerAction(index, 'duplicate', result.ok)
+    void focusLayerAction(index, 'duplicate')
   }
 
-  function startMove(index: number) {
+  function moveLayer(index: number, action: 'up' | 'down') {
     if (index === 0) {
       operationMessage = 'Layer 0 stays fixed. Duplicate it to append a non-default copy.'
       return
     }
-    const blocker = editor.layerOperationBlocker()
-    if (blocker) {
-      operationMessage = blocker
-      return
-    }
-    if (!editor.draftKeymap) return
-    pendingMove = { index, document: editor.draftKeymap }
-    moveTarget = index
-    operationMessage = ''
+    const document = editor.draftKeymap
+    const target = index + (action === 'up' ? -1 : 1)
+    if (!document || target < 1 || target >= document.layers.length) return
+    performMove({ index, document }, target, action)
   }
 
-  function cancelMove(restoreFocus = true) {
-    const index = pendingMove?.index
-    pendingMove = null
-    if (index == null) return
-    operationMessage = 'Layer move cancelled. No changes.'
-    if (restoreFocus) void focusLayerAction(index, 'move')
-  }
-
-  function performMove(move: LayerDraft, target: number) {
+  function performMove(move: LayerDraft, target: number, action: MoveAction) {
     if (editor.draftKeymap !== move.document) {
       operationMessage = 'The document changed. Choose the layer again before moving it.'
-      void focusLayerAction(move.index, 'move')
+      void focusLayerAction(move.index, action)
       return
     }
     if (move.index === 0 || target === 0) {
       operationMessage = 'Layer 0 stays fixed. Choose a nonzero position.'
-      void focusLayerAction(move.index, 'move')
+      void focusLayerAction(move.index, action)
       return
     }
     const order = move.document.layers.map((_, index) => index)
@@ -224,7 +205,7 @@
     operationMessage = !result.ok ? result.error : result.changed
       ? `Moved ${name} to position ${target}. Layer priority changed; reference targets were preserved.`
       : 'Layer position unchanged. No changes.'
-    void focusLayerAction(result.ok ? target : move.index, 'move')
+    void focusLayerAction(result.ok ? target : move.index, action)
   }
 
   function startDrag(event: DragEvent, index: number) {
@@ -237,7 +218,7 @@
     draggedMove = { index, document: editor.draftKeymap }
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', layerNames[index])
-    operationMessage = `Moving ${layerNames[index]}. Drop on a Move control to use its position; Escape cancels.`
+    operationMessage = `Moving ${layerNames[index]}. Drop on a nonzero layer row. Escape cancels.`
   }
 
   function dragOver(event: DragEvent, index: number) {
@@ -253,7 +234,7 @@
     event.preventDefault()
     draggedMove = null
     dropTarget = null
-    performMove(move, index)
+    performMove(move, index, 'drag')
   }
 
   function cancelDrag() {
@@ -262,24 +243,14 @@
     dropTarget = null
     if (!move) return
     operationMessage = 'Layer move cancelled. No changes.'
-    void focusLayerAction(move.index, 'move')
+    void focusLayerAction(move.index, 'drag')
   }
 
-  function applyMove() {
-    const move = pendingMove
-    pendingMove = null
-    if (move) performMove(move, moveTarget)
-  }
-
-  function focusMoveTarget(node: HTMLSelectElement) {
-    node.focus()
-  }
-
-  function startDelete(index: number, name: string) {
+  function startDelete(index: number, label: string) {
     const document = editor.draftKeymap
     if (!document?.layers[index]) return
     cancelRename(false)
-    pendingDelete = { index, name, document }
+    pendingDelete = { index, label, document }
   }
 
   function confirmDelete() {
@@ -313,11 +284,6 @@
       event.stopPropagation()
       return
     }
-    if (pendingMove) {
-      cancelMove()
-      event.stopPropagation()
-      return
-    }
     if (pickingNew || pickingFor) {
       pickingNew = false
       pickingFor = null
@@ -337,7 +303,6 @@
   }
 
   function dismissStripChrome() {
-    cancelMove(false)
     cancelDelete()
     editingWhen = false
   }
@@ -351,14 +316,6 @@
       if (open && detailsEl && scrollport &&
         detailsEl.getBoundingClientRect().bottom > scrollport.getBoundingClientRect().bottom) {
         detailsEl.scrollIntoView({ block: 'start', inline: 'nearest' })
-        const table = detailsEl.querySelector('table')
-        const firstAction = detailsEl.querySelector('.layer-action-row')
-        if (table && firstAction) {
-          const port = scrollport.getBoundingClientRect()
-          const hidden = firstAction.getBoundingClientRect().bottom - port.bottom
-          const roomAboveTable = table.getBoundingClientRect().top - port.top
-          scrollport.scrollTop += Math.max(0, Math.min(hidden + 1, roomAboveTable))
-        }
       }
       return
     }
@@ -381,47 +338,53 @@
   onkeydown={handleKeydown}
 >
   <div class="layer-strip">
-    <span class="lane-label">Layer</span>
-    {#each allRows as row (row.index)}
-      {@const on = row.index === 0 ? !layers.layer0Raw : row.marked}
-      <button
-        type="button"
-        class="layer-switch"
-        data-tour="layer-eye"
-        aria-pressed={on}
-        aria-label={row.index === 0 ? `Show host legend ${row.name}` : `Show ${row.name}`}
-        style={layerToneStyle(row.index)}
-        onclick={() => toggleLayer(row.index)}
-        onmouseenter={() => editor.setLegendHover(conditionalLayerHover(row.index, conditionalRules))}
-        onmouseleave={() => editor.setLegendHover(null)}
-      >
-        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-          <path d="M2.8 12s3.4-6.5 9.2-6.5S21.2 12 21.2 12s-3.4 6.5-9.2 6.5S2.8 12 2.8 12Z" />
-          <circle cx="12" cy="12" r="2.75" />
-          {#if !on}<path d="M3.5 3.5 20.5 20.5" />{/if}
-        </svg>
-        <span class="layer-index" aria-hidden="true">{row.index}</span>
-        <span class="switch-name">{row.name}</span>
-        <span class="switch-state" aria-hidden="true">{on ? 'On' : 'Off'}</span>
-      </button>
-    {/each}
+    <div class="layer-pills">
+      <span class="lane-label">Layer</span>
+      {#each allRows as row (row.index)}
+        {@const on = row.index === 0 ? !layers.layer0Raw : row.marked}
+        <button
+          type="button"
+          class="layer-switch"
+          data-tour="layer-eye"
+          aria-pressed={on}
+          aria-label={row.index === 0 ? `Show host legend L0 ${row.name}` : `Show L${row.index} ${row.name}`}
+          style={layerToneStyle(row.index)}
+          onclick={() => toggleLayer(row.index)}
+          onmouseenter={() => editor.setLegendHover(conditionalLayerHover(row.index, conditionalRules))}
+          onmouseleave={() => editor.setLegendHover(null)}
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path d="M2.8 12s3.4-6.5 9.2-6.5S21.2 12 21.2 12s-3.4 6.5-9.2 6.5S2.8 12 2.8 12Z" />
+            <circle cx="12" cy="12" r="2.75" />
+            {#if !on}<path d="M3.5 3.5 20.5 20.5" />{/if}
+          </svg>
+          <span class="layer-index" aria-hidden="true">L{row.index}</span>
+          <span class="switch-name">{row.name}</span>
+        </button>
+      {/each}
+    </div>
     <Button
       class="fold-details"
+      aria-label={open ? 'Collapse table & rules' : 'Expand table & rules'}
       aria-expanded={open}
       aria-controls="layer-details-area"
       disabled={forceOpen}
       onclick={toggleDetails}
-    >{open ? 'Fold table & actions' : 'Unfold table & actions'}</Button>
+    >
+      Table &amp; rules
+      <svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" />
+      </svg>
+    </Button>
   </div>
 
   <div id="layer-details-area" bind:this={detailsEl} hidden={!open}>
     {#if open}
       <div class="legend-main" data-tour="legend-main">
-        <HostAssemblyBar />
         <div class="layer-details">
           <div class="legend-table">
             <div class="legend-scroll">
-              <table style:width={`${tableWidth}rem`}>
+              <table aria-label="Layer table" style:width={`calc(${tableWidth}rem + var(--actions-width))`}>
                 <colgroup><col style:width="7.5rem" /></colgroup>
                 <colgroup>
                   {#each columns as column (column.language)}
@@ -430,6 +393,7 @@
                   {/each}
                   {#if showAddColumn}<col style:width={`${addColumnWidth}rem`} />{/if}
                 </colgroup>
+                <colgroup><col style:width="var(--actions-width)" /></colgroup>
                 <thead>
                   <tr class="boundary-head">
                     <th scope="colgroup">
@@ -437,8 +401,12 @@
                       <span class="boundary-meta">HID keycodes</span>
                     </th>
                     <th scope="colgroup" colspan={hostColumnCount}>
-                      <span>OS keyboard layout</span>
+                      <span>OS keyboard layout</span> · <span>Sample key: {sampleKey}</span>
                       <span class="boundary-meta">Preview &amp; edit · .keymap and OS settings unchanged</span>
+                    </th>
+                    <th scope="colgroup">
+                      Layer priority
+                      <span class="boundary-meta">L0 fixed. References preserved.</span>
                     </th>
                   </tr>
                   <tr>
@@ -457,100 +425,52 @@
                     {#if showAddColumn}
                       <HostLegendLanguageHead interactive bind:pickingFor bind:pickingNew bind:openProfile />
                     {/if}
+                    <th scope="col">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="host-legend-layers">
-                  {#each visibleRows as row (row.index)}
-                    <HostLegendLayerRow {row} {columns} {showAddColumn} />
+                  {#each allRows as row (row.index)}
+                    <HostLegendLayerRow
+                      {row} {columns} {showAddColumn}
+                      lastIndex={allRows.length - 1}
+                      dropTarget={dropTarget === row.index}
+                      {startRename} {duplicateLayer} {moveLayer} {startDelete}
+                      {startDrag} {dragOver} {dropMove} {cancelDrag}
+                    />
+                    {#if renamingIndex === row.index}
+                      <tr class="rename-row">
+                        <td colspan={hostColumnCount + 2}>
+                          <div class="action-form">
+                            <label>
+                              Layer name
+                              <input
+                                bind:value={editing}
+                                use:focusRenameInput
+                                onkeydown={event => {
+                                  if (event.key !== 'Enter' || event.isComposing) return
+                                  event.preventDefault()
+                                  applyRename()
+                                }}
+                              />
+                            </label>
+                            <Button variant="accent" disabled={!editing.trim()} onclick={applyRename}>Apply</Button>
+                            <Button onclick={() => cancelRename()}>Cancel</Button>
+                          </div>
+                        </td>
+                      </tr>
+                    {/if}
                   {/each}
                 </tbody>
               </table>
             </div>
           </div>
+          <div class="layer-action-footer">
+            <Button class="add-layer" variant="accentOutline" onclick={() => editor.addLayer()}>Add Layer</Button>
+            <ConditionalLayers bind:editing={editingWhen} />
+            <HostAssemblyBar />
+          </div>
+          <div class="operation-feedback" role="status" aria-live="polite" aria-atomic="true">{operationMessage}</div>
           <p class="layout-cue" aria-live="polite">{layoutCue}</p>
-
-          <section class="layer-actions" aria-labelledby="layer-actions-title">
-            <h2 id="layer-actions-title">Layer actions &amp; rules</h2>
-            <ul class="action-list">
-              {#each allRows as row (row.index)}
-                <li data-action-layer={row.index}>
-                  <div class="layer-action-row">
-                    <span class="action-name">{row.index} · {row.name}</span>
-                    <Button
-                      aria-label={`Rename layer ${row.name} (${row.index})`}
-                      data-layer-action="rename"
-                      onclick={event => startRename(row.index, event.currentTarget)}
-                    >Rename</Button>
-                    <Button
-                      aria-label={`Duplicate layer ${row.name} (${row.index})`}
-                      data-layer-action="duplicate"
-                      onclick={() => duplicateLayer(row.index)}
-                    >Duplicate</Button>
-                    <Button
-                      class={dropTarget === row.index ? 'drop-target' : ''}
-                      aria-label={`Move layer ${row.name} (${row.index})`}
-                      aria-disabled={row.index === 0}
-                      data-layer-action="move"
-                      draggable={row.index > 0}
-                      ondragstart={event => startDrag(event, row.index)}
-                      ondragover={event => dragOver(event, row.index)}
-                      ondrop={event => dropMove(event, row.index)}
-                      ondragend={cancelDrag}
-                      onclick={() => startMove(row.index)}
-                    >Move</Button>
-                    {#if layerNames.length > 1}
-                      <Button
-                        variant="danger"
-                        class="delete-layer"
-                        aria-label={`Delete layer ${row.name}`}
-                        onclick={() => startDelete(row.index, row.name)}
-                      >Delete</Button>
-                    {/if}
-                  </div>
-                  {#if renamingIndex === row.index}
-                    <div class="action-form">
-                      <label>
-                        Layer name
-                        <input
-                          bind:value={editing}
-                          use:focusRenameInput
-                          onkeydown={event => {
-                            if (event.key !== 'Enter' || event.isComposing) return
-                            event.preventDefault()
-                            applyRename()
-                          }}
-                        />
-                      </label>
-                      <Button variant="accent" disabled={!editing.trim()} onclick={applyRename}>Apply</Button>
-                      <Button onclick={() => cancelRename()}>Cancel</Button>
-                    </div>
-                  {/if}
-                </li>
-              {/each}
-            </ul>
-            <div class="operation-feedback">
-              <p>Layer 0 stays fixed. Moves change priority and preserve reference targets.</p>
-              {#if pendingMove}
-                <div class="action-form" role="group" aria-label={`Move layer ${layerNames[pendingMove.index]}`}>
-                  <label>
-                    New layer position
-                    <select aria-label="New layer position" bind:value={moveTarget} use:focusMoveTarget>
-                      {#each layerNames as name, index}
-                        {#if index > 0}<option value={index}>{index} · {name}</option>{/if}
-                      {/each}
-                    </select>
-                  </label>
-                  <Button variant="accent" aria-label="Apply layer move" onclick={applyMove}>Apply move</Button>
-                  <Button aria-label="Cancel layer move" onclick={() => cancelMove()}>Cancel</Button>
-                </div>
-              {/if}
-              <span role="status" aria-live="polite" aria-atomic="true">{operationMessage}</span>
-            </div>
-            <div class="layer-action-footer">
-              <Button class="add-layer" variant="accentOutline" onclick={() => editor.addLayer()}>Add Layer</Button>
-              <ConditionalLayers bind:editing={editingWhen} />
-            </div>
-          </section>
         </div>
       </div>
     {/if}
@@ -559,8 +479,8 @@
   <HostSymbolCatalog />
   <HostProfileBar showLayoutCue={!open} />
   {#if pendingDelete}
-    <div class="delete-confirm" role="alertdialog" aria-modal="true" aria-label="Delete layer">
-      <p>Delete layer {pendingDelete.name}?</p>
+    <div class="delete-confirm" role="alertdialog" aria-modal="true" aria-label="Delete layer" aria-describedby="layer-delete-message">
+      <p id="layer-delete-message">Delete layer {pendingDelete.label}?</p>
       <div class="delete-confirm-actions">
         <button type="button" class="confirm-delete" bind:this={confirmDeleteBtn} onclick={confirmDelete}>
           Delete
@@ -574,6 +494,7 @@
 <style>
   .host-legend-strip {
     position: relative;
+    flex: 1 1 36rem;
     min-width: 0;
     max-width: 100%;
     font-size: var(--font-sm);
@@ -582,7 +503,14 @@
 
   .layer-strip {
     display: flex;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .layer-pills {
+    display: flex;
     flex-wrap: wrap;
+    min-width: 0;
     align-items: center;
     gap: 4px 6px;
   }
@@ -594,7 +522,7 @@
     max-width: 100%;
     min-height: var(--chrome-h);
     padding: 2px 6px;
-    border: 1px dashed var(--border-strong);
+    border: 1px dashed var(--text-muted);
     border-radius: 6px;
     background: var(--surface);
     color: var(--text-muted);
@@ -605,7 +533,7 @@
 
   .layer-switch[aria-pressed='true'] {
     border-style: solid;
-    border-color: color-mix(in srgb, var(--layer-tone) 68%, var(--text));
+    border-color: color-mix(in srgb, var(--layer-tone) 45%, var(--text));
     background: color-mix(in srgb, var(--layer-tone) 16%, var(--surface));
     color: var(--text);
   }
@@ -620,91 +548,75 @@
   }
 
   .layer-switch[aria-pressed='true'] svg {
-    color: color-mix(in srgb, var(--layer-tone) 53%, var(--text));
+    color: color-mix(in srgb, var(--layer-tone) 45%, var(--text));
   }
 
   .switch-name {
     overflow-wrap: anywhere;
   }
 
-  .layer-index,
-  .switch-state {
+  .layer-index {
     flex: none;
     font-size: var(--font-xs);
     font-weight: 700;
   }
 
-  .switch-state {
-    min-width: 2em;
-    text-align: center;
-  }
-
-  .layer-switch:hover,
-  .layer-switch:focus-visible {
+  .layer-switch:hover {
     border-color: var(--accent);
   }
 
+  .layer-strip :global(.fold-details) {
+    flex: none;
+    margin-inline-start: auto;
+    border-color: var(--text-muted);
+  }
+
+  .chevron {
+    flex: none;
+  }
+
+  :global(.fold-details[aria-expanded='true']) .chevron {
+    transform: rotate(180deg);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .chevron {
+      transition: transform 150ms ease;
+    }
+  }
+
   .legend-main {
-    padding-top: 6px;
+    padding-top: 4px;
   }
 
-  .layer-details {
-    display: grid;
-    align-items: start;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px 8px;
+  .layer-action-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 4px 8px;
+    padding-block: 4px;
   }
 
-  @media (min-width: 72rem) {
-    .legend-main {
-      padding-top: 4px;
-    }
-
-    .layer-details {
-      grid-template-columns: minmax(0, max-content) minmax(22rem, 1fr);
-    }
-
-    .layer-details .layer-actions {
-      grid-area: 1 / 2;
-      padding-block: 6px;
-    }
-
-    .layer-action-footer {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-start;
-      gap: 4px 8px;
-    }
-
-    .layer-action-footer :global(.when-block) {
-      width: auto;
-      min-width: 0;
-      max-width: 100%;
-      padding-block: 0;
-    }
+  .layer-action-footer :global(.assemblies) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    margin-block: -3px;
   }
 
   .legend-scroll {
+    /* Six 28px controls, five gaps and room for cell padding and focus rings. */
+    --actions-width: 204px;
     overflow-x: auto;
-  }
-
-  .legend-table {
-    min-width: 0;
+    scroll-padding-inline: 4px;
   }
 
   .layout-cue {
-    grid-column: 1 / -1;
-    /* A longer custom cue must not change either track's intrinsic width. */
-    contain: inline-size;
     margin: 0;
     padding-block: 1px;
     font-size: var(--font-xs);
     line-height: 1.35;
     color: var(--text-muted);
-  }
-
-  .legend-scroll :global(tr:not(.off, .raw) > td.alt:not(.off)) {
-    opacity: 1;
   }
 
   table {
@@ -723,6 +635,7 @@
   }
 
   .boundary-head th {
+    overflow-wrap: anywhere;
     padding-block: 1px;
     vertical-align: top;
     background: var(--surface-sunken);
@@ -743,7 +656,7 @@
   }
 
   .legend-scroll :global(button),
-  .layer-actions :global(button) {
+  .layer-action-footer > :global(.ui-btn) {
     min-width: 24px;
     min-height: 24px;
     font-size: var(--font-xs);
@@ -753,60 +666,24 @@
     max-height: min(20rem, 70vh, var(--legend-popover-max-height, 70vh));
   }
 
-  .layer-actions {
-    min-width: 0;
-    padding: 8px;
-    border: 1px solid var(--border-soft);
-    border-radius: 7px;
-    background: var(--surface);
+  .rename-row td {
+    padding: 4px;
   }
 
-  .layer-actions h2 {
-    margin: 0 0 6px;
-    color: var(--text);
-    font-size: var(--font-md);
-  }
-
-  .action-list {
-    display: grid;
-    gap: 4px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .layer-action-row,
   .action-form {
     display: flex;
+    position: sticky;
+    inset-inline-start: 4px;
+    width: fit-content;
+    max-width: calc(100vw - 4rem);
     flex-wrap: wrap;
-    align-items: center;
+    align-items: flex-end;
     gap: 4px;
   }
 
-  .action-name {
-    flex: 1 1 5.5rem;
-    color: var(--text);
-    overflow-wrap: anywhere;
-  }
-
-  .layer-action-row :global(.ui-btn),
-  .action-form :global(.ui-btn) {
-    height: 24px;
-    padding-inline: 5px;
-  }
-
-  .layer-actions :global([aria-disabled='true']) {
-    color: var(--text-muted);
-    cursor: not-allowed;
-  }
-
-  .layer-actions :global(.drop-target) {
-    outline: 2px solid var(--accent);
-  }
-
-  .action-form {
-    align-items: flex-end;
-    margin: 6px 0;
+  .action-form :global(.ui-btn:not([data-variant="accent"])),
+  .delete-confirm-actions :global(.cancel-delete) {
+    border-color: var(--text-muted);
   }
 
   .action-form label {
@@ -816,14 +693,13 @@
     max-width: 100%;
   }
 
-  .action-form select,
   .action-form input {
     box-sizing: border-box;
     min-width: 24px;
     min-height: 26px;
     max-width: 100%;
     padding: 2px 4px;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--text-muted);
     border-radius: 4px;
     background: var(--surface);
     color: var(--text);
@@ -831,27 +707,15 @@
   }
 
   .operation-feedback {
-    margin: 6px 0;
-    font-size: var(--font-xs);
-  }
-
-  .operation-feedback p {
-    margin: 0 0 4px;
-  }
-
-  .layer-actions :global(.when-draft) {
-    display: flex;
-    flex-wrap: wrap;
-    max-width: 100%;
-  }
-
-  .layer-actions :global(.when-kicker) {
-    flex-basis: 100%;
-  }
-
-  .layer-actions :global(.when-chip) {
-    white-space: normal;
     overflow-wrap: anywhere;
+    color: var(--text);
+  }
+
+  .layer-switch:focus-visible,
+  .confirm-delete:focus-visible,
+  .host-legend-strip :global(.legend-scroll :is(button, input, select):focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 
   .host-legend-strip :global(.profile-note) {
@@ -893,7 +757,7 @@
     padding: 0 8px;
     border: 0;
     border-radius: 6px;
-    background: var(--danger);
+    background: var(--danger-ink);
     color: var(--on-accent);
     cursor: pointer;
     font: inherit;

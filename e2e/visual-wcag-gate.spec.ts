@@ -97,7 +97,7 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
       return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
     }
 
-    const controls = 'button, a[href], input:not([type="hidden"]), select, textarea, summary, ' +
+    const controls = 'button, .drag-handle[draggable="true"], a[href], input:not([type="hidden"]), select, textarea, summary, ' +
       '[role="button"], [role="tab"], [role="link"], [role="checkbox"], [role="switch"], ' +
       '[role="radio"], [role="option"], [role^="menuitem"], [contenteditable="true"], [tabindex]:not([tabindex="-1"])'
     const inactive = ':disabled, [aria-disabled="true"], [inert]'
@@ -198,9 +198,15 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
         checkUI(contrast(painted(el, transparent), painted(el, transparent, true)), `Selected tab ${describe(el)}`)
       }
 
+      if (el.matches('.layer-switch')) {
+        const border = color(style.borderTopColor)
+        checkUI(contrast(painted(el, border), painted(el, transparent)), `Eye border inside ${describe(el)}`)
+        checkUI(contrast(painted(el, border), painted(el, transparent, true)), `Eye border outside ${describe(el)}`)
+      }
+
       // An icon-only control needs its graphic to identify the action. SVG text
       // embedded in the Sharp MiP illustrations belongs to the artwork.
-      if (!el.textContent?.trim()) {
+      if (!el.textContent?.trim() || el.matches('.layer-switch, .fold-details')) {
         for (const shape of el.querySelectorAll('svg :is(path, line, polyline, polygon, rect, circle, use)')) {
           if (!visible(shape)) continue
           const icon = css(shape)
@@ -214,6 +220,11 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
       const focused = el.matches(':focus-visible')
       if (focused || el.matches('.key-editor-choice.active')) {
         if (focused) coverage.focus++
+        if (focused && el.closest('.host-legend-strip') &&
+          (style.outlineWidth !== '2px' || style.outlineStyle !== 'solid' ||
+            color(style.outlineColor).some((value, i) => value !== color(style.getPropertyValue('--accent'))[i]))) {
+          violations.focus.add(`Expected 2px solid accent focus on ${describe(el)}`)
+        }
         if (style.outlineStyle === 'auto') {
           const indicator = focused ? 'focus' : 'selection'
           violations.focus.add(`Missing authored ${indicator} style on ${describe(el)} (outline-style: auto)`)
@@ -390,13 +401,15 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Start with layout: Corne')
       const toolbar = page.getByRole('group', { name: 'ZMK editor controls' })
       const layer = page.getByRole('region', { name: 'Layer', exact: true })
-      const unfold = layer.getByRole('button', { name: 'Unfold table & actions' })
-      const fold = layer.getByRole('button', { name: 'Fold table & actions' })
+      const unfold = layer.getByRole('button', { name: 'Expand table & rules' })
+      const fold = layer.getByRole('button', { name: 'Collapse table & rules' })
       await expect(toolbar.getByText('ZMKee', { exact: true })).toBeVisible()
       await expect(unfold).toHaveAttribute('aria-expanded', 'false')
       await expect(unfold).toHaveAttribute('aria-controls', 'layer-details-area')
       await focusWithKeyboard(page, page.getByTestId('source-menu-trigger'))
       await audit(toolbar, 'ZMKee lane', info)
+      const tools = page.getByRole('region', { name: 'Legend tools' })
+      await audit(tools.getByRole('group', { name: 'What the OS types' }), 'Host pipeline', info)
       await audit(layer, 'Layer folded', info)
       await audit(page.locator('.app-release'), 'Release label', info, true)
       for (const index of [1, 2]) {
@@ -407,8 +420,39 @@ for (const theme of ['light', 'dark'] as const) {
       await noPageOverflow(page, 'Layer folded')
       await capture(page, directory, '01-layer-folded')
 
+      const eye = layer.locator('.layer-switch').nth(1)
+      await eye.press('Space')
+      await expect(eye).toHaveAttribute('aria-pressed', 'false')
+      await audit(layer, 'Layer hidden', info)
       await unfold.press('Enter')
       await expect(fold).toHaveAttribute('aria-expanded', 'true')
+      await focusWithKeyboard(page, layer.locator('.drag-handle[draggable="true"]').first())
+      await audit(layer, 'Muted row and drag handle', info)
+      await eye.press('Space')
+      const addRule = layer.getByRole('button', { name: 'Add conditional layer' })
+      await addRule.press('Enter')
+      const held = layer.getByRole('group', { name: 'Conditional layers' }).locator('.when-chip:not(.then)')
+      await expect(held.first()).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(addRule).toBeFocused()
+      await addRule.press('Enter')
+      await expect(held.first()).toBeFocused()
+      await held.nth(0).press('Space')
+      await held.nth(1).press('Space')
+      await layer.locator('.when-chip.then').nth(2).press('Space')
+      await audit(layer, 'Conditional layer choices', info)
+      await layer.locator('.when-commit').press('Enter')
+      await expect(addRule).toBeFocused()
+      await focusWithKeyboard(page, layer.locator('.when-remove').first())
+      await audit(layer, 'Conditional rule removal', info)
+      await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+      await expect(layer.locator('.when-remove')).toHaveCount(0)
+      await layer.getByRole('button', { name: /^Delete layer / }).last().press('Enter')
+      const confirmation = layer.getByRole('alertdialog', { name: 'Delete layer' })
+      await expect(confirmation.locator('.confirm-delete')).toBeFocused()
+      await audit(confirmation, 'Layer deletion', info)
+      await page.keyboard.press('Escape')
+      await expect(confirmation).toBeHidden()
       await enableDifferences(page, layer)
       await audit(layer, 'Layer unfolded', info)
       await noPageOverflow(page, 'Layer unfolded')

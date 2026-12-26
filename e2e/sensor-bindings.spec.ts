@@ -180,7 +180,7 @@ for (const theme of ['light', 'dark']) {
       expect(await sizes()).toEqual(initial)
       expect(new Set(initial.slice(2, -1)).size).toBe(1)
 
-      await page.getByRole('button', { name: 'Show raise', exact: true }).hover()
+      await page.getByRole('button', { name: 'Show L1 raise', exact: true }).hover()
       await expect(row(left, 1)).toHaveClass(/highlighted/)
       await expect(row(right, 1)).toHaveClass(/highlighted/)
       await expect(keyHighlight).toHaveCount(1)
@@ -240,7 +240,7 @@ test('discovery labels and mismatched metadata keep the same card shape', async 
   await loadClipboard(page, { layouts, sensors: [geometry.sensors[0]] })
   await expect(dock.getByRole('heading', { level: 3 })).toHaveText(['Encoder 1', 'Encoder 2'])
   await expect(dock.locator('[data-side="neutral"]')).toHaveCount(2)
-  for (const [layer, count] of [['extra', 3], ['adjust', 2], ['raise', 1]] as const) {
+  for (const [layer, count] of [['L3 extra', 3], ['L2 adjust', 2], ['L1 raise', 1]] as const) {
     await page.getByRole('button', { name: `Show ${layer}`, exact: true }).click()
     await expect(dock.locator('.sensor-card').first().locator('.sensor-row')).toHaveCount(count)
     await expect(dock.locator('.sensor-card').first()).toHaveCSS('border-radius', '8px')

@@ -1,4 +1,4 @@
-import { parseDtsKeymap, parseKeyBinding, parseKeymap, type ParsedKeymap } from '@keymap-editor/keymap-core'
+import { addHostLanguage, parseDtsKeymap, parseKeyBinding, parseKeymap, type ParsedKeymap } from '@keymap-editor/keymap-core'
 import { flushSync, mount, tick, unmount } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editor } from '../editor.svelte.js'
@@ -44,7 +44,7 @@ describe('layer actions and rules', () => {
   }
 
   function actions() {
-    const found = target.querySelector('section[aria-labelledby="layer-actions-title"]')
+    const found = target.querySelector('.layer-details')
     expect(found).toBeInstanceOf(HTMLElement)
     return found as HTMLElement
   }
@@ -62,36 +62,57 @@ describe('layer actions and rules', () => {
     await tick()
   }
 
-  function choosePosition(value: string) {
-    const select = target.querySelector('select[aria-label="New layer position"]') as HTMLSelectElement
-    select.value = value
-    // happy-dom 15 does not implement option :checked; Svelte's binding reads it.
-    // Browser tests exercise the native select without this DOM-only shim.
-    const query = select.querySelector.bind(select)
-    const spy = vi.spyOn(select, 'querySelector').mockImplementation(selector =>
-      selector === ':checked' ? select.selectedOptions[0] : query(selector))
-    select.dispatchEvent(new Event('change', { bubbles: true }))
-    spy.mockRestore()
-    flushSync()
+  function row(index: number) {
+    return actions().querySelector<HTMLTableRowElement>(`tr[data-layer="${index}"]`)!
   }
 
-  it('moves to a chosen final index, remaps references and eyes, and follows the moved control with focus', async () => {
+  function grip(index: number) {
+    return row(index).querySelector<HTMLElement>('.drag-handle')!
+  }
+
+  it('moves immediately, remaps references and eyes, and follows the moved action with focus', async () => {
     editor.layerView = { shown: [0, 1, 7], layer0Raw: true }
     const host = JSON.stringify(editor.hostLegend)
-    await click('Move layer Lower (1)')
-    const select = target.querySelector('select[aria-label="New layer position"]') as HTMLSelectElement
-    expect(document.activeElement).toBe(select)
-    expect([...select.options].map(option => option.value)).toEqual(['1', '2'])
-    choosePosition('2')
-    await click('Apply layer move')
+    await click('Move down layer Lower (1)')
+    expect(actions().querySelector('select')).toBeNull()
     expect(target.querySelector('[role="status"]')?.textContent).toMatch(/Moved Lower/)
     expect(editor.hostLegendLayerNames).toEqual(['Base', 'Raise', 'Lower'])
     expect(editor.draftKeymap!.layers[0][0]).toEqual(parseKeyBinding('&mo 1'))
     expect(editor.layerView).toEqual({ shown: [0, 2, 7], layer0Raw: true })
     expect(JSON.stringify(editor.hostLegend)).toBe(host)
     expect(editor.undoStack).toHaveLength(1)
-    expect(document.activeElement).toBe(button('Move layer Lower (2)'))
+    expect(document.activeElement).toBe(button('Move down layer Lower (2)'))
     expect(target.querySelector('[role="status"]')?.textContent).toMatch(/priority/i)
+    await click('Move up layer Lower (2)')
+    expect(editor.hostLegendLayerNames).toEqual(['Base', 'Lower', 'Raise'])
+    expect(editor.draftKeymap!.layers[0][0]).toEqual(parseKeyBinding('&mo 2'))
+    expect(document.activeElement).toBe(button('Move up layer Lower (1)'))
+    expect(actions().querySelector('[role="status"]')?.textContent).toContain('Moved Lower to position 1')
+  })
+
+  it('moves and duplicates layers hidden on keycaps in Stack mode', async () => {
+    editor.hostLegend = addHostLanguage(addHostLanguage(editor.hostLegend, 'de'), 'fr')
+    editor.multilangView = true
+    flushSync()
+    expect(editor.multilangViewOn).toBe(true)
+    await click('Duplicate layer Lower (1)')
+    grip(3).dispatchEvent(dragEvent('dragstart'))
+    row(1).dispatchEvent(dragEvent('drop'))
+    flushSync()
+    await tick()
+    expect(editor.hostLegendLayerNames).toEqual(['Base', 'Lower copy', 'Lower', 'Raise'])
+    expect(editor.draftKeymap!.layers[0][0]).toEqual(parseKeyBinding('&mo 3'))
+    await vi.waitFor(() => expect(document.activeElement).toBe(grip(1)))
+    expect(editor.multilangViewOn).toBe(true)
+  })
+
+  it('blocks immediate keyboard and drag moves while a name is being edited', async () => {
+    await click('Rename layer Raise (2)')
+    await click('Move down layer Lower (1)')
+    expect(actions().querySelector('[role="status"]')?.textContent).toMatch(/layer name/)
+    expect(grip(1).dispatchEvent(dragEvent('dragstart'))).toBe(false)
+    expect(editor.undoStack).toHaveLength(0)
+    expect(actions().querySelector('.rename-row input')).toHaveProperty('value', 'Raise')
   })
 
   it('cancels a rename and releases its guard when Undo moves the layer back', async () => {
@@ -119,10 +140,10 @@ describe('layer actions and rules', () => {
   it.each(['confirmation', 'rendering'])('cancels deletion when Undo happens before %s', async next => {
     expect(editor.reorderLayers([0, 2, 1]).ok).toBe(true)
     flushSync()
-    await click('Delete layer Lower')
+    await click('Delete layer Lower (2)')
     const dialog = target.querySelector('[role="alertdialog"]')
     const confirm = dialog?.querySelector<HTMLButtonElement>('.confirm-delete')
-    expect(dialog?.textContent).toContain('Delete layer Lower?')
+    expect(dialog?.textContent).toContain('Delete layer Lower (2)?')
     if (!(confirm instanceof HTMLButtonElement)) throw new Error('Missing Delete confirmation')
     expect(editor.layerOperationBlocker()).toMatch(/layer deletion/)
 
@@ -153,22 +174,25 @@ describe('layer actions and rules', () => {
   }
 
   it('uses the same move transaction and focus destination for drag/drop', async () => {
-    const handle = button('Move layer Lower (1)')
+    const handle = grip(1)
     expect(handle.getAttribute('draggable')).toBe('true')
     const dataTransfer = new DataTransfer()
     handle.dispatchEvent(dragEvent('dragstart', dataTransfer))
     flushSync()
     expect(target.querySelector('[role="status"]')?.textContent).toMatch(/Moving Lower/)
-    button('Move layer Raise (2)').dispatchEvent(dragEvent('drop', dataTransfer))
+    row(2).dispatchEvent(dragEvent('dragover', dataTransfer))
+    flushSync()
+    expect(row(2).classList.contains('drop-target')).toBe(true)
+    row(2).querySelector('th')!.dispatchEvent(dragEvent('drop', dataTransfer))
     flushSync()
     await tick()
     expect(editor.hostLegendLayerNames).toEqual(['Base', 'Raise', 'Lower'])
     expect(editor.draftKeymap!.layers[0][0]).toEqual(parseKeyBinding('&mo 1'))
     expect(editor.undoStack).toHaveLength(1)
-    await vi.waitFor(() => expect(document.activeElement).toBe(button('Move layer Lower (2)')))
+    await vi.waitFor(() => expect(document.activeElement).toBe(grip(2)))
   })
 
-  it.each(['cancel', 'escape', 'noop'])('%s leaves the document, source, redo, view and persistence untouched', async mode => {
+  it.each(['same', 'zero', 'cancel', 'escape', 'external'])('drag %s leaves the document, source, redo, view and persistence untouched', async mode => {
     editor.duplicateLayer(0)
     editor.undo()
     const before = {
@@ -177,14 +201,13 @@ describe('layer actions and rules', () => {
       view: editor.layerView, dirty: editor.isDirty
     }
     const persist = vi.spyOn(editor, 'schedulePersist')
-    await click('Move layer Lower (1)')
-    if (mode === 'cancel') await click('Cancel layer move')
-    if (mode === 'escape') {
-      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-      flushSync()
-      await tick()
-    }
-    if (mode === 'noop') await click('Apply layer move')
+    const handle = grip(1)
+    if (mode !== 'external') handle.dispatchEvent(dragEvent('dragstart'))
+    if (mode === 'cancel') handle.dispatchEvent(dragEvent('dragend'))
+    else if (mode === 'escape') handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    else row(mode === 'zero' ? 0 : 1).dispatchEvent(dragEvent('drop'))
+    flushSync()
+    await tick()
     expect(editor.draftKeymap).toBe(before.document)
     expect(editor.clipboardOriginalSource).toBe(before.source)
     expect(editor.layerOperationSnapshot).toBe(before.snapshot)
@@ -193,35 +216,33 @@ describe('layer actions and rules', () => {
     expect(editor.layerView).toBe(before.view)
     expect(editor.isDirty).toBe(before.dirty)
     expect(persist).not.toHaveBeenCalled()
-    persist.mockRestore()
-    await vi.waitFor(() => expect(document.activeElement).toBe(button('Move layer Lower (1)')))
+    if (mode !== 'external') await vi.waitFor(() => expect(document.activeElement).toBe(handle))
     expect(editor.layerOperationBlocker()).toBeNull()
   })
 
-  it.each(['same', 'zero', 'cancel', 'external'])('drag %s is not an edit and retains redo', async mode => {
-    editor.duplicateLayer(0)
-    editor.undo()
-    const before = editor.draftKeymap
-    const redo = editor.redoStack
-    const persist = vi.spyOn(editor, 'schedulePersist')
-    const handle = button('Move layer Lower (1)')
-    if (mode !== 'external') handle.dispatchEvent(dragEvent('dragstart'))
-    if (mode === 'cancel') handle.dispatchEvent(dragEvent('dragend'))
-    else button(mode === 'zero' ? 'Move layer Base (0)' : 'Move layer Lower (1)').dispatchEvent(dragEvent('drop'))
+  it('keeps layer zero fixed and exposes one dedicated grip per row alongside five non-draggable buttons', async () => {
+    expect(actions().querySelector('thead tr:last-child th:last-child')?.textContent).toBe('Actions')
+    for (const index of [0, 1, 2]) {
+      expect(grip(index).getAttribute('draggable')).toBe(String(index > 0))
+      expect(grip(index).querySelectorAll('svg circle')).toHaveLength(6)
+      const buttons = row(index).querySelectorAll('button')
+      expect(buttons).toHaveLength(5)
+      for (const button of buttons) expect(button.getAttribute('draggable')).not.toBe('true')
+    }
+    for (const label of ['Move up layer Lower (1)', 'Move down layer Raise (2)']) {
+      expect(button(label).getAttribute('aria-disabled')).toBe('true')
+      await click(label)
+    }
+    for (const label of ['Move up layer Base (0)', 'Move down layer Base (0)']) {
+      expect(button(label).getAttribute('aria-disabled')).toBe('true')
+      await click(label)
+      expect(actions().querySelector('[role="status"]')?.textContent).toBe(
+        'Layer 0 stays fixed. Duplicate it to append a non-default copy.'
+      )
+    }
+    expect(grip(0).dispatchEvent(dragEvent('dragstart'))).toBe(false)
     flushSync()
-    await tick()
-    expect(editor.draftKeymap).toBe(before)
-    expect(editor.redoStack).toBe(redo)
-    expect(persist).not.toHaveBeenCalled()
-    if (mode !== 'external') await vi.waitFor(() => expect(document.activeElement).toBe(handle))
-  })
-
-  it('announces the fixed base restriction but permits duplication of zero', async () => {
-    expect(button('Move layer Base (0)').getAttribute('aria-disabled')).toBe('true')
-    expect(button('Move layer Base (0)').getAttribute('draggable')).toBe('false')
-    await click('Move layer Base (0)')
-    expect(target.querySelector('select[aria-label="New layer position"]')).toBeNull()
-    expect(target.querySelector('[role="status"]')?.textContent).toContain('Layer 0 stays fixed')
+    expect(actions().querySelector('[role="status"]')?.textContent).toContain('Layer 0 stays fixed')
     expect(editor.undoStack).toHaveLength(0)
     await click('Duplicate layer Base (0)')
     expect(editor.hostLegendLayerNames.at(-1)).toBe('Base copy')
@@ -236,9 +257,7 @@ describe('layer actions and rules', () => {
     const before = editor.draftKeymap
     await click('Duplicate layer Lower (1)')
     expect(target.querySelector('[role="status"]')?.textContent).toMatch(/source|provenance/i)
-    await click('Move layer Lower (1)')
-    choosePosition('2')
-    await click('Apply layer move')
+    await click('Move down layer Lower (1)')
     expect(target.querySelector('[role="status"]')?.textContent).toMatch(/source|provenance/i)
     expect(editor.draftKeymap).toBe(before)
     expect(editor.undoStack).toHaveLength(0)
@@ -249,13 +268,11 @@ describe('layer actions and rules', () => {
     await editor.selectKeyboard({ source: 'clipboard', layout: [{ x: 0, y: 0, row: 0, col: 0 }], keymap: parseKeymap(parseDtsKeymap(source)), clipboardOriginalSource: source })
     flushSync()
     const before = editor.draftKeymap
-    await click('Move layer lower (1)')
-    choosePosition('2')
-    await click('Apply layer move')
+    await click('Move down layer lower (1)')
     const diagnostic = target.querySelector('[role="status"]')?.textContent
     expect(diagnostic).toMatch(/source: unverified include.*#include/)
-    button('Move layer lower (1)').dispatchEvent(dragEvent('dragstart'))
-    button('Move layer raise (2)').dispatchEvent(dragEvent('drop'))
+    grip(1).dispatchEvent(dragEvent('dragstart'))
+    row(2).dispatchEvent(dragEvent('drop'))
     flushSync()
     expect(target.querySelector('[role="status"]')?.textContent).toBe(diagnostic)
     expect(editor.draftKeymap).toBe(before)
@@ -263,29 +280,19 @@ describe('layer actions and rules', () => {
     expect(editor.isDirty).toBe(false)
   })
 
-  it.each(['keyboard', 'drag'])('keeps a stale %s move refusal visible through focusout and restores source focus', async mode => {
-    const source = button('Move layer Lower (1)')
+  it('keeps a stale drag refusal visible through focusout and restores source focus', async () => {
+    const source = grip(1)
     const strip = target.querySelector('.host-legend-strip')!
     const panel = actions()
     const status = panel.querySelector('[role="status"]')!
-    if (mode === 'keyboard') {
-      await click('Move layer Lower (1)')
-      choosePosition('2')
-    } else {
-      source.dispatchEvent(dragEvent('dragstart'))
-      flushSync()
-    }
+    source.dispatchEvent(dragEvent('dragstart'))
+    flushSync()
     editor.renameLayer(1, 'New name')
     const updated = editor.draftKeymap
-    const control = button(mode === 'keyboard' ? 'Apply layer move' : 'Move layer Raise (2)')
+    const control = grip(2)
     control.focus()
-    expect(document.activeElement).toBe(control)
-    if (mode === 'keyboard') control.click()
-    else control.dispatchEvent(dragEvent('drop'))
+    control.dispatchEvent(dragEvent('drop'))
     flushSync()
-    if (mode === 'keyboard') expect(control.isConnected).toBe(false)
-    // happy-dom can retain focus on removed Apply without bubbling focusout.
-    // Exercise that browser handoff before tick() restores the source control.
     control.blur()
     strip.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }))
     flushSync()
@@ -294,7 +301,7 @@ describe('layer actions and rules', () => {
     await tick()
     flushSync()
     expect(editor.draftKeymap).toBe(updated)
-    expect(button('Move layer New name (1)')).toBe(source)
+    expect(grip(1)).toBe(source)
     await vi.waitFor(() => expect(document.activeElement).toBe(source))
     flushSync()
     expect(actions().querySelector('[role="status"]')).toBe(status)
@@ -305,11 +312,11 @@ describe('layer actions and rules', () => {
     expect(status.isConnected).toBe(true)
   })
 
-  it('rechecks other mounted draft guards on Apply and does not discard them', async () => {
-    await click('Move layer Lower (1)')
-    choosePosition('2')
+  it('rechecks other mounted draft guards at drop and does not discard them', async () => {
+    grip(1).dispatchEvent(dragEvent('dragstart'))
     const unregister = editor.registerLayerOperationGuard(() => 'test key')
-    await click('Apply layer move')
+    row(2).dispatchEvent(dragEvent('drop'))
+    flushSync()
     expect(target.querySelector('[role="status"]')?.textContent).toMatch(/Close the test key draft/)
     expect(editor.layerOperationBlocker()).toMatch(/test key/)
     expect(editor.undoStack).toHaveLength(0)
@@ -317,31 +324,31 @@ describe('layer actions and rules', () => {
   })
 
   it('keeps action focus on pointer exit and hides the panel when explicitly folded', () => {
-    const move = button('Move layer Lower (1)')
+    const move = button('Move down layer Lower (1)')
     const toggle = disclosure()
     const details = target.querySelector<HTMLDivElement>('#layer-details-area')
-    expect(actions().querySelector('h2')?.textContent).toBe('Layer actions & rules')
+    expect(move.closest('table')).toBe(actions().querySelector('table'))
     move.focus()
     target.querySelector('.host-legend-strip')!.dispatchEvent(new MouseEvent('mouseleave'))
     flushSync()
     expect(document.activeElement).toBe(move)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(toggle.textContent?.trim()).toBe('Fold table & actions')
+    expect(toggle.textContent?.trim()).toBe('Table & rules')
 
     toggle.focus()
     toggle.click()
     flushSync()
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(toggle.textContent?.trim()).toBe('Unfold table & actions')
+    expect(toggle.textContent?.trim()).toBe('Table & rules')
     expect(details?.hidden).toBe(true)
     expect(move.isConnected).toBe(false)
-    expect(target.querySelector('button[aria-label="Show Lower"]')).toBeInstanceOf(HTMLButtonElement)
+    expect(target.querySelector('button[aria-label="Show L1 Lower"]')).toBeInstanceOf(HTMLButtonElement)
 
     toggle.click()
     flushSync()
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(details?.hidden).toBe(false)
-    expect(button('Move layer Lower (1)').isConnected).toBe(true)
+    expect(button('Move down layer Lower (1)').isConnected).toBe(true)
   })
 
   it('appends an independent copy in one transaction and keeps focus on its source control', async () => {
