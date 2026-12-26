@@ -6,11 +6,16 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  color: var(--text-disabled);
+  color: var(--key-ink);
   background-color: var(--key-face);
+  background-image: linear-gradient(rgb(255 255 255 / 6%), transparent 50%, rgb(0 0 0 / 5%));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 24%),
+    0 3px 0 var(--key-skirt),
+    0 5px 7px -2px var(--key-shadow);
   font-family: var(--glyph-font, Inter, "Noto Sans", sans-serif);
   font-size: 110%;
-  border-radius: 5px;
+  border-radius: 8px;
   box-sizing: border-box;
 }
 .key[data-editable='true'] {
@@ -43,8 +48,6 @@
   font-size: 85%;
 }
 .key[data-hold-tap='true'] .param[data-slot='hold'] > .code {
-  background: var(--shade-wash);
-  border-radius: 999px;
   font-size: 0.78em;
   padding: 1px 6px;
   margin: 0;
@@ -52,19 +55,14 @@
 .key[data-hold-tap='true'] .param[data-slot='tap'] > .code {
   font-size: 1.05em;
 }
-.key[data-hold-tap='true']:hover .param[data-slot='hold'] > .code {
-  background: var(--on-accent-wash);
-}
 
 .params:not([data-is-root='true']):not([data-compact='true'])::before {
   content: '(';
-  opacity: 0.4;
   font-weight: bold;
   margin: 2px;
 }
 .params:not([data-is-root='true']):not([data-compact='true'])::after {
   content: ')';
-  opacity: 0.4;
   font-weight: bold;
   margin: 2px;
 }
@@ -120,6 +118,7 @@
   grid-template-rows: repeat(var(--layer-rows, 4), minmax(0, 1fr));
   align-items: stretch;
   overflow: hidden;
+  border-radius: inherit;
   padding: 1px 2px;
   box-sizing: border-box;
   /* Grow a little with fewer rows; width cap is on the line via cqw. */
@@ -128,6 +127,7 @@
 
 .key .layer-slot {
   container-type: inline-size;
+  box-sizing: border-box;
   min-height: 0;
   width: 100%;
   display: flex;
@@ -135,20 +135,34 @@
   overflow: hidden;
   appearance: none;
   border: 0;
-  /* Soft wash from --layer-tone (set on the slot). Draft / hover replace it. */
-  background-color: color-mix(in srgb, var(--layer-tone, transparent) 18%, transparent);
+  background-color: transparent;
   padding: 0 var(--mark-gutter, 1px) 0 1px;
   margin: 0;
   font: inherit;
   font-size: inherit;
-  color: inherit;
+  color: var(--key-ink);
   cursor: pointer;
   pointer-events: auto;
   border-radius: 3px;
 }
-.key .layer-slot.unpublished {
-  background-color: color-mix(in srgb, var(--highlight) 28%, transparent);
+.key .layer-slot.toned {
+  --layer-fill: var(--layer-fill-even);
+  border-left: 3px solid var(--layer-tone);
+  /* Use an opaque fill so the bevel and combo selection can't change bar contrast. */
+  background-color: color-mix(in srgb, var(--layer-tone) var(--layer-fill), var(--key-face));
+  /* Keep a strip of uninterrupted fill beside the accent bar. */
+  background-size: calc(100% - 2px) 100%;
+  background-position: right;
+  background-repeat: no-repeat;
 }
+.key .layer-slot.odd-layer {
+  --layer-fill: var(--layer-fill-odd);
+}
+.key .layer-slot.blank {
+  background-color: rgb(0 0 0 / 3%);
+  box-shadow: inset 0 0 0 1px var(--shade-wash);
+}
+/* Held rows override both base fills while retaining the bar or recessed edge. */
 .key .layer-slot.when-held {
   text-decoration: line-through;
   text-decoration-thickness: 1px;
@@ -159,12 +173,16 @@
     transparent 0 3px,
     color-mix(in srgb, var(--text-disabled) 70%, transparent) 3px 4px
   );
+  background-color: color-mix(in srgb, var(--shade) 10%, var(--key-face));
   background-image: var(--held-hatch);
+}
+.key .layer-slot.unpublished {
+  background-color: color-mix(in srgb, var(--highlight) 28%, var(--key-face));
 }
 .key .layer-slot.combo-peek {
   outline: 2px solid var(--combo, #c9a227);
   outline-offset: -2px;
-  background-color: color-mix(in srgb, var(--combo, #c9a227) 28%, var(--key-face));
+  background-color: color-mix(in srgb, var(--combo, #c9a227) 20%, var(--key-face));
   z-index: 1;
 }
 .key .layer-slot:is(.symbol-moved, .altgr-conflict) {
@@ -194,7 +212,7 @@
   inset: 1px 2px var(--mark-bottom, 0px);
   z-index: -1;
   border-bottom: 2.5px dashed currentColor;
-  color: var(--mark-diff);
+  color: color-mix(in srgb, var(--mark-diff) 70%, var(--key-ink));
   text-align: right;
 }
 .key .layer-slot.symbol-moved.altgr-conflict::before {
@@ -204,7 +222,7 @@
 .key .layer-slot.altgr-conflict::after {
   content: '!';
   inset: 2px 3px auto auto;
-  color: var(--mark-altgr);
+  color: color-mix(in srgb, var(--mark-altgr) 60%, var(--key-ink));
 }
 .key .layer-slot.symbol-basic {
   --mark-bottom: 3px;
@@ -212,20 +230,26 @@
   background-color: color-mix(in srgb, var(--mark-basic) 14%, var(--key-face));
   background-image: var(--mark-basic-hatch), var(--held-hatch, none);
 }
+/* Keep the hatch visible around legends, including where both patterns cross. */
+.key .layer-slot:is(.when-held, .symbol-basic) :is(.glyph:not(.dead), .zmk-row:not(.legend-hit)),
+.key .layer-slot:is(.when-held, .symbol-basic).altgr-conflict::after {
+  background-color: color-mix(in srgb, var(--key-face) 60%, transparent);
+}
 .key .layer-slot.symbol-basic.altgr-conflict {
   --mark-bottom: 5px;
   box-shadow:
     inset 0 0 0 2px var(--mark-altgr),
     inset 0 -5px 0 var(--mark-basic);
 }
-.key .layer-slot:hover,
-.key .layer-slot:focus-visible {
-  background-color: var(--ok);
-  color: var(--on-accent);
+.key .layer-slot:is(:hover, :focus-visible) {
+  background-color: var(--ok-wash);
+  outline: 1px solid var(--ok-strong);
+  outline-offset: -1px;
+  z-index: 1;
 }
-.key .layer-slot:hover :is(.zmk-row, .hold, .code, .layer-empty, .face, .glyph, .pack),
-.key .layer-slot:focus-visible :is(.zmk-row, .hold, .code, .layer-empty, .face, .glyph, .pack) {
-  color: var(--on-accent);
+.key .layer-slot:focus-visible {
+  outline-width: 2px;
+  outline-offset: -2px;
 }
 
 .key .zmk-row {
@@ -237,14 +261,9 @@
   height: 100%;
   font-size: inherit;
   line-height: 1;
-  color: var(--text-muted);
+  color: inherit;
   white-space: nowrap;
   overflow: hidden;
-}
-
-.key .zmk-row.zmk-raw {
-  color: var(--text-disabled);
-  opacity: 0.72;
 }
 
 .key .layer-empty {
@@ -258,10 +277,14 @@
   font-size: 0.72em;
   font-weight: 400;
   line-height: 1;
-  /* Quieter than --text-disabled so a field of &trans marks reads as background. */
-  color: var(--text-ghost);
+  color: var(--text-muted);
   /* Keep the row for hit-testing; reveal ↓ / ∅ only while the key is peeked. */
   opacity: 0;
+}
+.key .when-held .layer-empty,
+.key.combo-member .layer-empty {
+  width: fit-content;
+  background-color: var(--key-face);
 }
 .key:hover .layer-empty,
 .key:focus-within .layer-empty {
@@ -270,6 +293,30 @@
 
 .key .layer-stack .keycap.stacked {
   font-size: inherit;
+  color: inherit;
+}
+
+/* Base and AltGr lead their respective shifted partners. */
+.key .layer-slot .glyph:nth-child(odd) {
+  font-weight: 700;
+}
+
+.key .layer-slot .glyph.alt:not(.empty) {
+  opacity: 1;
+}
+
+.key .layer-slot .glyph.alt.os-conflict {
+  color: color-mix(in srgb, var(--conflict-ink) 50%, var(--key-ink));
+}
+
+.key .layer-slot:is(:hover, :focus-visible) .glyph.empty {
+  color: var(--key-ink);
+  opacity: 0.85;
+}
+
+.key .lang-line[data-lang-index='1'],
+.key .layer-slot .pack.second {
+  color: color-mix(in srgb, var(--accent) 35%, var(--key-ink));
 }
 
 .key .layer-stack .face {
@@ -306,22 +353,22 @@
   overflow: hidden;
 }
 
-.key .lang-line[data-lang-index='1'] .keycap {
-  color: var(--accent);
+.key .lang-line[data-lang-index='2'] {
+  color: color-mix(in srgb, var(--lang-ink-2) 35%, var(--key-ink));
 }
 
-.key .lang-line[data-lang-index='2'] .keycap {
-  color: var(--lang-ink-2);
+.key .lang-line[data-lang-index='3'] {
+  color: color-mix(in srgb, var(--lang-ink-3) 35%, var(--key-ink));
 }
 
-.key .lang-line[data-lang-index='3'] .keycap {
-  color: var(--lang-ink-3);
+.key .lang-line .keycap .pack {
+  color: inherit;
 }
 
 .key .zmk-row .zmk-beh {
   font-size: 0.91em;
   font-variant: small-caps;
-  opacity: 0.55;
+  font-weight: 600;
 }
 
 .key .zmk-row .zmk-rgblayer {
@@ -342,28 +389,29 @@
 }
 
 .key .zmk-row .code {
+  color: inherit;
   font-size: inherit;
   padding: 0 1px;
   margin: 0;
 }
 
+.key .layer-slot .hold,
+.key .param[data-slot='hold'] > .code,
 .key .layer-slot[aria-label^='&mo '] .zmk-row .code {
   background-color: var(--surface);
-  color: var(--text);
-  /* max(11px, ...) sets the CSS token floor. Size independently of the row font so badges stay readable as the board scales. */
-  font-size: max(11px, 0.8rem);
+  color: var(--key-ink);
+  border-radius: 999px;
   font-weight: 700;
-  padding-inline: 3px;
 }
 
-.key .layer-slot:where([aria-label^='&mo ']) .zmk-row {
-  color: var(--text);
-  opacity: 1;
+.key .layer-slot[aria-label^='&mo '] .zmk-row .code {
+  /* max(11px, ...) sets the CSS token floor. Size independently of the row font so badges stay readable as the board scales. */
+  font-size: max(11px, 0.8rem);
+  padding-inline: 3px;
 }
 
 .key .layer-slot[aria-label^='&mo '] .zmk-beh {
   font-size: max(11px, 0.8rem);
-  opacity: 1;
 }
 
 @supports (font-size: calc(12px * (1px / 1px))) {
@@ -424,19 +472,11 @@
   margin: 0 2px;
   border-radius: 2px;
 }
-.key .layer-slot:hover .code.keypad,
-.key .layer-slot:focus-visible .code.keypad,
-.key .layer-slot:hover .keycap.keypad,
-.key .layer-slot:focus-visible .keycap.keypad {
-  background: var(--keypad-wash-on-accent);
-}
 
 .key .zmk-row.legend-hit,
-.key span.legend-hit {
+.key .layer-slot span.legend-hit {
   background: var(--highlight);
   border-radius: 3px;
   padding: 0 2px;
-  color: inherit;
+  color: var(--key-ink);
 }
-
-/* hover preview: gold field around the matching glyph combo */

@@ -371,6 +371,7 @@
       <button
         type="button"
         class="layer-slot multilang-face"
+        class:toned={editor.layerTonesOn}
         class:combo-peek={comboPeekLayer != null}
         class:unpublished={isUnpublished(0)}
         class:symbol-moved={marks.moved}
@@ -412,9 +413,13 @@
       {@const hit = legendHoverHit(row.binding, legendHover)}
       {@const marks = slotAlign(row.binding)}
       {@const occupied = occupiedLayers.has(row.layer)}
+      {@const toned = editor.layerTonesOn && !row.blank}
       <button
         type="button"
         class="layer-slot"
+        class:blank={row.blank}
+        class:toned
+        class:odd-layer={row.layer % 2 === 1}
         class:combo-peek={comboPeekLayer === row.layer}
         class:unpublished={isUnpublished(row.layer)}
         class:symbol-moved={marks.moved}
@@ -422,7 +427,7 @@
         class:altgr-conflict={marks.conflict}
         class:when-held={occupied}
         data-layer={row.layer}
-        style={editor.layerTonesOn ? layerToneStyle(row.layer) : undefined}
+        style={toned ? layerToneStyle(row.layer) : undefined}
         aria-label={layerRowAriaLabel(row, occupied)}
         aria-describedby={
           decode?.layer === row.layer && !inHostSession ? decodeTooltipId : undefined

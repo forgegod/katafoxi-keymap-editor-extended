@@ -1074,6 +1074,32 @@ describe('Key click editor', () => {
     expect(document.querySelector('.legend-decode')).toBeNull()
   })
 
+  it('colors only populated rows and keeps blank rows and all four language slots in place', () => {
+    editor.layerTonesOn = true
+    open({
+      hostView: addHostLanguage(editor.hostLegend, 'ru'),
+      layerBindings: ['&kp A', '&trans', '&none', '&mo 1'].map(parseKeyBinding),
+      layerView: { shown: [0, 1, 2, 3], layer0Raw: false }
+    })
+    const rows = stackRows()
+    expect(rows.map(row => row.dataset.layer)).toEqual(['0', '1', '2', '3'])
+    expect(rows.map(row => row.classList.contains('blank'))).toEqual([false, true, true, false])
+    expect(rows.map(row => row.style.getPropertyValue('--layer-tone'))).toEqual([
+      'var(--layer-tone-0)', '', '', 'var(--layer-tone-3)'
+    ])
+    const packs = [...rows[0].querySelectorAll('.pack')]
+    expect(packs.map(pack => pack.querySelectorAll('.glyph').length)).toEqual([4, 4])
+    expect(rows.filter(row => row.matches('.toned'))).toEqual([rows[0], rows[3]])
+    expect(rows[1].querySelector('.layer-empty')?.textContent).toBe('↓')
+    expect(rows[2].querySelector('.layer-empty')?.textContent).toBe('∅')
+
+    editor.layerTonesOn = false
+    flushSync()
+    expect(stackRows()).toHaveLength(4)
+    expect(document.querySelector('.layer-slot.toned')).toBeNull()
+    expect(rows.every(row => !row.style.getPropertyValue('--layer-tone'))).toBe(true)
+  })
+
   it('opens the editor from a blank &trans composed row', () => {
     open({
       layerBindings: [
@@ -1249,6 +1275,7 @@ describe('Key click editor', () => {
   })
 
   it('stacks every host language on layer 0 and hides the other layers', () => {
+    editor.layerTonesOn = true
     editor.hostLegend = addHostLanguage(addHostLanguage(editor.hostLegend, 'ru'), 'uk')
     open({
       hostView: editor.hostLegend,
@@ -1267,6 +1294,8 @@ describe('Key click editor', () => {
     const rows = stackRows()
     expect(rows).toHaveLength(1)
     expect(rows[0]?.dataset.layer).toBe('0')
+    expect(rows[0].matches('.toned.multilang-face')).toBe(true)
+    expect(rows[0].style.getPropertyValue('--layer-tone')).toBe('var(--layer-tone-0)')
     const lines = [...rows[0].querySelectorAll('.lang-line')].map(line =>
       (line.textContent ?? '').replace(/\s+/g, '')
     )
