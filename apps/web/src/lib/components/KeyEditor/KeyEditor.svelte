@@ -1,10 +1,34 @@
+<script module lang="ts">
+  import type { HostLegendView, ParsedKeymap } from '@keymap-editor/keymap-core'
+
+  export const boardKeyContext = Symbol('board-key')
+  export interface BoardKey {
+    index: number
+    position: string
+    initialLayer: number
+    hostView?: HostLegendView
+    layers: { name: string; hidden: boolean; binding: KeyBindingNode }[]
+    apply: (
+      changes: ReadonlyMap<number, KeyBindingNode>,
+      extras: Pick<ParsedKeymap, 'holdTaps' | 'rgbLayerRecipe'>
+    ) => void
+  }
+</script>
+
 <script lang="ts">
   import fuzzysort from 'fuzzysort'
-  import { onMount } from 'svelte'
+  import { getContext, onMount, tick, untrack } from 'svelte'
+  import { createKeyEditSession } from '../../key-edit-session.svelte'
+  import { layerToneStyle } from '../../layer-tone'
   import {
     behaviorFirmwareNote,
+    composeLegendDecode,
+    formatDecodeWord,
+    layerLegendSymbol,
+    hostKeyByZmk,
     behaviorSlotParam,
     ensureHoldTapPreset,
+    replaceHoldTapTiming,
     HOLD_TAP_PRESETS,
     holdTapPresetFor,
     clampHsb,
@@ -16,6 +40,7 @@
     zmkBehaviorHelp,
     type ZmkBehaviorHelpContext,
     type HoldTapPreset,
+    type HoldTapField,
     type HsbColor,
     type ZmkHoldTap,
     behaviorValueCatalog,
@@ -71,6 +96,7 @@
   }
 
   interface Props {
+    boardKey?: BoardKey
     bindingLabel: string
     unicodeCompatibility?: UnicodeHostLayoutCompatibility
     behaviours: Choice[]
@@ -95,30 +121,123 @@
   }
 
   let {
-    bindingLabel,
+    boardKey,
+    bindingLabel: originalLabel,
     unicodeCompatibility,
     behaviours,
-    editorSlots,
-    activeCodeIndex,
+    editorSlots: originalEditorSlots,
+    activeCodeIndex: originalActiveCodeIndex,
     choices,
     usedKeycodes,
     usedRevision = '',
     usedLayerLabels = [],
     variant = 'key',
-    onSelectBehaviour,
-    onSelectValue,
-    onSelectHsb,
-    onToggleHold,
-    onActivateSlot,
+    onSelectBehaviour: originalOnSelectBehaviour,
+    onSelectValue: originalOnSelectValue,
+    onSelectHsb: originalOnSelectHsb,
+    onToggleHold: originalOnToggleHold,
+    onActivateSlot: originalOnActivateSlot,
     onConfirm,
     onCancel,
     holdTaps,
     helpContext,
-    onChangeHoldTaps
+    onChangeHoldTaps: originalOnChangeHoldTaps
   }: Props = $props()
 
   const searchBox = getSearchContext()
   const search = $derived(searchBox.current)
+
+  const takeBoardKey = getContext<(() => BoardKey | undefined) | undefined>(boardKeyContext)
+  const key = untrack(() => variant === 'encoder' ? undefined : boardKey ?? takeBoardKey?.())
+  const id = $props.id()
+  let activeLayer = $state(key?.initialLayer ?? 0)
+  let announcement = $state('')
+  let tablist = $state<HTMLDivElement>()
+  let main: HTMLDivElement
+  let footer: HTMLElement
+
+  // Keep the original trees, including opaque parameters. Only confirmed
+  // drafts go through the session's normal conversion to a key binding.
+  const changes = new Map<number, KeyBindingNode>()
+  // Presets need their parameter schemas before their definitions exist in
+  // the keymap. Preserve any user-defined schema with the same name.
+  const draftSources = $derived({
+    ...search?.sources,
+    behaviours: {
+      ...Object.fromEntries(HOLD_TAP_PRESETS.map(item => [item.code, item])),
+      ...search?.sources.behaviours
+    }
+  })
+  const rows = key?.layers.map(({ binding, name, hidden }, index) => {
+    const session = createKeyEditSession({
+      sources: () => draftSources,
+      search: () => search,
+      bindings: () => [binding],
+      layerIndex: () => 0,
+      keyIndex: () => key.index,
+      onUpdate: (_, __, next) => changes.set(index, next)
+    })
+    session.openRow(0)
+    return { session, name, hidden, baseline: session.bindingLabel }
+  }) ?? []
+  const session = $derived(rows[activeLayer]?.session)
+  const bindingLabel = $derived(session?.bindingLabel ?? originalLabel)
+  const editorSlots = $derived(session?.slots ?? originalEditorSlots)
+  const activeCodeIndex = $derived(session?.activeSlot?.codeIndex ?? originalActiveCodeIndex)
+  const onSelectValue = $derived(session?.selectValue ?? originalOnSelectValue)
+  const onSelectHsb = $derived(session?.selectHsb ?? originalOnSelectHsb)
+  const onToggleHold = $derived(session?.toggleHold ?? originalOnToggleHold)
+  const onActivateSlot = $derived(session?.openEditor ?? originalOnActivateSlot)
+
+  const timingBase = $derived.by(() => {
+    if (!key) return holdTaps
+    let list = [...(holdTaps ?? [])]
+    for (const row of rows) {
+      const code = String(row.session.slots[0]?.value)
+      if (row.session.bindingLabel !== row.baseline && holdTapPresetFor(code)) {
+        list = ensureHoldTapPreset(list, code)
+      }
+    }
+    return list
+  })
+
+  // HoldTapFields returns a shared definition. Replay only the fields each
+  // layer changed, so reverting one layer cannot resurrect its values on another.
+  type TimingEdit = {
+    layer: number
+    code: string
+    field: HoldTapField
+    value: ZmkHoldTap[HoldTapField]
+  }
+  let timingEdits = $state<TimingEdit[]>([])
+  const sharedTiming = $derived.by(() => {
+    let list = timingBase
+    for (const { code, field, value } of timingEdits) {
+      list = replaceHoldTapTiming(list, code, { [field]: value })
+    }
+    return list
+  })
+
+  function editTiming(list: ZmkHoldTap[]) {
+    const code = behaviourCode
+    const before = sharedTiming?.find(node => node.code === code)
+    const after = list.find(node => node.code === code)
+    const baseline = timingBase?.find(node => node.code === code)
+    let edits = timingEdits
+    for (const field of timingFields) {
+      const value = after?.[field]
+      if (value === before?.[field]) continue
+      edits = edits.filter(edit =>
+        edit.layer !== activeLayer || edit.code !== code || edit.field !== field
+      )
+      const previous = edits.findLast(edit => edit.code === code && edit.field === field)
+      if (value !== (previous ? previous.value : baseline?.[field])) {
+        edits.push({ layer: activeLayer, code, field, value })
+      }
+    }
+    timingEdits = edits
+  }
+  const onChangeHoldTaps = $derived(key ? editTiming : originalOnChangeHoldTaps)
 
   let pickedBehaviour = $state<string | number | null>(null)
   let query = $state('')
@@ -158,7 +277,9 @@
   let stagedRgbLayerRecipe = $state(false)
   const rgbLayerEdit = $derived(isRgbLayerRecipeCode(behaviourValue))
   const unicodeEdit = $derived(behaviourValue === '&uc')
-  let unicodeReady = $state(false)
+  let unicodeVersions = $state<Record<number, number>>({})
+  let unicodeValid = $state<Record<number, boolean>>({})
+  const unicodeReady = $derived(unicodeValid[activeLayer] ?? false)
   const layerSlot = $derived(paramSlots.find(slot => slot.param === 'layer'))
   const hsbSlot = $derived(paramSlots.find(slot => slot.param === 'hsb'))
   const hsbValue = $derived(
@@ -238,7 +359,7 @@
   )
   /** Preset node kept in the dialog until Apply. Cancel drops it. */
   let stagedHoldTaps = $state<ZmkHoldTap[] | null>(null)
-  const timingList = $derived(stagedHoldTaps ?? holdTaps)
+  const timingList = $derived(stagedHoldTaps ?? sharedTiming)
   const autoshift = $derived(behaviourCode === '&as')
 
   /** A preset the keymap does not have yet stays local until Apply. */
@@ -266,7 +387,7 @@
   function choosePreset(next: HoldTapPreset) {
     if (!onChangeHoldTaps) return
     if (behaviourCode === next.code) return
-    stagePreset(next.code)
+    if (!key) stagePreset(next.code)
     stagedRgbLayerRecipe = false
     // Behaviour chips store a local override. Presets must replace it, or the
     // row stays on &mt after the session draft has already moved.
@@ -384,12 +505,42 @@
     return filteredGroups.filter(group => selected.has(group.context))
   })
 
+  const gridGroups = $derived(key && keycodePicker
+    ? visibleGroups.map(group => ({
+        ...group,
+        items: group.items.map(choice => hostKeyByZmk(String(choice.code))
+          ? { ...choice, osMapped: true }
+          : choice)
+      }))
+    : visibleGroups)
   const showGroupTitles = $derived(visibleGroups.length > 1)
   const activeHolds = $derived(
     collectActiveHolds(editorSlots, activeKeySlot?.codeIndex ?? activeCodeIndex)
   )
   const needsTerminal = $derived(needsTerminalKey(showHolds, activeHolds, paramSlots))
-  const canConfirm = $derived(unicodeEdit ? unicodeReady : canConfirmBinding(editorSlots))
+  const tabs = $derived(rows.map(({ session, baseline, name, hidden }, index) => {
+    const label = session.bindingLabel
+    const unicode = session.slots[0]?.value === '&uc'
+    const dirty = label !== baseline || (unicode && unicodeValid[index] === false) ||
+      timingEdits.some(edit => edit.layer === index)
+    const incomplete = dirty && !(unicode ? unicodeValid[index] : canConfirmBinding(session.slots))
+    const transparent = label === '&trans' && index > 0
+    const title = `${layerLegendSymbol(index)} ${name}`
+    const ariaLabel = [
+      title, label, transparent && 'passes L0', hidden && 'hidden on board',
+      dirty && 'Edited', incomplete && 'incomplete'
+    ].filter(Boolean).join(', ')
+    return { name, title, ariaLabel, hidden, label, dirty, incomplete, transparent }
+  }))
+  const dirtyCount = $derived(tabs.filter(tab => tab.dirty).length)
+  const unfinished = $derived(tabs.findIndex(tab => tab.incomplete))
+  const canConfirm = $derived(key ? unfinished < 0 : unicodeEdit ? unicodeReady : canConfirmBinding(editorSlots))
+  const applyReason = $derived(
+    unicodeEdit && !unicodeReady ? 'Enter valid Unicode input.'
+      : unfinished >= 0 ? `Finish or revert ${tabs[unfinished].title} before applying.`
+      : !canConfirm ? 'Pick a key to finish the combo.'
+      : ''
+  )
   const pickKeyHint = $derived(
     shouldShowPickKeyHint(catalogSlot, paramSlots, needsTerminal)
   )
@@ -415,7 +566,18 @@
       : 'Value'
   )
 
+  function onSelectBehaviour(choice: Choice) {
+    if (!session) return originalOnSelectBehaviour(choice)
+    // Only keep edits contributed by layers still using this hold-tap.
+    const previous = String(session.slots[0]?.value)
+    if (choice.code !== previous) {
+      timingEdits = timingEdits.filter(edit => edit.layer !== activeLayer || edit.code !== previous)
+    }
+    session.selectBehaviour(choice)
+  }
+
   function chooseBehaviour(choice: Choice) {
+    if (choice.code === '&uc' && unicodeEdit) return
     stagedHoldTaps = null
     stagedRgbLayerRecipe = isRgbLayerRecipeCode(choice.code)
     pickedBehaviour = choice.code ?? null
@@ -474,7 +636,82 @@
     terminalKeySlot(editorSlots, activeKeySlot?.codeIndex ?? activeCodeIndex)?.value
   )
 
+  // Decode the terminal HID key, never command parameters or layer numbers.
+  const output = $derived(activeKeySlot && terminalValue && !unicodeEdit
+    ? composeLegendDecode({ value: '&kp', params: [{ value: terminalValue, params: [] }] }, key?.hostView)
+    : null)
+  const mapping = $derived(unicodeEdit ? 'Unicode macro'
+    : output?.keycode ? 'OS-mapped'
+    : activeKeySlot ? terminalValue ? 'Non-character key' : 'Choose a key'
+    : 'Firmware only')
+
+  function focusTab() {
+    const tab = tablist?.querySelector<HTMLElement>('[aria-selected="true"]')
+    tab?.focus({ preventScroll: true })
+    tab?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+  }
+
+  function switchLayer(index: number, revert = false) {
+    if (!revert && index === activeLayer) {
+      focusTab()
+      return
+    }
+    if (revert) {
+      const { session } = rows[index]
+      session.closeEditor()
+      session.openRow(0)
+      timingEdits = timingEdits.filter(edit => edit.layer !== index)
+      unicodeVersions[index] = (unicodeVersions[index] ?? 0) + 1
+      delete unicodeValid[index]
+    }
+    activeLayer = index
+    pickedBehaviour = null
+    pinnedContexts = null
+    query = ''
+    main.scrollTop = 0
+    announcement = revert ? `Reverted ${tabs[index].title}.` : `Editing ${tabs[index].title}.`
+    void tick().then(focusTab)
+  }
+
+  function navigate(event: KeyboardEvent) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    const count = rows.length
+    let index = activeLayer
+    switch (event.key) {
+      case 'ArrowLeft': index = (index + count - 1) % count; break
+      case 'ArrowRight': index = (index + 1) % count; break
+      case 'Home': index = 0; break
+      case 'End': index = count - 1; break
+      default: return
+    }
+    event.preventDefault()
+    switchLayer(index)
+  }
+
   function handleApply() {
+    if (key) {
+      if (unfinished >= 0) {
+        const reason = applyReason
+        switchLayer(unfinished)
+        announcement = reason
+        return
+      }
+      if (dirtyCount) {
+        const extras: Pick<ParsedKeymap, 'holdTaps' | 'rgbLayerRecipe'> = {}
+        if (timingEdits.length || sharedTiming?.length !== (holdTaps?.length ?? 0)) {
+          extras.holdTaps = sharedTiming
+        }
+        rows.forEach(({ session, baseline }) => {
+          if (session.bindingLabel !== baseline) session.confirm()
+        })
+        if ([...changes.values()].some(binding => isRgbLayerRecipeCode(binding.value))) {
+          extras.rgbLayerRecipe = true
+        }
+        key.apply(changes, extras)
+      }
+      onCancel() // Close the original single-row session without a second write.
+      return
+    }
     if (canConfirm) {
       const staged: KeyEditorConfirmStaged = {}
       if (stagedHoldTaps) staged.holdTaps = stagedHoldTaps
@@ -496,12 +733,28 @@
 
   function handleKeyDown(event: KeyboardEvent) {
     if (event.isComposing || event.repeat) return
+    // Modal's generic focus loop includes every button, even inactive tabs.
+    if (key && event.key === 'Tab' && event.target instanceof Element) {
+      if (event.ctrlKey || event.altKey || event.metaKey) return
+      const first = tablist?.querySelector('[aria-selected="true"]')
+      const buttons = footer.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
+      const lastButton = buttons[buttons.length - 1]
+      if (event.shiftKey && event.target === first) {
+        event.preventDefault()
+        lastButton?.focus()
+      } else if (!event.shiftKey && event.target === lastButton) {
+        event.preventDefault()
+        focusTab()
+      }
+      return
+    }
     if (event.key !== 'Enter') return
-    const choosing =
-      !canConfirm &&
-      event.target instanceof HTMLButtonElement &&
-      !event.target.classList.contains('key-editor-ok')
-    if (choosing) return
+    if (
+      event.target instanceof Element &&
+      event.target.closest('.key-editor-main button:not(.key-editor-ok), .key-editor-footer, a, select, input[type="color"]')
+    ) return
+    if (event.target instanceof HTMLInputElement && event.target.type === 'number') event.target.blur()
+    if (!canConfirm && event.target instanceof HTMLButtonElement) return
     event.preventDefault()
     event.stopPropagation()
     handleApply()
@@ -509,6 +762,7 @@
 
   // One listener for the dialog lifetime; handleKeyDown reads latest canConfirm/slots.
   onMount(() => {
+    if (key) void tick().then(focusTab)
     const onKey = (event: KeyboardEvent) => handleKeyDown(event)
     window.addEventListener('keydown', onKey)
     return () => {
@@ -518,35 +772,71 @@
 </script>
 
 <div class="key-editor">
-  <!-- Result sticker above the panel — not a window title. -->
-  <div class="key-editor-preview">
-    <code id="key-editor-binding" class="binding">{previewLabel}</code>
-    <div class="key-editor-preview-actions">
-      <button
-        type="button"
-        class="key-editor-ok"
-        class:blocked={!canConfirm}
-        aria-label={canConfirm ? 'Apply' : unicodeEdit ? 'Enter valid Unicode input' : 'Pick a key to finish the combo'}
-        title={canConfirm ? 'Apply (Enter)' : unicodeEdit ? 'Enter valid Unicode input' : 'Pick a key to finish the combo'}
-        disabled={unicodeEdit && !canConfirm}
-        onclick={handleApply}
-      >
-        ✓
-      </button>
-      <button
-        type="button"
-        class="key-editor-cancel"
-        aria-label="Cancel"
-        title="Cancel (Esc)"
-        onclick={onCancel}
-      >
-        ×
-      </button>
+  {#if key}
+    <header class="key-editor-context">
+      <div class="key-editor-identity">
+        <strong>Key {key.index}</strong> {key.position}
+      </div>
+      <div class="key-editor-output">
+        <strong>{mapping}</strong>
+        {#each output?.current ?? [] as column}
+          <span>{column.language.toUpperCase()} <bdi>{formatDecodeWord(column)}</bdi></span>
+        {/each}
+      </div>
+    </header>
+    <div
+      class="key-editor-tabs"
+      class:many={tabs.length >= 6}
+      role="tablist"
+      tabindex="-1"
+      aria-label="Key layers"
+      bind:this={tablist}
+      onkeydown={navigate}
+    >
+      {#each tabs as tab, index}
+        {@const active = index === activeLayer}
+        {@const symbol = layerLegendSymbol(index)}
+        <button
+          type="button"
+          role="tab"
+          id={`${id}-layer-${index}`}
+          aria-controls={`${id}-panel`}
+          aria-selected={active}
+          aria-label={tab.ariaLabel}
+          tabindex={active ? 0 : -1}
+          style={layerToneStyle(index)}
+          onclick={() => switchLayer(index)}
+        >
+          <span class="key-editor-layer-name">
+            <b>{symbol}</b>
+            <span>{tab.name}</span>
+            {#if tab.hidden}<span aria-hidden="true" title="Hidden on board">⊘</span>{/if}
+          </span>
+          <code
+            class:binding={active}
+            class:transparent={tab.transparent}
+            id={active ? 'key-editor-binding' : undefined}
+          >{tab.label}</code>{#if tab.transparent}<i>{' (passes L0)'}</i>{/if}
+          {#if tab.dirty}
+            <span class="key-editor-edited">● Edited{tab.incomplete ? ' · Incomplete' : ''}</span>
+          {/if}
+        </button>
+      {/each}
     </div>
-  </div>
+    <span class="key-editor-status" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
+  {:else}
+    <header class="key-editor-preview">
+      <code id="key-editor-binding" class="binding">{previewLabel}</code>
+    </header>
+  {/if}
 
-  <div class="key-editor-body">
-    <div class="key-editor-main">
+  <div
+    class="key-editor-body"
+    role={key ? 'tabpanel' : undefined}
+    id={key ? `${id}-panel` : undefined}
+    aria-labelledby={key ? `${id}-layer-${activeLayer}` : undefined}
+  >
+    <div class="key-editor-main" bind:this={main}>
       <div class="key-editor-choice-block" data-behavior-choice>
         <BehaviourRow
           behaviours={behaviourChoices}
@@ -554,6 +844,19 @@
           activeCode={behaviourValue}
           onChoose={chooseBehaviour}
         />
+
+        {#if key}
+          <p class="key-editor-mapping" role="status">
+            <strong>{behaviourCode}</strong>
+            {#if unicodeEdit}
+              sends a Unicode macro and requires host input setup.
+            {:else if activeKeySlot}
+              uses the OS layout for character keys{timingFields.length ? ' on tap' : ''}.
+            {:else}
+              runs in firmware without OS layout translation.
+            {/if}
+          </p>
+        {/if}
 
         {#if showPresets}
           <section class="key-editor-row" data-behavior-presets>
@@ -622,16 +925,35 @@
         <p class="key-editor-note">{firmwareNote}</p>
       {/if}
 
-      {#if unicodeEdit}
+      {#if key}
+        <!-- Keep a visited Unicode picker alive across tab changes, including invalid input. -->
+        {#each rows as row, index}
+          {#if row.session.slots[0]?.value === '&uc' && (activeLayer === index || unicodeValid[index] != null)}
+            {#key unicodeVersions[index]}
+              <div hidden={index !== activeLayer}>
+                <UnicodePicker
+                  value={parseKeyBinding(row.session.bindingLabel)}
+                  compatibility={unicodeCompatibility}
+                  onChange={binding => {
+                    unicodeValid[index] = binding != null
+                    if (binding) row.session.selectBehaviour({ code: '&uc', unicodeBinding: binding })
+                  }}
+                />
+              </div>
+            {/key}
+          {/if}
+        {/each}
+      {:else if unicodeEdit}
         <UnicodePicker
           value={parseKeyBinding(bindingLabel)}
           compatibility={unicodeCompatibility}
           onChange={binding => {
-            unicodeReady = binding != null
+            unicodeValid[activeLayer] = binding != null
             if (binding) onSelectBehaviour({ code: '&uc', unicodeBinding: binding })
           }}
         />
-      {:else}
+      {/if}
+      {#if !unicodeEdit}
       {#each inlineSlots as slot (slot.codeIndex)}
         {@const options = catalogKeyChoices(choicesFor(slot.param))}
         {@const labelOf = buildChoiceLabeler(options)}
@@ -715,6 +1037,7 @@
         {#if showFilter}
           <input
             class="key-editor-filter"
+            aria-label="Filter values"
             type="search"
             placeholder="Filter values…"
             bind:value={query}
@@ -726,6 +1049,9 @@
             <span class="key-editor-legend-swatch selected" aria-hidden="true"></span>
             Selected
           </li>
+          {#if key}
+            <li><span class="key-editor-mapped" aria-hidden="true">A</span> OS-mapped character</li>
+          {/if}
           {#if dimUsed}
             <li>
               <span class="key-editor-legend-swatch used" aria-hidden="true"></span>
@@ -742,9 +1068,9 @@
           </li>
         </ul>
 
-        {#key `${usedRevision}:${activeKeySlot.codeIndex}`}
+        {#key `${activeLayer}:${usedRevision}:${activeKeySlot.codeIndex}`}
           <ValueGrid
-            groups={visibleGroups}
+            groups={gridGroups}
             {showGroupTitles}
             {searching}
             {pickKeyHint}
@@ -783,9 +1109,50 @@
           {/if}
         </div>
       {:else if inlineSlots.length === 0}
-        <p class="key-editor-empty">This behaviour applies immediately.</p>
+        <p class="key-editor-empty">This behaviour takes no value.</p>
       {/if}
       {/if}
     </div>
   </div>
+
+  <footer class="key-editor-footer" bind:this={footer}>
+    {#if key}
+      <div class="key-editor-count">
+        {#if tabs.length > 1}<span>← → Switch layers</span>{/if}
+        <strong>{dirtyCount} {dirtyCount === 1 ? 'layer' : 'layers'} edited</strong>
+      </div>
+      <button
+        type="button"
+        class="key-editor-revert"
+        disabled={!tabs[activeLayer].dirty}
+        onclick={() => switchLayer(activeLayer, true)}
+      ><span aria-hidden="true">↺ </span>Revert {tabs[activeLayer].title}</button>
+    {/if}
+    <button
+      type="button"
+      class="key-editor-cancel"
+      aria-label="Cancel"
+      aria-keyshortcuts="Escape"
+      onclick={onCancel}
+    >
+      Cancel <span aria-hidden="true">(Esc)</span>
+    </button>
+    {#if applyReason}
+      <span class="key-editor-status" id={`${id}-reason`}>{applyReason}</span>
+    {/if}
+    <button
+      type="button"
+      class="key-editor-ok"
+      class:blocked={!canConfirm}
+      aria-label="Apply"
+      aria-labelledby={`${id}-apply`}
+      aria-describedby={applyReason ? `${id}-reason` : undefined}
+      aria-keyshortcuts="Enter"
+      disabled={unicodeEdit && !unicodeReady}
+      onclick={handleApply}
+    >
+      <span id={`${id}-apply`}>{tabs.length > 1 ? 'Apply all' : 'Apply'}</span>
+      <span aria-hidden="true">(Enter)</span>
+    </button>
+  </footer>
 </div>

@@ -17,6 +17,7 @@
 
   interface Choice extends CatalogChoice {
     faIcon?: string
+    osMapped?: boolean
   }
 
   interface Props {
@@ -77,7 +78,7 @@
   }
 
   function valueTooltip(choice: Choice): string {
-    const base = catalogChoiceTooltip(choice)
+    const base = catalogChoiceTooltip(choice) + (choice.osMapped ? '\nOS-mapped' : '')
     if (!dimUsed) return base
     const layers = usedLayersForChoice(choice, used)
     return formatUsedChoiceTooltip(base, layers, usedLayerLabels)
@@ -152,6 +153,7 @@
     type="button"
     class="key-editor-choice {extraClass}"
     class:active={isActiveChoice(item)}
+    class:os-mapped={item.osMapped}
     class:used={isUsedChoice(item) && !isActiveChoice(item)}
     class:os-limited={choiceOsSupportLimited(item)}
     class:keypad={isKeypadChoice(item)}

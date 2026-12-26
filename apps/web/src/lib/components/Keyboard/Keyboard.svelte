@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { setContext } from 'svelte'
+  import { boardKeyContext, type BoardKey } from '../KeyEditor/KeyEditor.svelte'
+  import { schemeKeyCenters } from '../../matrix-scheme'
   import SymbolAlignKey from '../SymbolAlignKey.svelte'
   import {
     absentLayoutIndexes,
@@ -8,6 +11,7 @@
     mergeHoldTapCatalog,
     mergeRecipeCatalog,
     effectiveShownLayers,
+    standardLayerView,
     isBlankLayerBinding,
     layerLegendSymbol,
     shouldOfferComboDictionary,
@@ -332,34 +336,90 @@
     `width:${bounds.width}px;height:${bounds.height}px;transform-origin:0 0;transform:scale(${scale}) translate(${-bounds.minX}px,${-bounds.minY}px)`
   )
 
-  function handleUpdateLayer(
-    layerIndex: number,
-    updatedLayer: KeyBindingNode[]
+  function applyKeyEdits(
+    keyIndex: number,
+    changes: ReadonlyMap<number, KeyBindingNode>,
+    extras: Pick<ParsedKeymap, 'holdTaps' | 'rgbLayerRecipe'> = {}
   ) {
-    const layers = [
-      ...keymap.layers.slice(0, layerIndex),
-      updatedLayer,
-      ...keymap.layers.slice(layerIndex + 1)
-    ]
-    onUpdate({ ...keymap, layers })
+    const layers = keymap.layers.slice()
+    for (const [layerIndex, binding] of changes) {
+      // The board shows missing positions as &none. Materialize only the
+      // gap before the edited key and leave untouched layers alone.
+      const row = layers[layerIndex].slice()
+      while (row.length < keyIndex) row.push({ value: '&none', params: [] })
+      row[keyIndex] = binding
+      layers[layerIndex] = row
+    }
+    const promotion = [...changes.values()].find(binding => !isBlankLayerBinding(binding))
+    if (schemeMode && promotion) editor.promoteAbsentKey(keyIndex, promotion)
+    onUpdate({ ...keymap, ...extras, layers })
   }
 
-  function handleUpdateBinding(
-    keyIndex: number,
-    layerIndex: number,
-    binding: KeyBindingNode
-  ) {
-    const layer = keymap.layers[layerIndex]
-    if (!layer) return
-    if (keyIndex < 0 || keyIndex >= layer.length) return
-    if (schemeMode && !isBlankLayerBinding(binding)) {
-      editor.promoteAbsentKey(keyIndex, binding)
+  function handleUpdateBinding(key: number, layer: number, binding: KeyBindingNode) {
+    applyKeyEdits(key, new Map([[layer, binding]]))
+  }
+
+  function verticalPosition(key: LayoutKey, visible: number[]) {
+    const physical = visible.map(i => layout[i]).filter(item => !item.absent)
+    if (key.row != null) {
+      const rows = physical.flatMap(item => item.row == null ? [] : [item.row])
+      if (key.row === Math.min(...rows)) return 'Top'
+      if (key.row === Math.max(...rows)) return 'Bottom'
+    } else {
+      // Without matrix metadata allow up to half a key of column stagger.
+      const heights = physical.map(item => item.y)
+      if (key.y <= Math.min(...heights) + 0.5) return 'Top'
+      if (key.y >= Math.max(...heights) - 0.5) return 'Bottom'
     }
-    handleUpdateLayer(layerIndex, [
-      ...layer.slice(0, keyIndex),
-      binding,
-      ...layer.slice(keyIndex + 1)
-    ])
+    return 'Middle'
+  }
+
+  // Key owns opening/closing its modal. Capture the activating row before its
+  // click handler stops propagation, including clicks from keyboard activation.
+  let selectedKey: BoardKey | undefined
+  // Transfer ownership to the mounted editor. Closing it (including Escape
+  // and backdrop dismissal) releases the snapshot without a board-side cache.
+  setContext(boardKeyContext, () => {
+    const snapshot = selectedKey
+    selectedKey = undefined
+    return comboMode ? undefined : snapshot
+  })
+
+  function captureKey(event: MouseEvent) {
+    selectedKey = undefined
+    if (comboMode || event.altKey || !(event.target instanceof Element)) return
+    const slot = event.target.closest<HTMLElement>('.layer-slot[data-layer]')
+    const key = slot?.closest('.key')
+    if (!slot || !key || !key.parentElement) return
+    // KeyboardLayout renders keys in layout order, skipping absent/display slots.
+    const visible = layout.map((_, i) => i).filter(i => !hiddenKeys.has(i))
+    const keys = [...key.parentElement.children].filter(child => child.matches('.key'))
+    if (keys.length !== visible.length) return
+    const index = visible[keys.indexOf(key)]
+    if (index == null) return
+
+    const points = schemeKeyCenters(layout)
+    const point = points[index]
+    const center = bounds.minX + bounds.width / 2
+    const side = Math.abs(point.x - center) < 0.5 ? 'Center' : point.x < center ? 'Left' : 'Right'
+    const position = verticalPosition(layout[index], visible)
+    const row = layout[index].row ?? Math.round(layout[index].y)
+    const col = layout[index].col ?? Math.round(layout[index].x)
+    const shown = editor.multilangViewOn
+      ? [0]
+      : effectiveShownLayers(layerView ?? standardLayerView(), keymap.layers.length)
+    selectedKey = {
+      index,
+      position: `${position}-${side.toLowerCase()} · Row ${row + 1} · Col ${col + 1}${side === 'Center' ? '' : ' · ' + side + ' hand'}`,
+      initialLayer: Number(slot.dataset.layer),
+      hostView,
+      layers: availableLayers.map(({ code, description }) => ({
+        name: description,
+        hidden: !shown.includes(code),
+        binding: keymap.layers[code][index] ?? { value: '&none', params: [] }
+      })),
+      apply: (changes, extras) => applyKeyEdits(index, changes, extras)
+    }
   }
 
 </script>
@@ -371,7 +431,7 @@
   <div class="keyboard-column" class:with-sensors={hasEncoders}>
     <div class="keyboard-stage" bind:this={stageEl}>
       <div class="keyboard-fit" style={fitStyle}>
-        <div class="keyboard-canvas" style={canvasStyle}>
+        <div class="keyboard-canvas" style={canvasStyle} onclickcapture={captureKey}>
           {#if isReady}
             <KeyboardLayout
               {layout}

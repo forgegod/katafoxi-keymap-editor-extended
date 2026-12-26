@@ -1,115 +1,271 @@
   .key-editor {
+    --hover-selection: var(--selection);
     box-sizing: border-box;
-    /* Content-ish width after dropping the title rail; nav wraps below. */
+    display: flex;
+    flex-direction: column;
     width: min(900px, 94vw);
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
-    overflow: visible;
-    background: none;
-    padding: 0;
-    box-shadow: none;
-  }
-
-  .key-editor-body {
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    width: 100%;
-    max-height: min(calc(100vh - 9rem), 920px);
-    overflow: hidden;
+    /* Modal reserves 72px above its contents. */
+    max-height: min(980px, calc(100dvh - 84px));
+    color: var(--text);
     background: var(--surface);
     border-radius: 10px;
     box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
-  }
-
-  /* Result sticker above the panel — narrow, centered, not a window title. */
-  .key-editor-preview {
-    align-self: center;
-    z-index: 2;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    flex-shrink: 0;
-    width: fit-content;
-    max-width: min(100%, 70vw);
-    margin: 0 0 12px;
-    padding: 8px 8px 8px 16px;
-    background: var(--dark-surface);
-    border-radius: 10px;
-    box-shadow: 0 8px 28px rgba(20, 24, 36, 0.38);
-  }
-
-  .key-editor-preview .binding {
-    box-sizing: border-box;
-    min-width: 14em;
-    max-width: min(40em, 70vw);
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--dark-ink);
-    font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-      monospace;
-    font-size: var(--font-lg);
-    font-weight: 600;
+    font-size: var(--font-md);
     line-height: 1.4;
-    text-align: center;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
-  .key-editor-preview-actions {
+  .key-editor-body {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .key-editor-preview,
+  .key-editor-context,
+  .key-editor-footer {
     display: flex;
     align-items: center;
-    gap: 4px;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 10px 14px;
+    overflow-wrap: anywhere;
   }
 
-  .key-editor-ok,
-  .key-editor-cancel {
+  .key-editor-preview,
+  .key-editor-context {
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .key-editor-identity {
+    color: var(--text-muted);
+  }
+
+  .key-editor-identity strong {
+    margin-right: 6px;
+    color: var(--text);
+    font-size: var(--font-lg);
+    text-transform: uppercase;
+  }
+
+  .key-editor-output {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    white-space: nowrap;
+    color: var(--accent-strong);
+    font-size: var(--font-sm);
+  }
+
+  .key-editor-output span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 5px;
+    padding: 2px 6px;
+    background: var(--surface-sunken);
+    font-weight: 600;
+  }
+
+  .key-editor-output bdi {
+    color: var(--text);
+    font: 500 var(--font-lg) var(--glyph-font);
+    letter-spacing: 0.1em;
+  }
+
+  .key-editor-tabs {
+    display: flex;
+    flex: none;
+    gap: 6px;
+    padding: 8px 14px;
+    overflow-x: auto;
+    scroll-padding-inline: 8px;
+    scrollbar-width: thin;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .key-editor-tabs button {
     box-sizing: border-box;
-    width: 32px;
-    height: 32px;
-    border: none;
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.1);
-    color: var(--dark-ink-soft);
+    flex: 1 1 0;
+    min-width: 140px;
+    min-height: 74px;
+    padding: 6px 8px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    text-align: left;
     cursor: pointer;
-    font-size: var(--font-icon);
-    line-height: 32px;
-    padding: 0;
+    overflow-wrap: anywhere;
+    align-content: start;
   }
 
-  .key-editor-ok:hover:not(:disabled):not(.blocked) {
-    background: var(--ok-fill-strong);
+  .key-editor-tabs.many button {
+    flex: 0 0 max(140px, 19%);
+  }
+
+  .key-editor-tabs button:hover,
+  .key-editor-tabs button[aria-selected="true"] {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--layer-tone, var(--accent)) 8%, var(--surface));
+  }
+
+  .key-editor-tabs button[aria-selected="true"] {
+    box-shadow: inset 0 -3px var(--accent);
+  }
+
+  .key-editor-layer-name {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 3px;
+    font-weight: 600;
+  }
+
+  .key-editor-layer-name b {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--layer-tone, var(--accent)) 18%, var(--surface));
+    font-size: var(--font-sm);
+  }
+
+  .key-editor-layer-name [aria-hidden] {
+    margin-left: auto;
+    font-size: var(--font-lg);
+  }
+
+  .key-editor-tabs [aria-selected="true"] b,
+  .key-editor-footer .key-editor-ok {
     color: var(--on-accent);
+    background: var(--accent);
+    border-color: var(--accent);
   }
 
-  .key-editor-ok.blocked {
-    opacity: 0.45;
+  .key-editor-tabs .transparent,
+  .key-editor-tabs i {
+    color: var(--text-muted);
+    font-size: var(--font-sm);
+    font-style: italic;
   }
 
-  .key-editor-ok.blocked:hover {
-    background: rgba(255, 255, 255, 0.16);
-    color: var(--dark-ink-soft);
+  .key-editor-edited::first-letter {
+    color: var(--warn);
   }
 
-  .key-editor-cancel:hover {
-    background: rgba(255, 255, 255, 0.2);
-    color: var(--on-accent);
+  .key-editor-edited {
+    display: block;
+    margin-top: 2px;
+    color: var(--warn-ink);
+    font-size: var(--font-sm);
+    font-weight: 600;
   }
 
-  .key-editor-preview-actions button:focus-visible {
-    outline: 2px solid var(--dark-ink);
-    outline-offset: 1px;
+  .key-editor-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
-  .key-editor-ok:disabled {
-    opacity: 0.35;
+  .key-editor-mapping {
+    margin: 0;
+    font-size: var(--font-sm);
+    color: var(--text-muted);
+  }
+
+  .key-editor-footer {
+    justify-content: flex-end;
+    flex: none;
+    border-top: 1px solid var(--border);
+    gap: 8px;
+  }
+
+  .key-editor-count {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    margin-right: auto;
+    font-size: var(--font-sm);
+    color: var(--text-muted);
+  }
+
+  .key-editor-footer button {
+    min-height: 34px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 5px 10px;
+    color: var(--text);
+    background: var(--surface);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+
+  .key-editor-footer button:hover:not(:disabled) {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px currentColor;
+  }
+
+  .key-editor-footer button:disabled {
     cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  .key-editor-footer .blocked {
+    border-style: dashed;
+    background: var(--surface-sunken);
+    color: var(--text);
+  }
+
+  @media (max-width: 44rem) {
+    .key-editor-context,
+    .key-editor-footer {
+      padding: 8px;
+      font-size: var(--font-sm);
+    }
+
+    .key-editor-tabs {
+      padding: 5px 8px;
+    }
+
+    .key-editor-count {
+      flex: 1 1 30%;
+      flex-direction: column;
+    }
+
+    .key-editor-footer .key-editor-revert {
+      max-width: 58%;
+    }
+
+    .key-editor-footer :is(.key-editor-ok, .key-editor-cancel) {
+      flex: 1 0 42%;
+    }
+
+    .key-editor-main .key-editor-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+    }
+
+    .key-editor-main .key-editor-section-label {
+      width: auto;
+      border: none;
+      padding: 0;
+    }
+
+    .key-editor-main .key-editor-behavior .key-editor-note {
+      margin-left: 0;
+    }
+  }
+
+  /* Keep the footer reachable and let the whole form scroll on short screens. */
+  .key-editor-main > * {
+    flex-shrink: 0;
   }
 
   .key-editor-main {
@@ -170,9 +326,7 @@
     font-size: var(--font-sm);
   }
 
-  /* Beat the global #app-root select rule so term and flavor share one height. */
-  #app-root .key-editor-behavior-fields input,
-  #app-root .key-editor-behavior-fields select {
+  .key-editor.key-editor .key-editor-behavior-fields :is(input, select) {
     box-sizing: border-box;
     height: var(--chrome-h);
     min-height: var(--chrome-h);
@@ -231,7 +385,6 @@
     align-items: center;
     gap: 4px;
     min-width: 0;
-    overflow: hidden;
   }
 
   .key-editor .key-editor-chip {
@@ -348,26 +501,26 @@
   }
 
   .key-editor-legend-swatch.used {
-    opacity: 0.42;
+    border: 1px dotted var(--text-muted);
     background: var(--fill);
   }
 
   .key-editor-legend-swatch.limited {
     border-style: dashed;
     border-width: 1.5px;
-    border-color: var(--amber-strong);
+    border-color: var(--warn);
   }
 
   .key-editor-legend-swatch.alias {
     border-style: dashed;
     border-width: 1.5px;
-    border-color: var(--border);
+    border-color: var(--text-muted);
   }
 
   .key-editor-values {
     --outline-clearance: 4px;
     flex: 1 1 auto;
-    min-height: 0;
+    min-height: 132px;
     overflow: auto;
     padding: var(--outline-clearance);
     scroll-padding: var(--outline-clearance);
@@ -458,13 +611,8 @@
   }
 
   .key-editor-choice.media-alt {
-    opacity: 0.72;
     border-style: dashed;
     color: var(--text-muted);
-  }
-
-  .key-editor-choice.media-alt.used {
-    opacity: 0.38;
   }
 
   .key-editor-choice.media-alt.active {
@@ -472,24 +620,15 @@
     color: var(--text);
   }
 
-  .key-editor-grid.media-alt {
-    opacity: 0.95;
-  }
-
   /* ZMK OS table: caution border, not fade — fade is reserved for "already used". */
   .key-editor-choice.os-limited {
     border-style: dashed;
-    border-color: var(--amber-strong);
+    border-color: var(--warn);
     color: var(--text);
   }
 
   .key-editor-choice.os-limited:hover {
     border-color: var(--hover-selection);
-  }
-
-  /* HID dump is mostly limited — keep a quiet dash so the grid does not glow amber. */
-  .key-editor-grid.codes .key-editor-choice.os-limited {
-    border-color: color-mix(in srgb, var(--amber-strong) 40%, var(--border-subtle));
   }
 
   .key-editor-band-label {
@@ -589,7 +728,7 @@
   .key-editor-choice {
     cursor: pointer;
     min-width: 2em;
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--border-strong);
     background: var(--key-face);
     color: var(--text);
     border-radius: 4px;
@@ -627,7 +766,8 @@
   }
 
   .key-editor-choice.used {
-    opacity: 0.42;
+    color: var(--text-muted);
+    border: 1px dotted currentColor;
   }
 
   .key-editor-choice.active {
@@ -636,7 +776,7 @@
     opacity: 1;
   }
 
-  .key-editor-choice:hover {
+  .key-editor .key-editor-choice:hover:not(:disabled) {
     background: var(--hover-selection);
     border-color: var(--hover-selection);
     color: var(--on-accent);
@@ -654,4 +794,41 @@
     font-size: var(--font-sm);
     line-height: 1.35;
     max-width: 72em;
+  }
+
+  .key-editor-main :is(button, input, select),
+  .key-editor-main .unicode-picker button {
+    box-sizing: border-box;
+    min-height: 24px;
+    min-width: 24px;
+  }
+
+  .key-editor .hsb-picker.compact .hsb-picker-swatch {
+    min-width: 26px;
+    min-height: 26px;
+    border: 1px solid var(--text-muted);
+  }
+
+  .key-editor .unicode-picker a {
+    display: inline-block;
+    min-height: 24px;
+    color: var(--accent-strong);
+  }
+
+  /* The portal can sit inside or outside the app's ID-scoped select chrome. */
+  .key-editor.key-editor .unicode-picker :is(input, select),
+  .key-editor.key-editor .key-editor-behavior-fields select {
+    border-color: var(--text-muted) !important;
+  }
+
+  .key-editor.key-editor :is(button, input, select, a):focus-visible,
+  .key-editor .hsb-picker-swatch:has(:focus-visible) {
+    outline: 2px solid var(--accent) !important;
+    outline-offset: 1px;
+  }
+
+  .key-editor-mapped,
+  .key-editor-choice.os-mapped {
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }

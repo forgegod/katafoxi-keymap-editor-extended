@@ -23,6 +23,15 @@ async function editUnicode(page: Page) {
   await dialog.getByRole('button', { name: '&uc', exact: true }).click()
   return dialog
 }
+
+async function expectInvalidUnicode(dialog: Locator) {
+  const apply = dialog.getByRole('button', { name: 'Apply', exact: true })
+  await expect(apply).toBeDisabled()
+  await expect(apply).toHaveAttribute('aria-describedby', /\S+/)
+  await expect(apply).toHaveAccessibleDescription('Enter valid Unicode input.')
+  return apply
+}
+
 async function copy(page: Page, expected: string) {
   await page.getByRole('button', { name: 'Copy .keymap' }).click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(expected)
@@ -43,16 +52,17 @@ test('Unicode picker validates scalars and copies a normal/Shift pair', async ({
   const compatibility = dialog.getByRole('status', { name: 'Unicode host-layout compatibility' })
   await expect(compatibility).toContainText('Compatible English layout')
   await expect(dialog.getByText('&uc requires a compatible English layout', { exact: false })).toContainText('cannot detect, select, or modify the OS active layout')
-  await expect(dialog.getByRole('button', { name: 'Enter valid Unicode input' })).toBeDisabled()
+  const apply = await expectInvalidUnicode(dialog)
   const normal = dialog.getByRole('textbox', { name: 'Normal Unicode character or code point' })
   await normal.fill('U+D800')
-  await expect(dialog.getByRole('button', { name: 'Enter valid Unicode input' })).toBeDisabled()
+  await expectInvalidUnicode(dialog)
   await expect(dialog.getByRole('alert')).toContainText('surrogates')
   await normal.fill('ä')
   await dialog.getByRole('textbox', { name: 'Shift Unicode character or code point' }).fill('Ä')
   await expect(dialog.getByLabel('Unicode character preview')).toHaveText('Normal: ä · Shift: Ä')
   await page.screenshot({ path: testInfo.outputPath('unicode-picker.png') })
-  await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect(apply).not.toHaveAttribute('aria-describedby')
+  await apply.click()
   await expect(page.getByRole('button', { name: '&uc 0xE4 0xC4, layer 0', exact: true })).toBeVisible()
   await copy(page, '&uc 0xE4 0xC4')
 })
@@ -152,7 +162,8 @@ async function expectCompactControl(control: Locator, role: 'tab' | 'field' | 'a
     probe.style.color = state === 'hover' ? 'var(--accent)' : 'var(--text)'
     probe.style.background = role === 'field' ? 'var(--surface-sunken)'
       : state === 'pressed' ? 'color-mix(in srgb, var(--accent) 12%, var(--surface))' : 'var(--surface)'
-    probe.style.borderColor = state === 'pressed' || state === 'hover' ? 'var(--accent)' : 'var(--border)'
+    probe.style.borderColor = role === 'field' ? 'var(--text-muted)'
+      : state === 'pressed' || state === 'hover' ? 'var(--accent)' : 'var(--border)'
     probe.style.outlineColor = 'var(--accent)'
     const expected = getComputedStyle(probe)
     const result = {
@@ -169,8 +180,8 @@ async function expectCompactControl(control: Locator, role: 'tab' | 'field' | 'a
   }, { role, state })
   expect(style.font).toBe('12px')
   expect(style.family).toBe(style.appFamily)
-  expect(style.height).toBeGreaterThanOrEqual(role === 'field' ? 24 : 22)
-  expect(style.height).toBeLessThanOrEqual(role === 'alias' ? 48 : role === 'field' ? 24 : 22)
+  expect(style.height).toBeGreaterThanOrEqual(24)
+  expect(style.height).toBeLessThanOrEqual(role === 'alias' ? 48 : 24)
   expect(style.borderWidth).toBe('1px')
   expect(style.border).toBe(style.expectedBorder)
   expect(style.background).toBe(style.expectedBackground)
@@ -291,8 +302,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(normal).toBeFocused()
       await expectCompactControl(normal, 'field', 'focus')
       await normal.fill('U+D800')
-      const disabled = dialog.getByRole('button', { name: 'Enter valid Unicode input' })
-      await expect(disabled).toBeDisabled()
+      const disabled = await expectInvalidUnicode(dialog)
       expect(await disabled.evaluate(element => Number(getComputedStyle(element).opacity))).toBeLessThan(1)
       await expect(dialog.getByRole('alert')).toContainText('surrogates')
       await expectPickerReachable(dialog.getByRole('alert'))
@@ -333,6 +343,10 @@ for (const theme of ['light', 'dark'] as const) {
       await mode.selectOption('UC_SET_LINUX')
       await expect(dialog.locator('.binding')).toHaveText('&uc UC_SET_LINUX')
       await page.screenshot({ path: testInfo.outputPath('compact-mode-focus.png') })
+      await page.keyboard.press('Tab')
+      await expect(dialog.getByRole('button', { name: /^Revert L0\b/ })).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
       await page.keyboard.press('Tab')
       await expect(dialog.getByRole('button', { name: 'Apply', exact: true })).toBeFocused()
       await page.keyboard.press('Escape')
@@ -420,13 +434,13 @@ for (const theme of ['light', 'dark'] as const) {
         await page.screenshot({ path: testInfo.outputPath(`unicode-${state}-${theme}-${viewport.width}.png`) })
       }
       await normal.fill('U+D800')
-      await expect(dialog.getByRole('button', { name: 'Enter valid Unicode input' })).toBeDisabled()
+      const apply = await expectInvalidUnicode(dialog)
       await normal.fill('€')
-      const apply = dialog.getByRole('button', { name: 'Apply', exact: true })
+      await expect(apply).not.toHaveAttribute('aria-describedby')
       await apply.focus()
       await expect(apply).toBeFocused()
       await page.keyboard.press('Tab')
-      await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
+      await expect(dialog.getByRole('tablist', { name: 'Key layers' }).getByRole('tab', { selected: true })).toBeFocused()
       await page.keyboard.press('Escape')
       await expect(dialog).toBeHidden()
       await expect(page.getByRole('button', { name: '&kp A, layer 0', exact: true })).toBeFocused()

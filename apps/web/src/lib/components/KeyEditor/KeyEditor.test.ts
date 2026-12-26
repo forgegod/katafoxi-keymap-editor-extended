@@ -1,9 +1,22 @@
-import { behaviorFirmwareNote, getBehaviorCatalog, isInstantBehavior, mergeHoldTapCatalog, parseDtsKeymap, parseKeyBinding, type CatalogChoice } from '@keymap-editor/keymap-core'
-import { flushSync, mount, unmount } from 'svelte'
+import {
+  behaviorFirmwareNote,
+  encodeKeyBinding,
+  getBehaviorCatalog,
+  isInstantBehavior,
+  mergeHoldTapCatalog,
+  parseDtsKeymap,
+  parseKeyBinding,
+  type CatalogChoice,
+  type ZmkHoldTap
+} from '@keymap-editor/keymap-core'
+import { flushSync, mount, tick, unmount } from 'svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SearchBox } from '../../context'
+import { editor as board } from '../../editor.svelte.js'
 import type { EditorSlot } from '../../key-editor'
 import { withKeyEditSession } from '../../with-key-edit-session.svelte'
+import EditorKeyboardHarness from '../Keyboard/EditorKeyboardHarness.svelte'
+import KeyboardHarness from '../Keyboard/KeyboardHarness.svelte'
 import Harness, { type EditorScene } from './KeyEditorHarness.svelte'
 
 // happy-dom comment nodes are not `instanceof Comment`. Svelte skips empty
@@ -166,7 +179,7 @@ describe('KeyEditor value catalog', () => {
     expect(target.textContent).toContain('A digit string is a code point')
   })
 
-  it('shows the binding as a result sticker above the panel and explains chip styles', () => {
+  it('keeps a standalone binding preview with actions in the footer and explains chip styles', () => {
     open({
       bindingLabel: '&kp A',
       behaviours,
@@ -190,7 +203,8 @@ describe('KeyEditor value catalog', () => {
     expect(body).toBeTruthy()
     expect(body!.contains(preview as Node)).toBe(false)
     expect(preview!.querySelector('.binding')?.textContent).toBe('&kp A')
-    expect(preview!.querySelector('.key-editor-preview-label')).toBeNull()
+    expect(preview!.querySelector('button')).toBeNull()
+    expect(editor?.querySelectorAll('.key-editor-footer button')).toHaveLength(2)
     expect(
       preview!.compareDocumentPosition(body as Node) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy()
@@ -681,7 +695,7 @@ describe('KeyEditor value catalog', () => {
     expect(selected.at(-1)).toBe('K')
   })
 
-  it('applies a finished &mt binding with Enter while a key button is focused', () => {
+  it('leaves Enter to the focused choice for both incomplete and finished hold-taps', () => {
     let confirmed = 0
     const filled: EditorScene = {
       bindingLabel: '&mt RCTRL K',
@@ -717,9 +731,9 @@ describe('KeyEditor value catalog', () => {
 
     const unfinished = keyButton()
     expect(unfinished).toBeInstanceOf(HTMLButtonElement)
-    unfinished?.dispatchEvent(
+    expect(unfinished?.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    )
+    )).toBe(true)
     expect(confirmed).toBe(0)
 
     editor.show(filled)
@@ -732,10 +746,10 @@ describe('KeyEditor value catalog', () => {
       throw new Error('expected key choice button')
     }
     finished.focus()
-    finished.dispatchEvent(
+    expect(finished.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    )
-    expect(confirmed).toBe(1)
+    )).toBe(true)
+    expect(confirmed).toBe(0)
   })
 
   const filterScene: EditorScene = {
@@ -1081,6 +1095,7 @@ describe('KeyEditor value catalog', () => {
       onCancel: () => {}
     })
 
+    expect(target.querySelector('.key-editor-tabs, .key-editor-revert')).toBeNull()
     expect(target.querySelector('[data-behavior-presets]')).toBeNull()
     expect(target.querySelector('[data-behavior-recipe="&rgblayer"]')).toBeNull()
     expect(target.querySelector('[data-keycode-slots]')).toBeInstanceOf(HTMLElement)
@@ -1285,5 +1300,402 @@ describe('KeyEditor value catalog', () => {
     if (!(apply instanceof HTMLButtonElement)) throw new Error('missing Apply')
     apply.click()
     expect(applied[0]).toEqual({ rgbLayerRecipe: true })
+  })
+})
+
+describe('KeyEditor board session', () => {
+  let target: HTMLDivElement
+  let view: ReturnType<typeof mount>
+
+  afterEach(() => {
+    unmount(view)
+    target.remove()
+    board.resetForTests()
+  })
+
+  function button(selector: string) {
+    const element = target.querySelector<HTMLButtonElement>(selector)
+    if (!element) throw new Error(`Missing ${selector}`)
+    return element
+  }
+
+  function click(selector: string) {
+    button(selector).click()
+    flushSync()
+  }
+
+  function prepareBoard() {
+    board.resetForTests()
+    board.layerView = { shown: [0, 1], layer0Raw: false }
+    target = document.createElement('div')
+    document.body.appendChild(target)
+    target.innerHTML = '<div id="modal-root"></div>'
+  }
+
+  function open(
+    layer = 0,
+    bindings = ['&kp A', '&kp B', '&uc UC_DE_AE', '&mo 1', '&trans', '&bt BT_CLR_ALL'],
+    holdTaps?: ZmkHoldTap[]
+  ) {
+    prepareBoard()
+    view = mount(KeyboardHarness, {
+      target,
+      props: {
+        initialKeymap: {
+          holdTaps,
+          layer_names: ['Base', 'Raise', 'Symbols', 'Lower', 'Nav', 'Radio'].slice(0, bindings.length),
+          layers: bindings.map(binding => [parseKeyBinding(binding), parseKeyBinding('&kp A')])
+        }
+      }
+    })
+    flushSync()
+    click(`.key .layer-slot[data-layer="${layer}"]`)
+    expect(tabs()).toHaveLength(bindings.length)
+  }
+
+  const tabs = () => [...target.querySelectorAll<HTMLButtonElement>('.key-editor-tabs > button')]
+  const live = () => target.querySelector('.key-editor [aria-live="polite"]')?.textContent
+  const output = () => target.querySelector('.key-editor-output')?.textContent
+  const bindings = () => board.draftKeymap!.layers.map(layer => encodeKeyBinding(layer[0]))
+
+  function select(index: number) {
+    tabs()[index].click()
+    flushSync()
+  }
+
+  function choose(code: string) {
+    click(`.key-editor-choice[title^="${code} —"]`)
+  }
+
+  it.each([true, false])('uses visible staggered rows for position (row metadata %s)', withRows => {
+    prepareBoard()
+    board.initCatalogs()
+    board.layout = [
+      { x: 0, y: -1, row: -1, absent: true },
+      { x: 0, y: withRows ? 0.65 : 0.3, row: 0 },
+      { x: 1, y: 0, row: 0 },
+      { x: 0, y: 1.3, row: 1 },
+      { x: 0, y: 2, row: 2 },
+      { x: 1, y: 2.3, row: 2 },
+      { x: 1, y: 4, row: 3, absent: true }
+    ].map(key => withRows ? key : { ...key, row: undefined })
+    board.draftKeymap = { layers: [board.layout.map(() => parseKeyBinding('&kp A'))] }
+    view = mount(EditorKeyboardHarness, { target })
+    flushSync()
+    for (const [position, label] of [
+      [1, 'Key 1 Top-left · Row 1'], [3, 'Key 3 Middle-left · Row 2'], [4, 'Key 4 Bottom-left · Row 3']
+    ]) {
+      click(`.key:nth-child(${position}) .layer-slot`)
+      expect(target.querySelector('.key-editor-identity')?.textContent).toContain(label)
+      click('.key-editor-cancel')
+    }
+  })
+
+  it('pads missing bindings on short layers without discarding other edits', () => {
+    prepareBoard()
+    board.initCatalogs()
+    board.layout = [0, 1, 2].map(x => ({ x, y: 0 }))
+    board.draftKeymap = {
+      layers: [['&kp A', '&kp B', '&kp C'], ['&kp D']].map(row => row.map(parseKeyBinding))
+    }
+    view = mount(EditorKeyboardHarness, { target })
+    flushSync()
+    click('.key:nth-child(3) .layer-slot[data-layer="0"]')
+    choose('Q')
+    select(1)
+    clickChip(target, '&kp')
+    flushSync()
+    choose('W')
+    click('.key-editor-ok')
+    expect(board.draftKeymap.layers.map(row => row.map(encodeKeyBinding))).toEqual([
+      ['&kp A', '&kp B', '&kp Q'], ['&kp D', '&none', '&kp W']
+    ])
+    expect(board.undoStack).toHaveLength(1)
+  })
+
+  function setTiming(field: 'term' | 'flavor', value: string) {
+    const input = target.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-hold-tap-${field}]`)!
+    input.value = value
+    if (input instanceof HTMLSelectElement) {
+      // happy-dom 15 lacks option :checked, which Svelte uses for bind:value.
+      const query = input.querySelector.bind(input)
+      const spy = vi.spyOn(input, 'querySelector').mockImplementation(selector =>
+        selector === ':checked' ? input.selectedOptions[0] : query(selector))
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      spy.mockRestore()
+    } else {
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    flushSync()
+  }
+
+  const timing = { code: '&mt', override: true, tappingTermMs: 200, flavor: 'balanced' }
+
+  it('replays only the remaining layer’s timing fields after a revert', () => {
+    open(0, ['&mt LCTRL A', '&mt LCTRL B'], [timing])
+    setTiming('term', '250')
+    select(1)
+    setTiming('flavor', 'tap-preferred')
+    select(0)
+    click('.key-editor-revert')
+    expect(target.querySelector<HTMLInputElement>('[data-hold-tap-term]')?.value).toBe('200')
+    expect(tabs()[0].textContent).not.toContain('Edited')
+    expect(tabs()[1].textContent).toContain('Edited')
+    click('.key-editor-ok')
+    expect(board.draftKeymap?.holdTaps).toEqual([{ ...timing, flavor: 'tap-preferred' }])
+    expect(board.undoStack).toHaveLength(1)
+  })
+
+  it('clears Edited when timing returns to the original value', () => {
+    open(0, ['&mt LCTRL A'], [timing])
+    setTiming('term', '250')
+    expect(tabs()[0].textContent).toContain('Edited')
+    setTiming('term', '200')
+    expect(tabs()[0].textContent).not.toContain('Edited')
+    expect(button('.key-editor-revert').disabled).toBe(true)
+    click('.key-editor-ok')
+    expect(board.undoStack).toHaveLength(0)
+  })
+
+  it('drops the previous hold-tap timing when switching behaviour and preserves sibling edits', () => {
+    open(0, ['&mt LCTRL A', '&mt LCTRL B'], [timing])
+    setTiming('term', '250')
+    select(1)
+    setTiming('flavor', 'tap-preferred')
+    select(0)
+    clickChip(target, '&none')
+    flushSync()
+    click('.key-editor-ok')
+    expect(bindings()).toEqual(['&none', '&mt LCTRL B'])
+    expect(board.draftKeymap?.holdTaps).toEqual([{ ...timing, flavor: 'tap-preferred' }])
+  })
+
+  it.each([['&kp A'], ['&kp A', '&trans']].map(layers => ({ layers })))(
+    'keeps the visible action name and describes incomplete or invalid input for $layers',
+    ({ layers }) => {
+      open(0, layers)
+      const apply = button('.key-editor-ok')
+      const checkAction = (reason: RegExp) => {
+        const name = document.getElementById(apply.getAttribute('aria-labelledby')!)!
+        expect(apply.contains(name)).toBe(true)
+        expect(name.textContent).toBe(layers.length > 1 ? 'Apply all' : 'Apply')
+        expect(document.getElementById(apply.getAttribute('aria-describedby')!)?.textContent).toMatch(reason)
+      }
+      clickChip(target, '&mt')
+      flushSync()
+      checkAction(/finish/i)
+      clickChip(target, '&uc')
+      flushSync()
+      expect(apply.disabled).toBe(true)
+      checkAction(/Unicode/)
+      click('.key-editor-revert')
+      expect(apply.hasAttribute('aria-describedby')).toBe(false)
+    }
+  )
+
+  it('starts on the clicked layer and exposes every binding, hidden layers and host output', async () => {
+    open(1)
+    await tick()
+    expect(target.querySelector('.key-editor-identity')?.textContent).toContain('Key 0 Top-left · Row 1 · Col 1 · Left hand')
+    expect(target.querySelector('.key-editor-preview')).toBeNull()
+    expect(target.querySelectorAll('#key-editor-binding')).toHaveLength(1)
+    expect(output()).toContain('OS-mapped')
+    expect(output()).toContain('bB')
+    const letter = button('.key-editor-choice[title^="Q —"]')
+    expect(letter.title).toContain('OS-mapped')
+    expect(letter.classList.contains('os-mapped')).toBe(true)
+    expect(target.querySelector('.key-editor-mapping')?.textContent).toContain('&kp')
+    expect(tabs()[1].textContent).toContain('Raise')
+    expect(tabs()[1].getAttribute('role')).toBe('tab')
+    expect(tabs()[1].parentElement?.getAttribute('role')).toBe('tablist')
+    expect(tabs()[1].getAttribute('aria-selected')).toBe('true')
+    expect(tabs()[2].getAttribute('aria-label')).toContain('hidden on board')
+    expect(tabs()[2].querySelector('[title="Hidden on board"]')?.textContent).toBe('⊘')
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey']) {
+      for (const key of ['ArrowRight', 'Tab']) {
+        const event = new KeyboardEvent('keydown', {
+          key, shiftKey: key === 'Tab', [modifier]: true, bubbles: true, cancelable: true
+        })
+        tabs()[1].dispatchEvent(event)
+        await tick()
+        expect(event.defaultPrevented).toBe(false)
+        expect(document.activeElement).toBe(tabs()[1])
+      }
+    }
+    expect(tabs()[4].textContent).toContain('&trans (passes L0)')
+    expect(target.querySelector('.key-editor [role="tab"] button, [role="tablist"] .key-editor-revert')).toBeNull()
+    expect(target.querySelector('.key-editor-footer .key-editor-ok')?.textContent).toContain('Apply all')
+    for (const [key, index, status] of [
+      ['ArrowRight', 2, 'Unicode macro'], ['ArrowRight', 3, 'Firmware only'],
+      ['End', 5, 'Firmware only'], ['Home', 0, 'OS-mapped'], ['ArrowLeft', 5, 'Firmware only']
+    ] as const) {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      await tick()
+      expect(output()).toContain(status)
+      const hint = target.querySelector('.key-editor-mapping')?.textContent
+      expect(hint).toContain(bindings()[index].split(' ')[0])
+      const active = tabs()[index]
+      expect(document.activeElement).toBe(active)
+      expect(tabs().filter(tab => tab.tabIndex === 0)).toEqual([active])
+      expect(live()).toContain(`L${index}`)
+      const panel = target.querySelector('.key-editor [role="tabpanel"]')!
+      expect(panel.id).toBe(active.getAttribute('aria-controls'))
+      expect(panel.getAttribute('aria-labelledby')).toBe(active.id)
+    }
+  })
+
+  it('distinguishes identical bindings by physical position and keeps focus on the active tab', async () => {
+    open(0, ['&kp A', '&kp A'])
+    click('.key-editor-cancel')
+    click('.key:nth-child(2) .layer-slot[data-layer="1"]')
+    await tick()
+    expect(target.querySelector('.key-editor-identity')?.textContent).toContain('Key 1 Top-right')
+    expect(document.activeElement).toBe(tabs()[1])
+    const apply = button('.key-editor-ok')
+    apply.focus()
+    apply.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(tabs()[1])
+    choose('Q')
+    click('.key-editor-ok')
+    expect(bindings()).toEqual(['&kp A', '&kp A'])
+    expect(encodeKeyBinding(board.draftKeymap!.layers[1][1])).toBe('&kp Q')
+  })
+
+  it('reverts only the active layer and commits the remaining drafts as one undo step', () => {
+    open()
+    const before = bindings()
+    choose('Q')
+    expect(output()).toContain('qQ')
+    select(1)
+    choose('W')
+    select(4)
+    clickChip(target, '&none')
+    flushSync()
+    expect(bindings()).toEqual(before)
+    expect(target.querySelector('.key-editor-count')?.textContent).toContain('3 layers edited')
+    select(1)
+    expect(tabs()[1].textContent).toContain('● Edited')
+    click('.key-editor-revert')
+    expect(live()).toContain('Reverted L1 Raise')
+    expect(tabs()[1].textContent).toContain('&kp B')
+    expect(button('.key-editor-revert').disabled).toBe(true)
+    select(0)
+    expect(target.querySelector('#key-editor-binding')?.textContent).toBe('&kp Q')
+    click('.key-editor-ok')
+    expect(bindings()).toEqual(before.with(0, '&kp Q').with(4, '&none'))
+    expect(board.undoStack).toHaveLength(1)
+    expect(board.draftKeymap!.layers.every(row => encodeKeyBinding(row[1]) === '&kp A')).toBe(true)
+    board.undo()
+    expect(bindings()).toEqual(before)
+  })
+
+  it('discards all edits on Cancel or Escape and creates no undo entry', () => {
+    open()
+    const before = bindings()
+    choose('Q')
+    select(1)
+    choose('W')
+    click('.key-editor-cancel')
+    click('.key .layer-slot[data-layer="0"]')
+    expect(target.querySelector('.key-editor-edited')).toBeNull()
+    choose('X')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    flushSync()
+    expect(tabs()).toHaveLength(0)
+    expect(bindings()).toEqual(before)
+    expect(board.undoStack).toHaveLength(0)
+  })
+
+  it('blocks partial drafts on other layers and keeps invalid Unicode input until reverted', () => {
+    open()
+    choose('Q')
+    select(1)
+    clickChip(target, '&mt')
+    flushSync()
+    select(0)
+    click('.key-editor-ok')
+    expect(live()).toContain('Finish or revert L1')
+    expect(board.undoStack).toHaveLength(0)
+    click('.key-editor-revert')
+    select(2)
+    const field = () => target.querySelector<HTMLInputElement>('[aria-label^="Normal Unicode"]')!
+    field().value = 'U+D800'
+    field().dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+    expect(button('.key-editor-ok').disabled).toBe(true)
+    select(0)
+    click('.key-editor-ok')
+    expect(live()).toContain('Finish or revert L2')
+    expect(field().value).toBe('U+D800')
+    click('.key-editor-revert')
+    expect(button('.key-editor-ok').disabled).toBe(false)
+    expect(tabs()[2].textContent).toContain('UC_DE_AE')
+    click('.key-editor-ok')
+    expect(bindings().slice(0, 3)).toEqual(['&kp Q', '&kp B', '&uc UC_DE_AE'])
+  })
+
+  it('keeps timing, HSB and Unicode drafts together until Enter', () => {
+    open()
+    click('[data-behavior-preset="&as"]')
+    choose('Q')
+    const term = target.querySelector<HTMLInputElement>('[data-hold-tap-term]')!
+    term.value = '275'
+    term.dispatchEvent(new Event('input', { bubbles: true }))
+    term.dispatchEvent(new Event('change', { bubbles: true }))
+    flushSync()
+    select(1)
+    click('[data-rgblayer-layer="2"]')
+    const swatch = target.querySelector<HTMLInputElement>('[data-rgblayer-color="2"] input')!
+    swatch.value = '#ff0000'
+    swatch.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+    select(2)
+    click('[data-unicode-alias="UC_DE_OE"]')
+    select(0)
+    expect(target.querySelector<HTMLInputElement>('[data-hold-tap-term]')?.value).toBe('275')
+    expect(board.draftKeymap?.holdTaps).toBeUndefined()
+    expect(board.undoStack).toHaveLength(0)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }))
+    flushSync()
+    expect(bindings().slice(0, 3)).toEqual(['&as LS(Q) Q', '&rgblayer 2 RGB_COLOR_HSB(0,255,255)', '&uc UC_DE_OE'])
+    expect(board.draftKeymap?.holdTaps).toMatchObject([{ code: '&as', tappingTermMs: 275 }])
+    expect(board.draftKeymap?.rgbLayerRecipe).toBe(true)
+    expect(board.undoStack).toHaveLength(1)
+  })
+
+  it('does not publish abandoned presets or reverted recipes', () => {
+    open()
+    click('[data-behavior-preset="&as"]')
+    const term = target.querySelector<HTMLInputElement>('[data-hold-tap-term]')!
+    term.value = '250'
+    term.dispatchEvent(new Event('input', { bubbles: true }))
+    term.dispatchEvent(new Event('change', { bubbles: true }))
+    flushSync()
+    clickChip(target, '&none')
+    flushSync()
+    select(1)
+    click('[data-rgblayer-layer="2"]')
+    click('.key-editor-revert')
+    click('.key-editor-ok')
+    expect(bindings().slice(0, 2)).toEqual(['&none', '&kp B'])
+    expect(board.draftKeymap?.holdTaps).toBeUndefined()
+    expect(board.draftKeymap?.rgbLayerRecipe).toBeUndefined()
+  })
+
+  it('drops shared timing changes on Cancel and does not apply when Enter targets a footer control', () => {
+    open(0, ['&mt LCTRL A', '&kp B'])
+    const term = target.querySelector<HTMLInputElement>('[data-hold-tap-term]')!
+    term.value = '235'
+    term.dispatchEvent(new Event('input', { bubbles: true }))
+    term.dispatchEvent(new Event('change', { bubbles: true }))
+    flushSync()
+    expect(tabs()[0].textContent).toContain('Edited')
+    button('.key-editor-cancel').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    flushSync()
+    expect(board.undoStack).toHaveLength(0)
+    click('.key-editor-cancel')
+    expect(board.draftKeymap?.holdTaps).toBeUndefined()
+    expect(board.undoStack).toHaveLength(0)
   })
 })

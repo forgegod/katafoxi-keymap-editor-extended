@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { editKey, openSource } from './helpers'
@@ -45,6 +45,14 @@ function layer0BindingCount(source: string) {
     .slice(open + 1, close)
     .split(/\s+/)
     .filter(token => token.startsWith('&')).length
+}
+
+async function tryIncompleteApply(dialog: Locator) {
+  const apply = dialog.getByRole('button', { name: 'Apply', exact: true })
+  await expect(apply).toHaveAttribute('aria-describedby', /\S+/)
+  await expect(apply).toHaveAccessibleDescription('Finish or revert L0 default before applying.')
+  await apply.click()
+  await expect(dialog).toBeVisible()
 }
 
 async function openClipboardPicker(page: Page) {
@@ -200,8 +208,7 @@ test.describe('Clipboard source', () => {
       if (index !== undefined) {
         await expect(dialog.locator('.key-editor-choice').filter({ hasText: /^\d+$/ }))
           .toHaveText(['0', '1', '2', '3', '4'])
-        await dialog.getByRole('button', { name: 'Pick a key to finish the combo', exact: true }).click()
-        await expect(dialog).toBeVisible()
+        await tryIncompleteApply(dialog)
         await dialog.getByRole('button', { name: '0', exact: true }).click()
         await expect(dialog.locator('#key-editor-binding')).toHaveText('&bt BT_DISC 0')
         // Space selects a focused choice; Enter applies an already complete binding.
@@ -336,15 +343,14 @@ test.describe('Clipboard source', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(source)
     await page.keyboard.press('Escape')
     await original.click()
-    // Ordinary Apply follows the existing history path even for an unchanged
-    // key; only help/Cancel above promise to preserve the existing redo stack.
-    await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
+    const applyAll = dialog.getByRole('button', { name: 'Apply all', exact: true })
+    await applyAll.click()
     await expect(original).toBeVisible()
     await original.click()
     await dialog.locator('[data-rgblayer-layer="1"]').press('Space')
     await expect(dialog.locator('.binding')).toContainText('&rgblayer 1 RGB_COLOR_HSB(')
     await expect(original).toBeVisible()
-    await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
+    await applyAll.click()
     await expect(page.getByRole('button', { name: /^&rgblayer 1 .*layer 0$/ })).toBeVisible()
   })
 
@@ -477,8 +483,7 @@ test.describe('Clipboard source', () => {
             await dialog.getByRole('button', { name: argument!, exact: true }).press('Enter')
           } else if (behavior === '&kt') {
             await expect(dialog.getByPlaceholder('Filter values…')).toBeVisible()
-            await dialog.getByRole('button', { name: 'Pick a key to finish the combo', exact: true }).click()
-            await expect(dialog).toBeVisible()
+            await tryIncompleteApply(dialog)
             await expect(original).toBeVisible()
             await dialog.getByPlaceholder('Filter values…').fill(argument!)
             await dialog.getByRole('button', { name: argument!, exact: true }).press('Enter')
