@@ -788,7 +788,7 @@
         applying = false
         void tick().then(() => modes?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus())
         failure = draft.profileChanged
-          ? 'The OS profile changed. Your edits are still staged. Switch back to the original profile to apply them, or cancel and reopen the editor.'
+          ? 'Cancel and reopen the editor. The OS profile changed while you were editing. Canceling discards your staged edits.'
           : 'Could not save OS characters. Your edits are still staged. Try Apply again or Cancel.'
         return
       }

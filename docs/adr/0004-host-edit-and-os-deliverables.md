@@ -68,9 +68,15 @@ What is data, and what the writer infers:
 
 Scan codes for the typewriter block are the evdev code (`HostKeyId.scan`). Do not vendor Microsoft `.klc` dumps into the repo; they are a local oracle for filling the tables above.
 
+### Importing a host layout
+
+The language profile menu has one **Import layout…** dialog for files and pasted text. Core identifies XKB symbols, Windows MSKLC tables or macOS keyboard XML from the contents. An extension can suggest a reader when markers are missing. It cannot override the content or resolve conflicting formats. The preview shows the format, offers a section selector for multi-section XKB and explains the Windows Caps Lock behavior. Even a single-section file requires **Import**. Unsupported, ambiguous or malformed input leaves the profiles unchanged and the dialog open for correction.
+
+The existing readers and user-layout store retain the original filename (or `paste`) and origin metadata. XKB stores `{ from: 'xkb', fileName, section }`, Windows stores `{ from: 'klc', fileName, role }` with role `single`, `base` or `caps`, and macOS stores `{ from: 'keylayout', fileName }`. Import leaves firmware serialization and ZMK history unchanged.
+
 ### Reading a `.klc`
 
-`parseKlc` / `decodeKlc` in `klc-read.ts`. The profile menu offers **Import klc…** beside **Import xkb…**. A file with one alphabet becomes one user layout on the column that imported it. A file whose Caps Lock rows carry another alphabet (the shape `hostLayoutsToCapsKlc` writes; eight or more keys whose unshifted or shifted character differs) becomes two layouts: the base language is `LOCALEID`, and the Caps Lock language is guessed from distinctive letters among the catalog languages. AltGr in that file stays on the Caps Lock language. An English AltGr symbol that was only filling a hole cannot be told apart and lands on the Caps Lock language too. Virtual keys, the Ctrl column, key names, and custom dead-key compositions are not stored. A few `SGCap` rows that only replace Shift stay in the one layout, and those Caps Lock characters are dropped. If the Caps Lock letters are not one of those languages, import from that language’s column so the second layout has a place to go.
+Windows import uses `parseKlc` and `decodeKlc` in `klc-read.ts`. A file with one alphabet becomes one user layout on the column that imported it. A file whose Caps Lock rows carry another alphabet (the shape `hostLayoutsToCapsKlc` writes; eight or more keys whose unshifted or shifted character differs) becomes two layouts: the base language is `LOCALEID`, and the Caps Lock language is guessed from distinctive letters among the catalog languages. AltGr in that file stays on the Caps Lock language. An English AltGr symbol that was only filling a hole cannot be told apart and lands on the Caps Lock language too. Virtual keys, the Ctrl column, key names, and custom dead-key compositions are not stored. A few `SGCap` rows that only replace Shift stay in the one layout, and those Caps Lock characters are dropped. If the Caps Lock letters are not one of those languages, import from that language’s column so the second layout has a place to go.
 
 ### Persistence reminder
 

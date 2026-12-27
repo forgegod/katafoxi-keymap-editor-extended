@@ -57,12 +57,16 @@ test.describe('Host install downloads', () => {
     const legend = page.getByRole('group', { name: 'What the OS types' })
     await legend.getByRole('button', { name: /^Profile English:/ }).click()
     await expect(legend.getByRole('menuitem', { name: /^Export/ })).toHaveCount(0)
-    await legend.getByRole('menuitem', { name: 'Import .keylayout…' }).click()
-    const pane = legend.getByRole('dialog', { name: 'Import .keylayout' })
+    await legend.getByRole('menuitem', { name: 'Import layout…' }).click()
+    const pane = legend.getByRole('dialog', { name: 'Import layout' })
     await pane.getByRole('textbox').fill('<keyboard><actions/></keyboard>')
     await pane.getByRole('button', { name: 'Import', exact: true }).click()
     await expect(pane.getByRole('alert')).toContainText('dead-key')
-    await pane.locator('input[type=file]').setInputFiles(file)
+    await pane.locator('input[type=file]').setInputFiles({
+      name: 'work.xkb', mimeType: 'text/plain', buffer: bytes
+    })
+    await expect(pane.getByRole('status')).toContainText(/Detected macOS .*work\.xkb/)
+    await pane.getByRole('button', { name: 'Import', exact: true }).click()
     await expect(pane).toBeHidden()
     await expect(legend.getByRole('button', { name: /^Show .+ Option$/ })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
@@ -101,7 +105,7 @@ test.describe('Host install downloads', () => {
     await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
   })
 
-  test('Windows Host lane downloads a UTF-16 LE .klc that parseKlc can read', async ({
+  test('Windows Host lane downloads and reimports a UTF-16 LE .klc without an extension', async ({
     page
   }) => {
     const dialog = await openHostSheetWithUserLayout(page, 'Windows')
@@ -118,6 +122,20 @@ test.describe('Host install downloads', () => {
     const parsed = parseKlc(decodeKlc(bytes))
     expect(parsed.kind).toBe('single')
     expect(parsed.description.length).toBeGreaterThan(0)
+
+    await dialog.getByRole('button', { name: 'Close' }).click()
+    const legend = page.getByRole('group', { name: 'What the OS types' })
+    await legend.getByRole('button', { name: /^Profile English:/ }).click()
+    await legend.getByRole('menuitem', { name: 'Import layout…' }).click()
+    const pane = legend.getByRole('dialog', { name: 'Import layout' })
+    await pane.getByLabel('Layout file').setInputFiles({
+      name: 'work', mimeType: 'application/octet-stream', buffer: Buffer.from(bytes)
+    })
+    await expect(pane.getByRole('status')).toContainText('Detected Windows (.klc)')
+    await expect(pane.getByRole('status')).toContainText('Caps Lock')
+    await pane.getByRole('button', { name: 'Import', exact: true }).click()
+    await expect(pane).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
   })
 
   test('Linux Host lane downloads xkb_symbols without any as a keysym', async ({

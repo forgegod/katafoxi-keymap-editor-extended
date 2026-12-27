@@ -411,7 +411,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(host.locator('.profile-popover')).toBeInViewport({ ratio: 1 })
       await page.screenshot({ path: info.outputPath('legend-profile-open.png') })
       const items = menu.getByRole('menuitem')
-      await expect(items).toHaveCount(49) // 23 system profiles, their Copy actions and three imports.
+      await expect(items).toHaveCount(47) // 23 system profiles, their Copy actions and one unified import.
       for (const item of await items.all()) {
         // Copy actions paint an SVG rather than a text node; still check their full boxes.
         await expectReachable(item, !(await item.getAttribute('aria-label'))?.startsWith('Copy '))
@@ -572,14 +572,15 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(host.getByRole('button', { name: 'Stack languages' })).toBeEnabled()
       await host.getByRole('button', { name: 'Profile English: System · OS built-in', exact: true }).click()
       await host.getByRole('menu', { name: 'Profile English', exact: true })
-        .getByRole('menuitem', { name: 'Import xkb…', exact: true }).click()
-      const profileImport = host.getByRole('dialog', { name: 'Import xkb', exact: true })
-      await profileImport.getByRole('textbox', { name: 'xkb text' }).fill(`
+        .getByRole('menuitem', { name: 'Import layout…', exact: true }).click()
+      const profileImport = host.getByRole('dialog', { name: 'Import layout', exact: true })
+      await profileImport.getByRole('textbox', { name: 'Layout text' }).fill(`
         xkb_symbols "altgr-test" {
           key <AD01> { [ q, Q, section ] };
           key <AD03> { [ e, E, cent ] };
         };
       `)
+      await expect(profileImport.getByRole('status')).toContainText('Detected Linux XKB')
       await profileImport.getByRole('button', { name: 'Import', exact: true }).click()
       await expect(profileImport).toHaveCount(0)
       const differences = page.getByRole('button', { name: 'Highlight symbol differences' })

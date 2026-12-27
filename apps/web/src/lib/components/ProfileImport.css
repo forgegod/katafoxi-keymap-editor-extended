@@ -14,7 +14,11 @@
   white-space: normal;
   padding: 8px;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font-size: var(--font-sm);
+  line-height: 1.4;
+  scroll-padding: 4px;
   border-radius: 6px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
 }
@@ -24,13 +28,46 @@
 .profile-import input[type='file'] {
   box-sizing: border-box;
   width: 100%;
+  min-width: 0;
+  min-height: var(--chrome-h);
+  flex-shrink: 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
   font: inherit;
   font-size: var(--font-sm);
 }
 
 .profile-import textarea {
-  min-height: 7rem;
+  min-height: 6rem;
+  padding: 4px 6px;
   resize: vertical;
+}
+
+.profile-import textarea::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+.profile-import input::file-selector-button {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-right: 1px solid var(--border-strong);
+  background: var(--surface-sunken);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.profile-import .ui-btn[data-variant='outline'] {
+  border-color: var(--border-strong);
+}
+
+#app-root .profile-import :is(input, textarea, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .profile-import-hint {

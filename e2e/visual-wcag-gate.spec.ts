@@ -205,8 +205,10 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
       }
 
       if (el.matches('[data-host-edit].diff[aria-pressed="true"]')) {
-        const ring = style.boxShadow.match(/rgba?\([^)]+\)/)?.[0]
-        const ink = ring && style.boxShadow.includes('inset') ? color(ring) : transparent
+        // Split shadow layers without splitting the channels inside rgb()/rgba().
+        const inset = style.boxShadow.split(/,(?![^()]*\))/).find(layer => /\binset\b/.test(layer))
+        const ring = inset?.match(/rgba?\([^)]+\)/)?.[0]
+        const ink = ring ? color(ring) : transparent
         checkUI(contrast(painted(el, ink), painted(el, transparent)), 'Selected modified level ring ' + describe(el))
       }
 
@@ -328,19 +330,26 @@ async function focusWithKeyboard(page: Page, control: Locator) {
   expect(await control.evaluate(element => element.matches(':focus-visible'))).toBe(true)
 }
 
-async function enableDifferences(page: Page, host: Locator) {
+async function enableDifferences(page: Page, host: Locator, info: TestInfo) {
   await host.getByRole('button', { name: 'Add language', exact: true }).click()
   await host.getByRole('option', { name: 'Ukrainian', exact: true }).click()
   await host.getByRole('button', { name: 'Profile English: System · OS built-in', exact: true }).click()
   await host.getByRole('menu', { name: 'Profile English', exact: true })
-    .getByRole('menuitem', { name: 'Import xkb…', exact: true }).click()
-  const profile = host.getByRole('dialog', { name: 'Import xkb', exact: true })
-  await profile.getByRole('textbox', { name: 'xkb text' }).fill(`
+    .getByRole('menuitem', { name: 'Import layout…', exact: true }).click()
+  const profile = host.getByRole('dialog', { name: 'Import layout', exact: true })
+  await profile.getByRole('textbox', { name: 'Layout text' }).fill(`
+    xkb_symbols "alternative" { key <AD01> { [ a, A ] }; };
     xkb_symbols "visual-gate" {
       key <AD01> { [ q, Q, section ] };
       key <AD03> { [ e, E, cent ] };
     };
   `)
+  await expect(profile.getByRole('status')).toContainText('Detected Linux XKB')
+  const section = profile.getByRole('combobox', { name: 'XKB section' })
+  await focusWithKeyboard(page, section)
+  await section.selectOption('visual-gate')
+  await audit(profile, 'Import layout preview', info)
+  await noPageOverflow(page, 'Import layout preview')
   await profile.getByRole('button', { name: 'Import', exact: true }).click()
   await expect(profile).toBeHidden()
 
@@ -484,7 +493,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('Escape')
       await expect(confirmation).toBeHidden()
       await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
-      await enableDifferences(page, host)
+      await enableDifferences(page, host, info)
       await audit(host, 'Host with two languages', info)
       await audit(layer, 'Layer unfolded', info)
       await noPageOverflow(page, 'Layer unfolded')

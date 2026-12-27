@@ -3,7 +3,6 @@
     hostLayoutChoice,
     hostLayoutChoiceLabel,
     hostLayoutShelves,
-    listXkbSections,
     type HostLanguageId,
     type HostLayoutChoice
   } from '@keymap-editor/keymap-core'
@@ -14,7 +13,6 @@
   import { pushEscapeHandler } from '../escape-stack'
   import { customLayoutCanBeSharedOnGitHub } from './HostProfileBar.svelte'
   import ProfileImportLayout from './ProfileImportLayout.svelte'
-  import ProfileImportXkb from './ProfileImportXkb.svelte'
 
   interface Props {
     language: HostLanguageId
@@ -54,156 +52,27 @@
       : fullLabel.match(/\(([^)]+)\)\s*$/)?.[1] ?? fullLabel
   )
 
-  type XkbSectionChoice = { section: string; name: string }
+  let importing = $state(false)
 
-  let importKind = $state<'xkb' | 'klc' | 'keylayout' | null>(null)
-  let importText = $state('')
-  let importFileName = $state('paste')
-  let importSections = $state<XkbSectionChoice[]>([])
-  let importSection = $state('')
-  let importError = $state('')
-  let importPaneEl = $state<HTMLDivElement | undefined>()
-
-  const IMPORT_FOCUSABLE =
-    'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+  function closeMenu() {
+    onClose()
+    trigger?.focus({ preventScroll: true })
+  }
 
   $effect(() => {
-    if (open) return
-    importKind = null
-    importText = ''
-    importFileName = 'paste'
-    importSections = []
-    importSection = ''
-    importError = ''
-  })
-
-  $effect(() => {
-    if (!open) return
+    if (!open) {
+      importing = false
+      return
+    }
     return pushEscapeHandler(() => {
-      if (importKind) {
-        importKind = null
-        return
-      }
-      onClose()
-      trigger?.focus({ preventScroll: true })
+      if (importing) importing = false
+      else closeMenu()
     })
   })
 
-  $effect(() => {
-    if (!open || importKind == null || !importPaneEl) return
-    const popover = legendPopover(importPaneEl)
-    const focusable = importPaneEl.querySelector(IMPORT_FOCUSABLE)
-    if (focusable instanceof HTMLElement) focusable.focus({ preventScroll: true })
-    else importPaneEl.focus({ preventScroll: true })
-    return () => popover?.destroy()
-  })
-
-  function beginImport(kind: 'xkb' | 'klc' | 'keylayout', event: MouseEvent) {
-    event.stopPropagation()
-    importKind = kind
-    importText = ''
-    importFileName = 'paste'
-    importSections = []
-    importSection = ''
-    importError = ''
-  }
-
-  function applyImportText(text: string, fileName: string) {
-    importText = text
-    importFileName = fileName
-    importSections = listXkbSections(text)
-    importError = ''
-    if (importSections.length === 0) {
-      importSection = ''
-      importError = 'No xkb_symbols sections in this file'
-      return
-    }
-    importSection = importSections[0].section
-  }
-
-  async function onImportFile(event: Event) {
-    const input = event.currentTarget
-    if (!(input instanceof HTMLInputElement)) return
-    const file = input.files?.[0]
-    input.value = ''
-    if (!file) return
-    applyImportText(await file.text(), file.name)
-    if (importSections.length === 1) await submitImport()
-  }
-
-  async function submitImport() {
-    if (!importText.trim()) {
-      importError = 'Paste xkb text or choose a file'
-      return
-    }
-    if (importSections.length === 0) {
-      applyImportText(importText, importFileName)
-      if (importSections.length === 0) return
-    }
-    if (importSections.length > 1 && !importSection) {
-      importError = 'Choose a section'
-      return
-    }
-    const section = importSection || importSections[0]?.section
-    if (!section) {
-      importError = 'Choose a section'
-      return
-    }
-    const message = await editor.importHostLayoutFromXkb(
-      language,
-      importText,
-      section,
-      importFileName
-    )
-    if (message) {
-      importError = message
-      return
-    }
-    importKind = null
-    onClose()
-    trigger?.focus({ preventScroll: true })
-  }
-
-  async function onLayoutFile(event: Event) {
-    const input = event.currentTarget
-    if (!(input instanceof HTMLInputElement)) return
-    const file = input.files?.[0]
-    input.value = ''
-    if (!file) return
-    const kind = importKind
-    const generation = editor._selectGeneration
-    let bytes: Uint8Array
-    try {
-      bytes = new Uint8Array(await file.arrayBuffer())
-    } catch {
-      importError = 'Could not read the selected file.'
-      return
-    }
-    if (generation !== editor._selectGeneration || kind !== importKind || !open) return
-    await submitLayout(bytes, file.name)
-  }
-
-  async function submitLayout(source: string | Uint8Array, fileName: string) {
-    if (typeof source === 'string' && !source.trim()) {
-      importError = `Paste ${importKind} text or choose a file`
-      return
-    }
-    const message = importKind === 'keylayout'
-      ? await editor.importHostLayoutFromKeylayout(language, source, fileName)
-      : await editor.importHostLayoutFromKlc(language, source, fileName)
-    if (message) {
-      importError = message
-      return
-    }
-    importKind = null
-    onClose()
-    trigger?.focus({ preventScroll: true })
-  }
-
   function selectLayout(id: string) {
     void editor.selectLanguageProfile(language, id)
-    onClose()
-    trigger?.focus({ preventScroll: true })
+    closeMenu()
   }
 
   function copyLayout(choice: HostLayoutChoice, event: MouseEvent) {
@@ -249,38 +118,8 @@
     {#if customActive}<span class="custom-dot" aria-hidden="true"></span>{/if}
     <span class="trigger-label">{triggerLabel}</span>
   </button>
-  {#if open && importKind === 'xkb'}
-    <ProfileImportXkb
-      bind:importText
-      bind:importSection
-      bind:importPaneEl
-      {importSections}
-      {importError}
-      onFile={event => void onImportFile(event)}
-      onTextInput={() => {
-        importError = ''
-        const sections = listXkbSections(importText)
-        importSections = sections
-        if (sections.length > 0 && !sections.some(item => item.section === importSection)) {
-          importSection = sections[0].section
-        }
-        if (importFileName === '') importFileName = 'paste'
-      }}
-      onSectionChange={section => (importSection = section)}
-      onSubmit={() => void submitImport()}
-      onBack={() => (importKind = null)}
-    />
-  {:else if open && (importKind === 'klc' || importKind === 'keylayout')}
-    <ProfileImportLayout
-      format={importKind}
-      bind:importText
-      bind:importPaneEl
-      {importError}
-      onFile={event => void onLayoutFile(event)}
-      onTextInput={() => (importError = '')}
-      onSubmit={() => void submitLayout(importText, importFileName)}
-      onBack={() => (importKind = null)}
-    />
+  {#if open && importing}
+    <ProfileImportLayout {language} onBack={() => (importing = false)} onImported={closeMenu} />
   {:else if open}
     <div class="profile-popover" use:legendPopover>
       <div class="profile-orientation" id={orientationId}>
@@ -408,25 +247,12 @@
             type="button"
             class="profile-action"
             role="menuitem"
-            onclick={event => beginImport('xkb', event)}
+            onclick={event => {
+              event.stopPropagation()
+              importing = true
+            }}
           >
-            Import xkb…
-          </button>
-        </li>
-        <li class="profile-row" role="none">
-          <button
-            type="button"
-            class="profile-action"
-            role="menuitem"
-            onclick={event => beginImport('klc', event)}
-          >
-            Import klc…
-          </button>
-        </li>
-        <li class="profile-row" role="none">
-          <button type="button" class="profile-action" role="menuitem"
-            onclick={event => beginImport('keylayout', event)}>
-            Import .keylayout…
+            Import layout…
           </button>
         </li>
       </ul>

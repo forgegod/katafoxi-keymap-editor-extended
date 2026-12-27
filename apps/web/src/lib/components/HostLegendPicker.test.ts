@@ -482,22 +482,7 @@ describe('HostLegendPicker', () => {
 
   it('closes the import pane with Escape before the profile menu', async () => {
     await open(keymapOf(['default']))
-    const english = [...target.querySelectorAll('.host-pipeline .profile-trigger')].find(
-      el => el.getAttribute('aria-label')?.startsWith('Profile English')
-    )
-    if (!(english instanceof HTMLButtonElement)) throw new Error('missing English profile')
-    english.click()
-    flushSync()
-    expect(target.querySelector('.profile-list')).not.toBeNull()
-
-    const importItem = [...target.querySelectorAll('.profile-action')].find(
-      el => el.textContent?.includes('Import xkb')
-    )
-    if (!(importItem instanceof HTMLButtonElement)) throw new Error('missing import item')
-    importItem.click()
-    flushSync()
-
-    const pane = target.querySelector('.profile-import[aria-label="Import xkb"]')
+    const pane = openImport()
     expect(pane?.getAttribute('aria-modal')).toBe('true')
     expect(pane?.contains(document.activeElement)).toBe(true)
 
@@ -830,43 +815,168 @@ describe('HostLegendPicker', () => {
     return hostLayout(editor.activeProfileId('en'))?.byZmk.get('E')?.glyphs.slice(0, 2).join('') ?? ''
   }
 
-  async function assignImportedFile() {
-    const english = [...target.querySelectorAll('.host-pipeline .profile-trigger')].find(
-      el => el.getAttribute('aria-label')?.startsWith('Profile English')
-    )
-    if (!(english instanceof HTMLButtonElement)) throw new Error('missing English profile')
-    english.click()
+  function openImport() {
+    target.querySelector<HTMLButtonElement>('.profile-trigger[aria-label^="Profile English"]')!.click()
     flushSync()
-    const importItem = [...target.querySelectorAll('.profile-action')].find(
-      el => el.textContent?.includes('Import xkb')
-    )
-    if (!(importItem instanceof HTMLButtonElement)) throw new Error('missing import item')
-    importItem.click()
+    const actions = [...target.querySelectorAll<HTMLButtonElement>('.profile-list .profile-action')]
+    expect(actions.map(button => button.textContent?.trim())).toEqual(['Import layout…'])
+    actions[0].click()
     flushSync()
-    const input = target.querySelector('input[type="file"][aria-label="xkb file"]')
-    if (!(input instanceof HTMLInputElement)) throw new Error('missing file input')
-    const file = new File([importedXkb], 'imported.xkb', { type: 'text/plain' })
+    const pane = target.querySelector<HTMLElement>('[role="dialog"][aria-label="Import layout"]')!
+    expect(pane.querySelectorAll('input[type=file]')).toHaveLength(1)
+    expect(pane.querySelector('input')?.accept.split(',')).toEqual(expect.arrayContaining([
+      '.xkb', '.klc', '.keylayout', 'text/plain', 'application/xml'
+    ]))
+    return pane
+  }
+
+  function chooseLayout(file: File) {
+    const input = target.querySelector<HTMLInputElement>('input[type=file][aria-label="Layout file"]')!
     const transfer = new DataTransfer()
     transfer.items.add(file)
     input.files = transfer.files
     input.dispatchEvent(new Event('change', { bubbles: true }))
-    await vi.waitFor(async () => {
-      expect(editor.activeProfileId('en')).toMatch(/^user:/)
-      expect(await loadUserHostLayouts()).toHaveLength(1)
-    })
     flushSync()
   }
+
+  function pasteLayout(text: string) {
+    const input = target.querySelector<HTMLTextAreaElement>('[aria-label="Layout text"]')!
+    input.value = text
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+  }
+
+  function confirmImport() {
+    const confirm = target.querySelector<HTMLButtonElement>('.profile-import-actions button')!
+    expect(confirm.disabled).toBe(false)
+    confirm.click()
+    flushSync()
+  }
+
+  it('blocks unsupported, mixed and incomplete input and reports parser errors without saving', async () => {
+    await open(keymapOf(['default']))
+    const pane = openImport()
+    const error = () => pane.querySelector('[role=alert]')?.textContent
+    for (const [text, message] of [
+      ['unrelated text', 'Unsupported layout'],
+      [importedXkb + 'SHIFTSTATE', 'multiple formats'],
+      ['key <AD01> { [ q, Q ] };', 'xkb_symbols']
+    ]) {
+      pasteLayout(text)
+      expect(error()).toContain(message)
+      expect(pane.querySelector<HTMLButtonElement>('button')?.disabled).toBe(true)
+    }
+    pasteLayout('KBD\tBad\t"Missing tables"')
+    confirmImport()
+    await vi.waitFor(() => expect(error()).toContain('SHIFTSTATE'))
+    pasteLayout('xkb_symbols "missing"')
+    expect(error()).toBeUndefined()
+    confirmImport()
+    await vi.waitFor(() => expect(error()).toContain('no body'))
+    expect(await loadUserHostLayouts()).toHaveLength(0)
+    expect(englishPair()).toBe('eE')
+  })
+
+  it('lets the user reselect a corrected file at the same path without losing the preview filename', async () => {
+    await open(keymapOf(['default']))
+    const pane = openImport()
+    const picker = pane.querySelector<HTMLInputElement>('input[type=file]')!
+    const name = 'work.xkb'
+    chooseLayout(new File(['xkb_symbols "broken"'], name))
+    await vi.waitFor(() => expect(pane.querySelector('[role=status]')?.textContent).toContain(name))
+    confirmImport()
+    await vi.waitFor(() => expect(pane.querySelector('[role=alert]')?.textContent).toContain('no body'))
+
+    expect(picker.value).toContain(name)
+    picker.click()
+    expect(picker.value).toBe('')
+    expect(pane.querySelector('[role=status]')?.textContent).toContain(name)
+    chooseLayout(new File([importedXkb], name))
+    await vi.waitFor(() => expect(pane.querySelector('[role=status]')?.textContent).toContain('Imported EN'))
+    confirmImport()
+    await vi.waitFor(() => expect(editor.userLayouts[0]?.origin).toEqual({
+      from: 'xkb', fileName: name, section: 'basic'
+    }))
+  })
+
+  it('wraps Shift+Tab from the import dialog or a non-field to the last enabled button', async () => {
+    await open(keymapOf(['default']))
+    const pane = openImport()
+    const back = pane.querySelector<HTMLButtonElement>('.profile-import-actions button:last-child')!
+    const status = pane.querySelector<HTMLElement>('[role=status]')!
+    status.tabIndex = -1
+    for (const element of [pane, status]) {
+      element.focus()
+      const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
+      element.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(back)
+    }
+  })
+
+  it('ignores a file read that finishes after the user pastes a new layout', async () => {
+    await open(keymapOf(['default']))
+    const pane = openImport()
+    const file = new File(['KBD\tExample'], 'old.klc')
+    const promise = file.arrayBuffer()
+    vi.spyOn(file, 'arrayBuffer').mockReturnValue(promise)
+    chooseLayout(file)
+    pasteLayout(importedXkb)
+    await promise
+    flushSync()
+    expect(pane.querySelector('[role=status]')?.textContent).toContain('Detected Linux XKB')
+    confirmImport()
+    await vi.waitFor(() => expect(editor.userLayouts[0]?.origin).toEqual({
+      from: 'xkb', fileName: 'paste', section: 'basic'
+    }))
+  })
+
+  it('rejects a preview from a previous keyboard session', async () => {
+    await open(keymapOf(['default']))
+    const pane = openImport()
+    pasteLayout(importedXkb)
+    editor._selectGeneration++
+    confirmImport()
+    expect(pane.querySelector('[role=alert]')?.textContent).toContain('keyboard changed')
+    expect(editor.userLayouts).toHaveLength(0)
+  })
+
+  it('keeps the original XML bytes for strict validation and preserves the filename on retry', async () => {
+    await open(keymapOf(['default']))
+    const pane = openImport()
+    const xml = hostLayoutToKeylayout(hostLayout('system-macos-us')!, { name: 'Work' })
+    const [before, after] = xml.split('Work')
+    const broken = new File([before, new Uint8Array([0xff]), after], 'invalid.xml')
+    chooseLayout(broken)
+    await vi.waitFor(() => expect(pane.querySelector('[role=status]')?.textContent).toContain('Detected macOS'))
+    confirmImport()
+    await vi.waitFor(() => expect(pane.querySelector('[role=alert]')?.textContent).toContain('Import failed'))
+    expect(editor.userLayouts).toHaveLength(0)
+    chooseLayout(new File([xml], 'work.klc'))
+    await vi.waitFor(() => expect(pane.querySelector('[role=status]')?.textContent).toContain('work.klc'))
+    confirmImport()
+    await vi.waitFor(() => expect(editor.userLayouts[0]?.origin).toEqual({ from: 'keylayout', fileName: 'work.klc' }))
+  })
 
   it('imports an xkb file into the column and keeps it after reload', async () => {
     await clearHostLayoutStore()
     await open(keymapOf(['default']))
     expect(englishPair()).toBe('eE')
 
-    await assignImportedFile()
+    const firmwareBefore = editor.draftKeymap
+    const pane = openImport()
+    chooseLayout(new File([importedXkb], 'imported.klc'))
+    await vi.waitFor(() => expect(pane.querySelector('[role=status]')?.textContent).toContain('Detected Linux XKB'))
+    expect(editor.userLayouts).toHaveLength(0)
+    expect(await loadUserHostLayouts()).toHaveLength(0)
+    confirmImport()
+    await vi.waitFor(async () => expect(await loadUserHostLayouts()).toHaveLength(1))
+    expect(editor.draftKeymap).toBe(firmwareBefore)
+    expect(editor.undoStack).toHaveLength(0)
     expect(editor.activeProfileId('en')).toMatch(/^user:/)
     expect(editor.userLayouts[0]?.origin).toEqual({
       from: 'xkb',
-      fileName: 'imported.xkb',
+      fileName: 'imported.klc',
       section: 'basic'
     })
     expect(englishPair()).toBe('αΑ')
@@ -890,7 +1000,7 @@ describe('HostLegendPicker', () => {
     expect(editor.activeProfileId('en')).toMatch(/^user:/)
     expect(editor.userLayouts[0]?.origin).toEqual({
       from: 'xkb',
-      fileName: 'imported.xkb',
+      fileName: 'imported.klc',
       section: 'basic'
     })
     expect(englishPair()).toBe('αΑ')
@@ -898,23 +1008,14 @@ describe('HostLegendPicker', () => {
 
   it('imports a direct keylayout as an Option profile after rejecting stateful XML', async () => {
     await open(keymapOf(['default']))
-    target.querySelector<HTMLButtonElement>('.profile-trigger')!.click()
-    flushSync()
-    const action = [...target.querySelectorAll<HTMLButtonElement>('.profile-action')]
-      .find(button => button.textContent?.includes('Import .keylayout'))!
-    action.click()
-    flushSync()
-    const paste = (text: string) => {
-      const input = target.querySelector<HTMLTextAreaElement>('[aria-label="keylayout text"]')!
-      input.value = text
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      flushSync()
-      target.querySelector<HTMLButtonElement>('.profile-import-actions button')!.click()
-    }
-    paste('<keyboard><terminators/></keyboard>')
+    const pane = openImport()
+    pasteLayout('<keyboard><terminators/></keyboard>')
+    expect(pane.querySelector('[role=status]')?.textContent).toContain('Detected macOS')
+    confirmImport()
     await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toContain('terminators'))
     expect(editor.userLayouts).toHaveLength(0)
-    paste(hostLayoutToKeylayout(hostLayout('system-macos-us')!, { name: 'Work' }))
+    pasteLayout(hostLayoutToKeylayout(hostLayout('system-macos-us')!, { name: 'Work' }))
+    confirmImport()
     await vi.waitFor(() => expect(target.querySelector('[aria-label="Show English Option"]')?.textContent?.trim()).toBe('⌥'))
     expect(editor.userLayouts[0]?.origin).toEqual({ from: 'keylayout', fileName: 'paste' })
   })
@@ -924,20 +1025,7 @@ describe('HostLegendPicker', () => {
     await open(keymapOf(['default']))
     expect(englishPair()).toBe('eE')
 
-    const english = [...target.querySelectorAll('.host-pipeline .profile-trigger')].find(
-      el => el.getAttribute('aria-label')?.startsWith('Profile English')
-    )
-    if (!(english instanceof HTMLButtonElement)) throw new Error('missing English profile')
-    english.click()
-    flushSync()
-    const importItem = [...target.querySelectorAll('.profile-action')].find(
-      el => el.textContent?.includes('Import klc')
-    )
-    if (!(importItem instanceof HTMLButtonElement)) throw new Error('missing klc import')
-    importItem.click()
-    flushSync()
-    const input = target.querySelector('input[type="file"][aria-label="klc file"]')
-    if (!(input instanceof HTMLInputElement)) throw new Error('missing klc file input')
+    const pane = openImport()
     const bytes = encodeKlc(
       [
         'KBD\tTest\t"Imported KLC"',
@@ -953,18 +1041,18 @@ describe('HostLegendPicker', () => {
         '12\tE\t1\t03b2\t0392\t-1'
       ].join('\r\n')
     )
-    const file = new File([bytes], 'imported.klc')
-    const transfer = new DataTransfer()
-    transfer.items.add(file)
-    input.files = transfer.files
-    input.dispatchEvent(new Event('change', { bubbles: true }))
+    chooseLayout(new File([bytes], 'imported.xkb'))
+    await vi.waitFor(() => expect(pane.querySelector('[role=status]')?.textContent).toContain('Detected Windows'))
+    expect(pane.textContent).toContain('Caps Lock')
+    expect(editor.userLayouts).toHaveLength(0)
+    confirmImport()
     await vi.waitFor(async () => {
       expect(editor.activeProfileId('en')).toMatch(/^user:/)
       expect(englishPair()).toBe('βΒ')
     })
     expect(editor.userLayouts[0]?.origin).toEqual({
       from: 'klc',
-      fileName: 'imported.klc',
+      fileName: 'imported.xkb',
       role: 'single'
     })
     expect(editor.userLayouts[0]?.name).toBe('Imported KLC')
@@ -973,22 +1061,8 @@ describe('HostLegendPicker', () => {
   it('lets the user pick a section when the file has several', async () => {
     await clearHostLayoutStore()
     await open(keymapOf(['default']))
-    const english = [...target.querySelectorAll('.host-pipeline .profile-trigger')].find(
-      el => el.getAttribute('aria-label')?.startsWith('Profile English')
-    )
-    if (!(english instanceof HTMLButtonElement)) throw new Error('missing English profile')
-    english.click()
-    flushSync()
-    const importItem = [...target.querySelectorAll('.profile-action')].find(
-      el => el.textContent?.includes('Import xkb')
-    )
-    if (!(importItem instanceof HTMLButtonElement)) throw new Error('missing import item')
-    importItem.click()
-    flushSync()
-
-    const textarea = target.querySelector('textarea[aria-label="xkb text"]')
-    if (!(textarea instanceof HTMLTextAreaElement)) throw new Error('missing paste field')
-    textarea.value = `
+    const pane = openImport()
+    const text = `
       xkb_symbols "one" {
         name[Group1]= "First";
         key <AD03> {[ a, A, at, numbersign ]};
@@ -998,32 +1072,19 @@ describe('HostLegendPicker', () => {
         key <AD03> {[ Greek_alpha, Greek_ALPHA, at, numbersign ]};
       };
     `
-    textarea.dispatchEvent(new Event('input', { bubbles: true }))
-    flushSync()
-    const select = target.querySelector('select[aria-label="xkb section"]')
-    if (!(select instanceof HTMLSelectElement)) throw new Error('missing section select')
+    chooseLayout(new File([text], 'custom'))
+    await vi.waitFor(() => expect(pane.querySelector('[role=status]')?.textContent).toContain('Detected Linux XKB'))
+    const select = pane.querySelector<HTMLSelectElement>('select[aria-label="XKB section"]')!
     expect([...select.options].map(option => option.textContent)).toEqual(['First', 'Second'])
     select.value = 'two'
     select.dispatchEvent(new Event('change', { bubbles: true }))
     flushSync()
-    const confirm = [...target.querySelectorAll('.profile-import button')].find(
-      el => el.textContent?.trim() === 'Import'
-    )
-    if (!(confirm instanceof HTMLButtonElement)) throw new Error('missing import confirm')
-    confirm.click()
-    await vi.waitFor(() => {
-      expect(editor.userLayouts[0]?.origin).toEqual({
-        from: 'xkb',
-        fileName: 'paste',
-        section: 'two'
-      })
-    })
-    flushSync()
-    expect(editor.userLayouts[0]?.origin).toEqual({
+    confirmImport()
+    await vi.waitFor(() => expect(editor.userLayouts[0]?.origin).toEqual({
       from: 'xkb',
-      fileName: 'paste',
+      fileName: 'custom',
       section: 'two'
-    })
+    }))
     expect(englishPair()).toBe('αΑ')
   })
 

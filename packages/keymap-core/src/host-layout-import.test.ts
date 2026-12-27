@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { hostLayoutFromXkb } from './host-layout-import.js'
+import { detectHostLayoutFormat, hostLayoutFromXkb } from './host-layout-import.js'
 import { hostLayout } from './host-layout-registry.js'
 import { registerLarkHostFixture } from './testing/lark-host.js'
 import { listXkbSections } from './xkb-symbols.js'
@@ -18,6 +18,38 @@ function expectSameLevels(
     expect(imported.byZmk.get(zmk), zmk).toEqual(levels)
   }
 }
+
+describe('detectHostLayoutFormat', () => {
+  it.each([
+    ['au', 'xkb_symbols "one" {}; xkb_symbols "two" {};', 'xkb'],
+    ['wrong.klc', 'partial alphanumeric_keys xkb_symbols "test" { include "us" };', 'xkb'],
+    ['fragment', 'key <AD01> { [ q, Q ] };', 'xkb'],
+    ['windows.xkb', 'KBD\tTest\t"Example"\r\nSHIFTSTATE\r\n0\r\nLAYOUT', 'klc'],
+    ['windows', '\uFEFFSHIFTSTATE\n0\nLAYOUT\nDEADKEY 00b4', 'klc'],
+    ['work.klc', '<?xml version="1.1"?><keyboard name="Example"><keyMapSet/></keyboard>', 'keylayout'],
+    ['mac', '<keyboard name="Work"/>', 'keylayout'],
+    ['mac.xml', '<?xml version="1.0"?><modifierMap id="map"/>', 'keylayout'],
+    ['comments', '// <keyboard>\n/* SHIFTSTATE */\nxkb_symbols "one" {};', 'xkb'],
+    ['xml', '<!-- xkb_symbols "example" -->\n<keyboard/>', 'keylayout'],
+    ['quoted', 'KBD\tTest\t"xkb_symbols"', 'klc']
+  ])('recognizes %s by content', (fileName, text, format) => {
+    expect(detectHostLayoutFormat(text, fileName)).toEqual({ format, by: 'content' })
+  })
+
+  it('only uses the extension as a hint for an incomplete file', () => {
+    expect(detectHostLayoutFormat('LOCALEID "00000409"', 'work.KLC')).toEqual({ format: 'klc', by: 'extension' })
+  })
+
+  it.each(['', '   ', '<?xml version="1.0"?><document/>', 'not a keyboard', '// xkb_symbols "old" {}'])(
+    'rejects unsupported input %j', text => {
+      expect(detectHostLayoutFormat(text)).toMatchObject({ error: expect.stringMatching(/choose|paste/i) })
+    })
+
+  it('rejects mixed formats even when the name suggests one', () => {
+    expect(detectHostLayoutFormat('SHIFTSTATE\n0\nLAYOUT\nxkb_symbols "one" {};', 'work.klc'))
+      .toMatchObject({ error: expect.stringMatching(/multiple formats/i) })
+  })
+})
 
 describe('listXkbSections', () => {
   it('returns section ids and name[Group1]', () => {

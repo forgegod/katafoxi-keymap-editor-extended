@@ -4,7 +4,7 @@ import type { HostKeyEdit } from '../../editor/host-legend.svelte'
 
 export function createHostDraft(view: HostLegendView, unicodeCount: () => number) {
   let edits = $state<HostKeyEdit[]>([])
-  let pending = $state<{ edit: HostKeyEdit; required: string; recheck: boolean } | null>(null)
+  let pending = $state<{ edit: HostKeyEdit; required: string } | null>(null)
   const confirmed = new Map<string, string>()
   const keyId = ({ language, zmk }: HostKeyEdit) => `${language}:${zmk}`
   const count = $derived(edits.reduce((n, edit) => n + Object.keys(edit.patch).length, 0))
@@ -22,13 +22,13 @@ export function createHostDraft(view: HostLegendView, unicodeCount: () => number
     return [0, 1, 2, 3].map(i => patch?.[i] ?? base?.[i] ?? 'NoSymbol')
   }
 
-  function guard(edit: HostKeyEdit, recheck = false) {
+  function guard(edit: HostKeyEdit) {
     const { language, zmk, patch } = edit
     const required = editor.unicodeServiceRequirement({ language, zmk, level: 0 }, unicodeCount())
     if (!required || !patch[0] || patch[0] === (original(language, zmk)?.[0] ?? 'NoSymbol') ||
       keysymToGlyph(patch[0]) === required ||
       confirmed.get(keyId(edit)) === patch[0]) return false
-    pending = { edit, required, recheck }
+    pending = { edit, required }
     return true
   }
 
@@ -51,17 +51,15 @@ export function createHostDraft(view: HostLegendView, unicodeCount: () => number
 
   function resolve(override: boolean) {
     if (!pending) return
-    const { edit, recheck } = pending
+    const { edit } = pending
     pending = null
     if (override) {
       confirmed.set(keyId(edit), edit.patch[0])
       stage(edit)
-    } else if (recheck) {
-      // A new &uc binding was added after the OS edit. Keep the other levels.
-      stage({ ...edit, patch: { 0: original(edit.language, edit.zmk)?.[0] ?? 'NoSymbol' } })
     } else {
-      const { 0: _reserved, ...rest } = edit.patch
-      if (Object.keys(rest).length) stage({ ...edit, patch: rest })
+      // Keep restores the service key even after a previously confirmed override.
+      const base = original(edit.language, edit.zmk)?.[0] ?? 'NoSymbol'
+      stage({ ...edit, patch: { ...edit.patch, 0: base } })
     }
     return edit
   }
@@ -71,9 +69,9 @@ export function createHostDraft(view: HostLegendView, unicodeCount: () => number
     get pending() { return pending },
     get count() { return count },
     get profileChanged() { return profileChanged },
-    recheck: () => edits.some(edit => guard(edit, true)),
+    recheck: () => edits.some(guard),
     async apply() {
-      if (pending || edits.some(edit => guard(edit, true))) return false
+      if (pending || edits.some(guard)) return false
       if (!edits.length) return true
       if (profileChanged) return false
       const [first, ...rest] = edits
