@@ -22,6 +22,7 @@
     usedRevision?: string
     usedLayerLabels?: readonly string[]
     variant?: 'key' | 'encoder'
+    encoderContext?: string
     onSelectBehaviour: (choice: Choice) => void
     onSelectValue: (choice: Choice) => void
     onSelectHsb?: (color: HsbColor, codeIndex: number) => void
@@ -44,6 +45,7 @@
     usedRevision,
     usedLayerLabels,
     variant = 'key',
+    encoderContext,
     onSelectBehaviour,
     onSelectValue,
     onSelectHsb,
@@ -87,10 +89,11 @@
       {usedRevision}
       {usedLayerLabels}
       {variant}
+      {encoderContext}
       {onSelectBehaviour}
       {onSelectValue}
       {onSelectHsb}
-      onToggleHold={encoderEdit ? undefined : onToggleHold}
+      {onToggleHold}
       {onActivateSlot}
       onConfirm={applyStaged}
       onCancel={onCancel}

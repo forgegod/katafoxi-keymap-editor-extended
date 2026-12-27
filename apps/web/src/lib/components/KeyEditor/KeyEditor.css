@@ -42,6 +42,27 @@
     color: var(--text-muted);
   }
 
+  .key-editor-identity .binding {
+    display: block;
+    font-size: var(--font-sm);
+    color: var(--text);
+  }
+
+  .key-editor.encoder .key-editor-output {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  .key-editor.encoder .key-editor-chip {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .key-editor.encoder .key-editor-chip:not(.active) {
+    border-color: var(--border-strong);
+  }
+
   .key-editor-identity strong {
     margin-right: 6px;
     color: var(--text);
@@ -231,6 +252,10 @@
 
     .key-editor-tabs {
       padding: 5px 8px;
+    }
+
+    .key-editor.encoder .key-editor-count {
+      flex-basis: 100%;
     }
 
     .key-editor-count {

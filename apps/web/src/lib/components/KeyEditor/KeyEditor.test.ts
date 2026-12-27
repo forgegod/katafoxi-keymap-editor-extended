@@ -1077,11 +1077,10 @@ describe('KeyEditor value catalog', () => {
     expect(target.querySelector('[data-hold-tap-flavor]')).toBeNull()
   })
 
-  it('shows two keycode slots for encoder turns and hides hold-tap presets', () => {
+  it('links encoder mode tabs to the active turn and marks OS choices without hold-tap presets', () => {
     const activated: number[] = []
-    const selected: string[] = []
     open({
-      bindingLabel: '&inc_dec_kp PG_UP PG_DN',
+      bindingLabel: '&inc_dec_kp PG_UP A',
       variant: 'encoder',
       behaviours: [
         {
@@ -1093,28 +1092,34 @@ describe('KeyEditor value catalog', () => {
       editorSlots: [
         slot(0, 'behaviour', '&inc_dec_kp', 'Behaviour'),
         slot(1, 'code', 'PG_UP', 'Key'),
-        slot(2, 'code', 'PG_DN', 'Key')
+        slot(2, 'code', 'A', 'Key')
       ],
       activeCodeIndex: 2,
-      choices: [
-        { code: 'PG_UP', context: 'Keyboard', description: 'Page Up' },
-        { code: 'PG_DN', context: 'Keyboard', description: 'Page Down' },
-        { code: 'C_VOL_UP', context: 'Consumer', description: 'Volume Up' }
-      ],
+      choices: codeChoices,
       onSelectBehaviour: () => {},
-      onSelectValue: choice => {
-        selected.push(String(choice.code))
-      },
-      onActivateSlot: index => {
-        activated.push(index)
-      },
+      onSelectValue: () => {},
+      onActivateSlot: index => activated.push(index),
       onConfirm: () => {},
       onCancel: () => {}
     })
 
     expect(target.querySelector('.key-editor-tabs, .key-editor-revert')).toBeNull()
-    expect(target.querySelector('.key-editor-modes, .os-characters, .key-editor-legend .key-editor-mapped')).toBeNull()
-    expect(target.querySelector('.key-editor-choice.os-mapped')).toBeNull()
+    const [firmware, os] = target.querySelectorAll<HTMLButtonElement>('.key-editor-modes [role=tab]')
+    expect(firmware.textContent).toContain('Firmware (.keymap)')
+    expect(os.textContent).toContain('OS Characters')
+    for (const tab of [firmware, os]) {
+      const panel = document.getElementById(tab.getAttribute('aria-controls')!)
+      expect(panel?.getAttribute('role')).toBe('tabpanel')
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tab.id)
+    }
+    expect(target.querySelector('.key-editor-context .binding')?.textContent).toBe('&inc_dec_kp PG_UP A')
+    expect(target.querySelector('.key-editor-legend .key-editor-mapped')).toBeTruthy()
+    expect(target.querySelector<HTMLButtonElement>('.key-editor-choice.active.os-mapped')?.title).toContain('OS-mapped')
+    os.click()
+    flushSync()
+    expect(target.querySelector('.os-characters')?.textContent).toContain('Affects every key that sends A')
+    firmware.click()
+    flushSync()
     expect(target.querySelector('[data-behavior-presets]')).toBeNull()
     expect(target.querySelector('[data-behavior-recipe="&rgblayer"]')).toBeNull()
     expect(target.querySelector('[data-keycode-slots]')).toBeInstanceOf(HTMLElement)

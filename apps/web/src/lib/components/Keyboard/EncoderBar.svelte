@@ -5,6 +5,7 @@
     encodeKeyBinding,
     getBehaviorCatalog,
     getKeycodeCatalog,
+    layerLegendSymbol,
     mergeHoldTapCatalog,
     type LayerView,
     type ParsedKeymap
@@ -12,6 +13,8 @@
   import { getDefinitionsContext, getSearchContext } from '../../context'
   import { editor } from '../../editor.svelte.js'
   import { createKeyEditSession } from '../../key-edit-session.svelte'
+  import { visibleValueSlots } from '../../key-editor'
+  import { encoderDirections } from '../KeyEditor/KeyEditor.svelte'
   import { layerToneStyle } from '../../layer-tone'
   import { deriveSensorMetadata, sensorSlotCount } from '../../sensor-metadata'
   import KeyEditorHost from '../KeyEditorHost.svelte'
@@ -97,17 +100,26 @@
     }
   }
 
-  const directions = [
-    { short: 'CW', name: 'Clockwise' },
-    { short: 'CCW', name: 'Counter-clockwise' }
-  ]
+  const encoderContext = $derived.by(() => {
+    if (!editing) return
+    const { layer, index } = editing
+    const sensor = sensors.find(item => item.sensorIndex === index)
+    if (!sensor) return
+    const { label, side } = sensor
+    const showSide = side !== 'neutral' && !label.toLowerCase().split(/[^\p{L}\p{N}]+/u).includes(side)
+    const layerLabel = [layerLegendSymbol(layer), keymap.layer_names?.[layer]].filter(Boolean).join(' ')
+    return [label, showSide && side, layerLabel].filter(Boolean).join(' · ')
+  })
 
-  function openTurn(layer: number, index: number, slot: number) {
+  function openTurn(layer: number, index: number, direction: number) {
     if (rows[layer]?.[index]?.params.length !== 2) return
     highlightLayer(layer)
     editing = { layer, index }
     flushSync()
-    session.openEditor(slot, 0)
+    // A wrapped CW argument consumes multiple slots before CCW.
+    const slot = visibleValueSlots(session.slots)[direction]
+    if (slot) session.openEditor(slot.codeIndex, 0)
+    else editing = null
   }
 
   function closeEditor() {
@@ -159,7 +171,7 @@
               </div>
               {#if binding?.params.length === 2}
                 <div class="turns">
-                  {#each directions as direction, index (direction.short)}
+                  {#each encoderDirections as direction, index (direction.short)}
                     {@const param = encodeKeyBinding({ value: '', params: [binding.params[index]] })}
                     <button
                       type="button"
@@ -174,7 +186,7 @@
                         focusedLayer = null
                         restoreLayer(layer, hoveredLayer)
                       }}
-                      onclick={() => openTurn(layer, sensorIndex, index + 1)}
+                      onclick={() => openTurn(layer, sensorIndex, index)}
                     >
                       <span class="turn-direction">{direction.short}</span>
                       <code>{param}</code>
@@ -195,6 +207,7 @@
 <KeyEditorHost
   open={!!(session.editing && session.canEdit && session.activeSlot)}
   variant="encoder"
+  {encoderContext}
   bindingLabel={session.bindingLabel}
   behaviours={activeBinding
     ? [
@@ -210,6 +223,7 @@
   choices={session.choices}
   onSelectBehaviour={session.selectBehaviour}
   onSelectValue={session.selectValue}
+  onToggleHold={activeBinding?.value === '&inc_dec_kp' ? session.toggleHold : undefined}
   onActivateSlot={slot => session.openEditor(slot, 0)}
   onConfirm={() => {
     session.confirm()

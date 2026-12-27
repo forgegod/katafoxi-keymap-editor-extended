@@ -1,5 +1,13 @@
-import { encodeKeyBinding, type KeyBindingNode, type ParsedKeymap } from '@keymap-editor/keymap-core'
-import { flushSync, mount, unmount } from 'svelte'
+import {
+  addHostLanguage,
+  buildKeymapCode,
+  encodeKeyBinding,
+  hostLevels,
+  parseKeyBinding,
+  type KeyBindingNode,
+  type ParsedKeymap
+} from '@keymap-editor/keymap-core'
+import { flushSync, mount, tick, unmount } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editor } from '../../editor.svelte.js'
 import { deriveSensorMetadata } from '../../sensor-metadata'
@@ -175,7 +183,7 @@ describe('EncoderBar', () => {
       filter.dispatchEvent(new Event('input', { bubbles: true }))
       flushSync()
     }
-    const choice = [...dialog.querySelectorAll('button')].find(el => {
+    const choice = [...dialog.querySelectorAll('.key-editor-values button')].find(el => {
       const title = el.getAttribute('title') ?? ''
       const label = accessibleName(el)
       return title.startsWith(code) || label === code || label.includes(code)
@@ -214,7 +222,7 @@ describe('EncoderBar', () => {
       .toEqual(['1', '0'])
     byRole('button', /^CW C_MUTE.*Left, layer 2$/).click()
     flushSync()
-    expect(editDialog()).toBeInstanceOf(HTMLElement)
+    expect(editDialog().querySelector('.key-editor-identity')?.textContent).toMatch(/Left.*L2 Adjust.*CW/)
 
     pickCode('C_VOL_UP')
     applyEdit()
@@ -251,6 +259,124 @@ describe('EncoderBar', () => {
     expect(encodeKeyBinding(spy.mock.calls[0][2] as KeyBindingNode)).toBe(
       '&inc_dec_kp C_VOL_UP PG_DN'
     )
+  })
+
+  function clickInEditor(selector: string) {
+    const button = editDialog().querySelector<HTMLButtonElement>(selector)
+    if (!button) throw new Error(`Missing ${selector}`)
+    flushSync(() => button.click())
+  }
+
+  const osMode = '.key-editor-modes button:last-child'
+  const firmwareMode = '.key-editor-modes button:first-child'
+
+  it('opens the requested turn, follows direction changes and cancels both drafts', async () => {
+    editor.sensorMetadata = deriveSensorMetadata(1, { sensors: [{ label: 'Dial', side: 'right' }] })
+    open([[volPair('C_VOL_UP', 'A')], [], []])
+    const turn = byRole('button', /^CW C_VOL_UP/)
+    turn.focus()
+    flushSync(() => turn.click())
+    const dialog = editDialog()
+    const identity = dialog.querySelector('.key-editor-identity')!
+    expect(identity.textContent).toMatch(/Dial.*right.*L0 Base.*CW/i)
+    const firmware = byRole('tab', /^Firmware/, dialog)
+    firmware.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await tick()
+    expect(document.activeElement).toBe(byRole('tab', /^OS Characters/, dialog))
+    expect(dialog.querySelector('.os-characters')?.textContent).toContain('Choose an underlined OS-mapped character key')
+    expect(dialog.querySelector('.os-characters .key-editor-mapped')?.textContent).toBe('OS-mapped')
+    expect(dialog.querySelector('[data-host-edit]')).toBeNull()
+    clickInEditor(firmwareMode)
+    clickInEditor('[data-keycode-slot="2"]')
+    expect(identity.textContent).toContain('CCW')
+    pickCode('SEMI')
+    clickInEditor(osMode)
+    expect(dialog.querySelector('.os-characters')?.textContent).toContain('Affects every key that sends SEMI')
+    clickInEditor('[data-host-edit][data-language=en][data-level="1"]')
+    clickInEditor('.clear-slot')
+    expect(dialog.querySelector('.key-editor-count')?.textContent).toContain('1 layer · 1 OS character staged')
+    clickInEditor('.key-editor-cancel')
+    expect(document.activeElement).toBe(turn)
+    expect(editor.userLayouts).toHaveLength(0)
+    expect(editor.undoStack).toHaveLength(0)
+    expect(editor.draftKeymap!.sensorBindings![0][0]).toEqual(volPair('C_VOL_UP', 'A'))
+  })
+
+  it('applies host edits alone without writing the sensor binding or firmware history', async () => {
+    editor.hostLegend = addHostLanguage(editor.hostLegend, 'de')
+    open([[volPair('SEMI', 'C_MUTE')], [], []])
+    const before = buildKeymapCode(editor.layout!, editor.draftKeymap!).code
+    const update = vi.spyOn(editor, 'updateSensorBinding')
+    flushSync(() => byRole('button', /^CW SEMI/).click())
+    clickInEditor(osMode)
+    expect(editDialog().querySelector('.adapt[data-from=en][data-level="2"]')).toBeNull()
+    clickInEditor('.adapt[data-from=de][data-level="2"]')
+    expect(editDialog().querySelector('.key-editor-count')?.textContent).toContain('0 layers · 1 OS character staged')
+    applyEdit()
+    await vi.waitFor(() => expect(target.querySelector('.key-editor')).toBeNull())
+    expect(hostLevels(editor.activeProfileId('en'), 'SEMI')?.keysyms[2]).toBe('dead_doubleacute')
+    expect(update).not.toHaveBeenCalled()
+    expect(editor.undoStack).toHaveLength(0)
+    expect(buildKeymapCode(editor.layout!, editor.draftKeymap!).code).toBe(before)
+  })
+
+  it('edits CCW after a wrapped CW, saving firmware only after the OS save succeeds', async () => {
+    const binding = parseKeyBinding('&inc_dec_kp LC(A) B')
+    open([[binding], [], []])
+    flushSync(() => byRole('button', /^CCW B/).click())
+    expect(editDialog().querySelector('.key-editor-identity')?.textContent).toContain('CCW')
+    clickInEditor(osMode)
+    expect(editDialog().querySelector('.os-characters')?.textContent).toContain('Affects every key that sends B')
+    clickInEditor(firmwareMode)
+    clickInEditor('[data-behaviour-group=params] button')
+    pickCode('SEMI')
+    clickInEditor(osMode)
+    clickInEditor('[data-host-edit][data-language=en][data-level="1"]')
+    clickInEditor('.clear-slot')
+    editor.hostRecoveryBusy = true
+    applyEdit()
+    await vi.waitFor(() => expect(target.querySelector('.os-failure')).toBeTruthy())
+    expect(editor.draftKeymap!.sensorBindings![0][0]).toEqual(binding)
+    expect(editor.undoStack).toHaveLength(0)
+    editor.hostRecoveryBusy = false
+    applyEdit()
+    await vi.waitFor(() => expect(target.querySelector('.key-editor')).toBeNull())
+    expect(hostLevels(editor.activeProfileId('en'), 'SEMI')?.keysyms[1]).toBe('NoSymbol')
+    expect(buildKeymapCode(editor.layout!, editor.draftKeymap!).code)
+      .toContain('sensor-bindings = <&inc_dec_kp LC(A) SEMI>;')
+    expect(editor.undoStack).toHaveLength(1)
+  })
+
+  it('guards English service keys for single and whole-key Adapt from a turn', async () => {
+    editor.hostLegend = addHostLanguage(editor.hostLegend, 'ru')
+    open([[volPair('C_MUTE', 'A')], [], []])
+    editor.draftKeymap!.layers[0][0] = parseKeyBinding('&uc UC_DE_AE')
+    flushSync(() => byRole('button', /^CCW A/).click())
+    clickInEditor(osMode)
+    for (const level of ['0', 'all']) {
+      clickInEditor(`.adapt[data-from=ru][data-level="${level}"]`)
+      expect(editDialog().querySelector('[data-unicode-guard="confirm"]')?.textContent).toContain('1 &uc key')
+      expect(editDialog().querySelector<HTMLButtonElement>('.key-editor-ok')?.disabled).toBe(true)
+      clickInEditor('[data-unicode-keep]')
+      await tick()
+      const serviceKey = editDialog().querySelector<HTMLElement>('[data-host-edit][data-language=en][data-level="0"]')
+      expect(document.activeElement).toBe(serviceKey)
+      expect(serviceKey?.dataset.keysym).toBe('a')
+    }
+    clickInEditor('.key-editor-cancel')
+    expect(editor.userLayouts).toHaveLength(0)
+  })
+
+  it('wraps one turn in a modifier without adding sensor arguments', () => {
+    open([[volPair('A', 'B')], [], []])
+    flushSync(() => byRole('button', /^CCW B/).click())
+    clickInEditor('.key-editor-holds button[aria-label^="LS hold"]')
+    expect(editDialog().querySelector('.binding')?.textContent).toBe('&inc_dec_kp A LS(B)')
+    expect(byRole('button', 'Counter-clockwise').getAttribute('aria-pressed')).toBe('true')
+    clickInEditor(osMode)
+    expect(editDialog().querySelector('.os-characters')?.textContent).toContain('Affects every key that sends B')
+    applyEdit()
+    expect(encodeKeyBinding(editor.draftKeymap!.sensorBindings![0][0])).toBe('&inc_dec_kp A LS(B)')
   })
 
   it('still edits an unknown encoder behaviour via a synthetic catalog entry', () => {

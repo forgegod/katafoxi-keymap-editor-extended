@@ -14,7 +14,7 @@ const encoderKeymap = parseKeymap(parseDtsKeymap(`
       compatible = "zmk,keymap";
       base {
         bindings = <&kp Q &kp E &mo 1 &mo 2 &mo 3>;
-        sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN>;
+        sensor-bindings = <&inc_dec_kp C_VOL_UP E>;
       };
       raise {
         bindings = <&kp N1 &trans &trans &trans &trans>;
@@ -576,7 +576,12 @@ for (const theme of ['light', 'dark'] as const) {
 
       await turn.press('Enter')
       const editor = page.getByRole('dialog', { name: 'Edit encoder', exact: true })
-      await expect(editor.locator('.binding')).toContainText('&inc_dec_kp')
+      const encoderHeader = editor.locator('.key-editor-context')
+      await expect(encoderHeader).toContainText(/Left encoder.*L0.*CW/)
+      await expect(encoderHeader.locator('.binding')).toHaveText('&inc_dec_kp C_VOL_UP E')
+      const encoderFirmware = editor.getByRole('tab', { name: /^Firmware/ })
+      const encoderOS = editor.getByRole('tab', { name: /^OS Characters/ })
+      await expect(encoderFirmware).toBeFocused()
       await expect(editor.getByRole('tab', { name: 'Consumer', exact: true })).toHaveAttribute('aria-selected', 'true')
       const selected = editor.locator('.key-editor-choice.active[title^="C_VOL_UP —"]')
       await expect(selected).toBeInViewport()
@@ -586,8 +591,33 @@ for (const theme of ['light', 'dark'] as const) {
       await audit(filter, 'KeyEditor filter keyboard focus', info)
       await noPageOverflow(page, 'KeyEditor')
       await capture(page, directory, '05-key-editor-consumer')
+      await encoderFirmware.press('ArrowRight')
+      await expect(encoderOS).toBeFocused()
+      await expect(editor.locator('.os-characters .key-editor-mapped')).toHaveText('OS-mapped')
+      await audit(editor, 'Encoder CW without OS levels', info)
+      await noPageOverflow(page, 'Encoder CW without OS levels')
       await page.keyboard.press('Escape')
       await expect(turn).toBeFocused()
+
+      const reverse = dock.getByRole('button', { name: /^CCW E / })
+      await turn.press('Tab')
+      await expect(reverse).toBeFocused()
+      await reverse.press('Enter')
+      await expect(encoderHeader).toContainText(/Left encoder.*L0.*CCW/)
+      await expect(editor.locator('.key-editor-values .active.os-mapped')).toBeVisible()
+      await audit(editor, 'Encoder CCW Firmware', info)
+      await noPageOverflow(page, 'Encoder CCW Firmware')
+      await encoderFirmware.press('ArrowRight')
+      await expect(encoderOS).toBeFocused()
+      await expect(editor.getByRole('region', { name: 'Host symbol catalog' })).toBeVisible()
+      await expect(editor.locator('.os-characters')).toContainText('Affects every key that sends E')
+      await audit(editor, 'Encoder CCW OS Characters', info)
+      await noPageOverflow(page, 'Encoder CCW OS Characters')
+      await capture(page, directory, '05a-encoder-os')
+      await encoderOS.press('ArrowLeft')
+      await expect(encoderFirmware).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(reverse).toBeFocused()
 
       const launcher = toolbar.getByRole('button', { name: 'Displays', exact: true })
       await launcher.press('Enter')

@@ -1,6 +1,11 @@
 <script module lang="ts">
   import type { HostLegendView, ParsedKeymap } from '@keymap-editor/keymap-core'
 
+  export const encoderDirections = [
+    { short: 'CW', name: 'Clockwise' },
+    { short: 'CCW', name: 'Counter-clockwise' }
+  ] as const
+
   export const boardKeyContext = Symbol('board-key')
   export interface BoardKey {
     index: number
@@ -121,6 +126,7 @@
     usedLayerLabels?: readonly string[]
     /** Sensor turns: no hold-tap presets, multiple keycode params stay editable. */
     variant?: 'key' | 'encoder'
+    encoderContext?: string
     onSelectBehaviour: (choice: Choice) => void
     onSelectValue: (choice: Choice) => void
     onSelectHsb?: (color: HsbColor, codeIndex: number) => void
@@ -146,6 +152,7 @@
     usedRevision = '',
     usedLayerLabels = [],
     variant = 'key',
+    encoderContext,
     onSelectBehaviour: originalOnSelectBehaviour,
     onSelectValue: originalOnSelectValue,
     onSelectHsb: originalOnSelectHsb,
@@ -292,7 +299,9 @@
       : bindingLabel || editorBindingPreview(editorSlots)
   )
   const encoderEdit = $derived(variant === 'encoder')
-  const supportsOSCharacters = $derived(!encoderEdit)
+  const supportsOSCharacters = $derived(!encoderEdit || paramSlots.length > 0)
+  // Hold-taps and RGB recipes replace the behavior. A turn accepts one keycode,
+  // including its modifier wraps, inside the existing sensor behavior.
   const showPresets = $derived(!encoderEdit)
   /** Recipe node kept local until Apply, like hold-tap presets. */
   let stagedRgbLayerRecipe = $state(false)
@@ -342,8 +351,7 @@
     isKeycodeParam(catalogParam) || catalogParam === 'command'
   )
   const showHolds = $derived(
-    !encoderEdit &&
-      !!activeKeySlot &&
+    !!activeKeySlot &&
       !!onToggleHold &&
       String(behaviourValue ?? '') !== '&as'
   )
@@ -568,7 +576,7 @@
 
   function keyParamLabel(slot: EditorSlot | undefined, index: number): string {
     if (encoderEdit) {
-      return index === 0 ? 'Clockwise' : 'Counter-clockwise'
+      return encoderDirections[index].name
     }
     if (!slot) return 'Key'
     if (keySlots.length > 1 && slot.label === 'Key') return `Key ${index + 1}`
@@ -598,6 +606,8 @@
 
   function chooseBehaviour(choice: Choice) {
     if (choice.code === '&uc' && unicodeEdit) return
+    // Re-selecting the sensor behavior would clear both direction arguments.
+    if (encoderEdit && choice.code === behaviourValue) return
     stagedHoldTaps = null
     stagedRgbLayerRecipe = isRgbLayerRecipeCode(choice.code)
     pickedBehaviour = choice.code ?? null
@@ -761,6 +771,7 @@
     if (!edit) return
     announcement = `${override ? 'Changed' : 'Kept'} English ${edit.zmk}.`
     void tick().then(() => {
+      if (!main) return
       const cell = edit.zmk === zmk && main.querySelector<HTMLButtonElement>('[data-host-edit][data-language=en][data-level="0"]')
       if (cell) cell.focus()
       else modes?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus()
@@ -795,7 +806,8 @@
       }
       applying = false
     }
-    if (!key && (draft.count || initialOSLevel != null) && !changedBinding && !stagedHoldTaps && !stagedRgbLayerRecipe) {
+    const unchanged = !changedBinding && !stagedHoldTaps && !stagedRgbLayerRecipe
+    if (!key && unchanged && (encoderEdit || draft.count || initialOSLevel != null)) {
       onCancel()
       return
     }
@@ -863,6 +875,10 @@
   onMount(() => {
     if (osMode) changeMode(true)
     else if (key) void tick().then(focusTab)
+    else if (encoderEdit) {
+      // On short screens the direction controls can push the selection below the fold.
+      void tick().then(() => main?.querySelector('.key-editor-values .active')?.scrollIntoView?.({ block: 'nearest' }))
+    }
     const onKey = (event: KeyboardEvent) => handleKeyDown(event)
     window.addEventListener('keydown', onKey)
     return () => {
@@ -871,11 +887,16 @@
   })
 </script>
 
-<div class="key-editor" inert={applying} aria-busy={applying}>
-  {#if key}
+<div class="key-editor" class:encoder={encoderEdit} inert={applying} aria-busy={applying}>
+  {#if key || encoderEdit}
     <header class="key-editor-context">
       <div class="key-editor-identity">
-        <strong>Key {key.index}</strong> {key.position}
+        {#if key}
+          <strong>Key {key.index}</strong> {key.position}
+        {:else}
+          {encoderContext ?? 'Encoder'} · <strong>{encoderDirections[activeKeySlotIndex]?.short}</strong>
+          <code id="key-editor-binding" class="binding">{previewLabel}</code>
+        {/if}
       </div>
       <div class="key-editor-output">
         <strong>{mapping}</strong>
@@ -884,6 +905,13 @@
         {/each}
       </div>
     </header>
+  {:else}
+    <header class="key-editor-preview">
+      <code id="key-editor-binding" class="binding">{previewLabel}</code>
+    </header>
+  {/if}
+
+  {#if key}
     <div
       class="key-editor-tabs"
       class:many={tabs.length >= 6}
@@ -923,10 +951,6 @@
         </button>
       {/each}
     </div>
-  {:else}
-    <header class="key-editor-preview">
-      <code id="key-editor-binding" class="binding">{previewLabel}</code>
-    </header>
   {/if}
 
   <span class="key-editor-status" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
@@ -1143,6 +1167,7 @@
                 <SelectChip
                   active={slot.codeIndex === activeKeySlot.codeIndex}
                   data-keycode-slot={slot.codeIndex}
+                  aria-pressed={slot.codeIndex === activeKeySlot.codeIndex}
                   aria-label={keyParamLabel(slot, index)}
                   title={String(slot.value ?? '')}
                   onclick={() => onActivateSlot(slot.codeIndex)}
