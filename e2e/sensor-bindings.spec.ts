@@ -41,12 +41,12 @@ const SOURCE = `#include <behaviors.dtsi>
       bindings = <&kp F1 &trans &trans &trans &trans>;
       sensor-bindings = <&volume &inc_dec_kp C_MUTE C_VOL_DN>;
     };
-    adjust {
-      bindings = <&kp G &trans &trans &trans &trans>;
-    };
     extra {
-      bindings = <&kp H &trans &trans &trans &trans>;
+      bindings = <&kp G &trans &trans &trans &trans>;
       sensor-bindings = <&inc_dec_kp UP DOWN &inc_dec_kp LEFT RIGHT>;
+    };
+    adjust_layer {
+      bindings = <&kp H &trans &trans &trans &trans>;
     };
   };
 };`
@@ -71,8 +71,8 @@ async function loadClipboard(page: Page, info: unknown) {
   await expect(picker).toBeHidden()
 }
 
-function contrast(label: Locator, background: string) {
-  return label.evaluate((element, background) => {
+function contrast(label: Locator, background: string, property: 'color' | 'outlineColor' | 'borderTopColor' = 'color') {
+  return label.evaluate((element, { background, property }) => {
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = 1
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!
@@ -88,10 +88,10 @@ function contrast(label: Locator, background: string) {
       })
       return 0.2126 * r + 0.7152 * g + 0.0722 * b
     }
-    const ink = luminance(getComputedStyle(element).color)
+    const ink = luminance(getComputedStyle(element)[property])
     const fill = luminance(getComputedStyle(element.closest(background)!).backgroundColor)
     return (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05)
-  }, background)
+  }, { background, property })
 }
 
 async function turnSize(turn: Locator) {
@@ -99,6 +99,32 @@ async function turnSize(turn: Locator) {
     height: el.getBoundingClientRect().height,
     minHeight: parseFloat(getComputedStyle(el).minHeight)
   }))
+}
+
+async function checkEncoderEditor(editor: Locator) {
+  const issues = await editor.evaluate(dialog => {
+    const issues: string[] = []
+    const selected = dialog.querySelector('.key-editor-tabs [aria-selected=true]')!
+    const panel = document.getElementById(selected.getAttribute('aria-controls')!)!
+    if (panel.getAttribute('role') !== 'tabpanel' || panel.getAttribute('aria-labelledby') !== selected.id) {
+      issues.push('Layer tab does not label the active panel')
+    }
+    for (const el of dialog.querySelectorAll('button, input, [role=tab]')) {
+      const { width, height } = el.getBoundingClientRect()
+      if (!width || !height) continue
+      if (width < 24 || height < 24) issues.push(`Small target: ${el.outerHTML.slice(0, 100)}`)
+      if (parseFloat(getComputedStyle(el).fontSize) < 11) issues.push(`Small text: ${el.textContent}`)
+    }
+    for (const el of dialog.querySelectorAll('.key-editor, .key-editor-body, .key-editor-tabs, .key-editor-footer')) {
+      if (el.scrollWidth > el.clientWidth) issues.push(`Overflow: ${el.className}`)
+    }
+    if (document.documentElement.scrollWidth > innerWidth) issues.push('Page overflow')
+    return issues
+  })
+  expect(issues).toEqual([])
+  const selected = editor.locator('.key-editor-tabs [aria-selected=true]')
+  expect(await contrast(selected, 'button')).toBeGreaterThanOrEqual(4.5)
+  expect(await contrast(selected, 'button', 'borderTopColor')).toBeGreaterThanOrEqual(3)
 }
 
 for (const theme of ['light', 'dark']) {
@@ -127,9 +153,10 @@ for (const theme of ['light', 'dark']) {
       await expect(right.locator('.layer-tag')).toHaveText(['L0', 'L1', 'L2', 'L3'])
       await expect(row(right, 1)).toContainText('&volume')
       await expect(row(right, 1)).toContainText('0 args · Behaviors')
-      await expect(row(right, 1).getByRole('button')).toHaveCount(0)
-      await expect(row(left, 2)).toContainText('— no binding on adjust')
-      await expect(row(left, 2).getByRole('button')).toHaveCount(0)
+      await expect(row(right, 1).getByRole('button')).toHaveAccessibleName(/&volume/)
+      const emptyTurn = row(left, 3).getByRole('button', { name: /no binding on adjust_layer/ })
+      await expect(emptyTurn).toBeVisible()
+      expect((await turnSize(emptyTurn)).height).toBeGreaterThanOrEqual(24)
 
       await dock.scrollIntoViewIfNeeded()
       const layout = await dock.evaluate(el => {
@@ -231,8 +258,9 @@ for (const theme of ['light', 'dark']) {
       const adapter = await contrast(row(right, 1).locator('.sensor-hint'), '.sensor-row')
       await ccw.evaluate(el => (el as HTMLElement).blur())
       await expect(keyHighlight).toHaveCount(0)
-      await row(left, 2).hover()
-      const empty = await contrast(row(left, 2).locator('.sensor-empty'), '.sensor-row')
+      await emptyTurn.hover()
+      const empty = await contrast(emptyTurn, '.turn-btn')
+      expect(await contrast(emptyTurn, '.sensor-row', 'borderTopColor')).toBeGreaterThanOrEqual(3)
       expect(Math.min(...tags), 'Layer tag contrast').toBeGreaterThanOrEqual(4.5)
       expect(adapter, 'Zero-argument hint contrast').toBeGreaterThanOrEqual(4.5)
       expect(hover, 'Hovered turn button contrast').toBeGreaterThanOrEqual(4.5)
@@ -242,14 +270,78 @@ for (const theme of ['light', 'dark']) {
       await cw.press('Enter')
       const editor = page.getByRole('dialog', { name: 'Edit encoder', exact: true })
       await expect(editor).toBeVisible()
-      await editor.getByPlaceholder('Filter values…').fill('C_VOL_UP')
-      await editor.locator('button[title^="C_VOL_UP —"]').click()
-      await editor.getByRole('button', { name: 'Apply', exact: true }).click()
+      const layers = editor.getByRole('tablist', { name: 'Encoder layers' })
+      const tabs = layers.getByRole('tab')
+      const choose = async (code: string) => {
+        await editor.getByPlaceholder('Filter values…').fill(code)
+        await editor.locator(`button[title^="${code} —"]`).click()
+      }
+      const behavior = (name: string) => editor.getByRole('button', { name, exact: true })
+      await expect(tabs).toHaveCount(4)
+      await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
+      await choose('C_VOL_UP')
+      await tabs.nth(2).click()
+      await behavior('&trans').click()
+      await expect(tabs.nth(2)).toContainText('● Edited')
+      await behavior('Revert L2 extra').click()
+      await expect(tabs.nth(2)).toContainText('&inc_dec_kp LEFT RIGHT')
+      await expect(tabs.nth(2)).not.toContainText('Edited')
+      await tabs.nth(2).press('End')
+      await expect(tabs.nth(3)).toBeFocused()
+      await expect(tabs.nth(3)).toContainText('&trans (passes L0)')
+      await expect(editor.locator('.key-editor-identity')).toContainText('Left encoder · L3 adjust_layer')
+      await expect(editor.getByRole('tab', { name: /^OS Characters/ })).toHaveCount(0)
+      await expect(tabs.nth(3)).toHaveCSS('outline-style', 'solid')
+      expect(await contrast(tabs.nth(3), '.key-editor', 'outlineColor')).toBeGreaterThanOrEqual(3)
+      expect(await contrast(tabs.nth(3).locator('i'), 'button')).toBeGreaterThanOrEqual(4.5)
+      await checkEncoderEditor(editor)
+      await behavior('&inc_dec_kp').click()
+      await expect(editor.getByRole('tab', { name: /^OS Characters/ })).toBeVisible()
+      await choose('PG_UP')
+      await expect(behavior('Apply all')).toHaveAccessibleDescription(/CW and CCW.*L3 adjust_layer/)
+      const reason = editor.locator('.encoder-reason')
+      await expect(reason).toBeInViewport()
+      expect(await contrast(reason, '.key-editor')).toBeGreaterThanOrEqual(4.5)
+      await checkEncoderEditor(editor)
+      await behavior('Counter-clockwise').click()
+      await choose('PG_DN')
+      await expect(editor.locator('.key-editor-count')).toContainText('2 layers · 0 OS characters staged')
+      await expect(tabs.nth(3)).toContainText('&inc_dec_kp PG_UP PG_DN')
+      await checkEncoderEditor(editor)
+      await tabs.nth(3).press('Home')
+      await expect(editor.locator('.key-editor-identity')).toContainText('L0 base · CCW')
+      await behavior('Apply all').click()
       await expect(editor).toBeHidden()
       await expect(row(left, 1).getByRole('button', { name: /^CW C_VOL_UP/ })).toBeVisible()
       await expect(ccw).toHaveText(/C_VOL_DN/)
       await expect(base).toHaveText(/C_VOL_UP/)
       await expect(row(right, 1)).toContainText('&volume')
+      await expect(row(left, 3).getByRole('button', { name: /^CW PG_UP/ })).toBeVisible()
+      await expect(row(left, 3).getByRole('button', { name: /^CCW PG_DN/ })).toBeVisible()
+      await row(right, 3).getByRole('button', { name: /&trans/ }).click()
+      await expect(tabs.nth(3)).toHaveAttribute('aria-selected', 'true')
+      await page.keyboard.press('Escape')
+      await page.mouse.move(0, 0)
+      await page.getByRole('button', { name: 'Undo', exact: true }).click()
+      await expect(cw).toBeVisible()
+      await emptyTurn.click()
+      await expect(tabs.nth(3)).toHaveAttribute('aria-selected', 'true')
+      await page.keyboard.press('Escape')
+      await expect(emptyTurn).toBeFocused()
+
+      // Applying a change of arity replaces the control that opened the dialog.
+      await emptyTurn.press('Enter')
+      await behavior('&inc_dec_kp').click()
+      await choose('PG_UP')
+      await behavior('Counter-clockwise').click()
+      await choose('PG_DN')
+      await behavior('Apply all').press('Enter')
+      const newTurn = row(left, 3).getByRole('button', { name: /^CW PG_UP/ })
+      await expect(newTurn).toBeFocused()
+      await newTurn.press('Enter')
+      await behavior('&trans').click()
+      await behavior('Apply all').press('Enter')
+      await expect(emptyTurn).toBeFocused()
     })
   }
 }
@@ -265,7 +357,7 @@ test('discovery labels and mismatched metadata keep the same card shape', async 
   await loadClipboard(page, { layouts, sensors: [geometry.sensors[0]] })
   await expect(dock.getByRole('heading', { level: 3 })).toHaveText(['Encoder 1', 'Encoder 2'])
   await expect(dock.locator('[data-side="neutral"]')).toHaveCount(2)
-  for (const [layer, count] of [['L3 extra', 3], ['L2 adjust', 2], ['L1 raise', 1]] as const) {
+  for (const [layer, count] of [['L3 adjust_layer', 3], ['L2 extra', 2], ['L1 raise', 1]] as const) {
     await page.getByRole('button', { name: `Show ${layer}`, exact: true }).click()
     await expect(dock.locator('.sensor-card').first().locator('.sensor-row')).toHaveCount(count)
     await expect(dock.locator('.sensor-card').first()).toHaveCSS('border-radius', '8px')

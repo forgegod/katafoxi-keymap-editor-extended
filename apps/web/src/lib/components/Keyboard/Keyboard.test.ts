@@ -10,6 +10,7 @@ import {
 
 import { buildDraftIdentity, deleteStoredDraft } from '../../draft-storage'
 import { editor } from '../../editor.svelte.js'
+import { deriveSensorMetadata } from '../../sensor-metadata'
 import { clearHostLayoutStore } from '../../host-layout-store'
 import EditorHarness from './EditorKeyboardHarness.svelte'
 import Harness from './KeyboardHarness.svelte'
@@ -424,6 +425,40 @@ describe('Keyboard layers', () => {
     }
     layerItem(target, 1).dispatchEvent(new MouseEvent('mouseenter'))
     expectRaiseHighlight(true)
+  })
+
+  it.each([0, 1, 2])('keeps both encoder slots after clearing the final binding with %i metadata entries', count => {
+    const keymap = {
+      ...twinAKeymap,
+      sensorBindings: [['&trans', '&inc_dec_kp A B'].map(parseKeyBinding)]
+    }
+    editor.baselineKeymap = clone(keymap)
+    editor.sensorMetadata = deriveSensorMetadata(count)
+    const harness = open(keymap)
+    const dock = target.querySelector('.encoder-bar')!
+    clickButton(dock, '[data-encoder="1"] [data-encoder-turn="cw"]')
+    clickChip(modalRoot, '&trans')
+    expect(modalRoot.querySelector('.key-editor-empty')?.textContent).toContain('No lower layer; rotation does nothing.')
+    clickButton(modalRoot, '.key-editor-ok')
+    expect(harness.getKeymap().sensorBindings).toEqual([[]])
+    expect(target.querySelector('.encoder-bar')).toBe(dock)
+    expect(dock.querySelectorAll('.sensor-card')).toHaveLength(2)
+
+    clickButton(dock, '[data-encoder="1"] .sensor-empty')
+    clickChip(modalRoot, '&inc_dec_kp')
+    clickButton(modalRoot, '.key-editor-choice[title^="Q —"]')
+    clickButton(modalRoot, 'button[aria-label="Counter-clockwise"]')
+    clickButton(modalRoot, '.key-editor-choice[title^="W —"]')
+    clickButton(modalRoot, '.key-editor-ok')
+    expect(harness.getKeymap().sensorBindings).toEqual([
+      ['&trans', '&inc_dec_kp Q W'].map(parseKeyBinding)
+    ])
+  })
+
+  it('keeps the dock hidden when the keymap has no sensor binding field', () => {
+    editor.sensorMetadata = deriveSensorMetadata(2)
+    open(twinAKeymap)
+    expect(target.querySelector('.encoder-bar')).toBeNull()
   })
 
   it('keeps the sensor dock stacked while syncing layer highlights with the legend', () => {

@@ -1,10 +1,18 @@
 <script module lang="ts">
   import type { HostLegendView, ParsedKeymap } from '@keymap-editor/keymap-core'
+  import type { SensorMetadata } from '../../sensor-metadata'
 
   export const encoderDirections = [
     { short: 'CW', name: 'Clockwise' },
     { short: 'CCW', name: 'Counter-clockwise' }
   ] as const
+
+  export interface EncoderContext extends Pick<SensorMetadata, 'label' | 'side'> {
+    initialLayer: number
+    initialDirection: number
+    layers: BoardKey['layers']
+    apply: (changes: ReadonlyMap<number, KeyBindingNode>) => void
+  }
 
   export const boardKeyContext = Symbol('board-key')
   export interface BoardKey {
@@ -29,6 +37,7 @@
   import { editor } from '../../editor.svelte.js'
   import { layerToneStyle } from '../../layer-tone'
   import {
+    getBehaviorCatalog,
     behaviorFirmwareNote,
     behaviorPeekNote,
     holdTapTimingNote,
@@ -126,7 +135,7 @@
     usedLayerLabels?: readonly string[]
     /** Sensor turns: no hold-tap presets, multiple keycode params stay editable. */
     variant?: 'key' | 'encoder'
-    encoderContext?: string
+    encoderContext?: EncoderContext
     onSelectBehaviour: (choice: Choice) => void
     onSelectValue: (choice: Choice) => void
     onSelectHsb?: (color: HsbColor, codeIndex: number) => void
@@ -169,8 +178,11 @@
 
   const takeBoardKey = getContext<(() => BoardKey | undefined) | undefined>(boardKeyContext)
   const key = untrack(() => variant === 'encoder' ? undefined : boardKey ?? takeBoardKey?.())
+  const encoder = untrack(() => variant === 'encoder' ? encoderContext : undefined)
+  const layered = encoder ?? key
   const id = $props.id()
-  let activeLayer = $state(key?.initialLayer ?? 0)
+  let activeLayer = $state(layered?.initialLayer ?? 0)
+  let direction = encoder?.initialDirection ?? 0
   let announcement = $state('')
   let tablist = $state<HTMLDivElement>()
   let main: HTMLDivElement
@@ -187,17 +199,43 @@
       ...search?.sources.behaviours
     }
   })
-  const rows = key?.layers.map(({ binding, name, hidden }, index) => {
+  // Sensor arguments are directional keycodes only for two-cell behaviors.
+  // Keep other imported parameters opaque, including on hidden layers.
+  function encoderBehaviours(binding: KeyBindingNode): Choice[] {
+    const catalog = getBehaviorCatalog().byCode
+    const choices: Choice[] = [
+      catalog['&inc_dec_kp'],
+      { ...catalog['&trans'], name: 'Pass through to lower layers' }
+    ]
+    if (binding.value !== '&none' && !choices.some(item => item.code === binding.value)) {
+      choices.push({
+        code: binding.value, name: 'Original encoder behavior',
+        params: binding.params.length === 2 ? ['code', 'code'] : []
+      })
+    }
+    return choices
+  }
+
+  function alignDirection(session: ReturnType<typeof createKeyEditSession>) {
+    // Wrapped keycodes occupy multiple tree slots, but only one visible direction.
+    const slot = visibleValueSlots(session.slots)[direction]
+    if (slot) session.openEditor(slot.codeIndex, 0)
+  }
+
+  const rows = layered?.layers.map(({ binding, name, hidden }, index) => {
+    const sensorChoices = encoder ? encoderBehaviours(binding) : undefined
+    const sensorSources = sensorChoices && Object.fromEntries(sensorChoices.map(item => [item.code, item]))
     const session = createKeyEditSession({
-      sources: () => draftSources,
+      sources: () => sensorSources ? { ...search?.sources, behaviours: sensorSources } : draftSources,
       search: () => search,
       bindings: () => [binding],
       layerIndex: () => 0,
-      keyIndex: () => key.index,
+      keyIndex: () => key?.index ?? -1,
       onUpdate: (_, __, next) => changes.set(index, next)
     })
     session.openRow(0)
-    return { session, name, hidden, baseline: session.bindingLabel }
+    if (encoder && index === encoder.initialLayer) alignDirection(session)
+    return { session, name, hidden, sensorChoices, baseline: session.bindingLabel }
   }) ?? []
   const session = $derived(rows[activeLayer]?.session)
   const bindingLabel = $derived(session?.bindingLabel ?? originalLabel)
@@ -299,14 +337,14 @@
       : bindingLabel || editorBindingPreview(editorSlots)
   )
   const encoderEdit = $derived(variant === 'encoder')
-  const supportsOSCharacters = $derived(!encoderEdit || paramSlots.length > 0)
+  const supportsOSCharacters = $derived(!encoderEdit || keySlots.length === 2)
   // Hold-taps and RGB recipes replace the behavior. A turn accepts one keycode,
   // including its modifier wraps, inside the existing sensor behavior.
   const showPresets = $derived(!encoderEdit)
   /** Recipe node kept local until Apply, like hold-tap presets. */
   let stagedRgbLayerRecipe = $state(false)
-  const rgbLayerEdit = $derived(isRgbLayerRecipeCode(behaviourValue))
-  const unicodeEdit = $derived(behaviourValue === '&uc')
+  const rgbLayerEdit = $derived(!encoderEdit && isRgbLayerRecipeCode(behaviourValue))
+  const unicodeEdit = $derived(!encoderEdit && behaviourValue === '&uc')
   let unicodeVersions = $state<Record<number, number>>({})
   let unicodeValid = $state<Record<number, boolean>>({})
   const unicodeReady = $derived(unicodeValid[activeLayer] ?? false)
@@ -332,7 +370,7 @@
     )
   )
   const valueCatalog = $derived(behaviorValueCatalog(behaviourValue))
-  const catalogParam = $derived(behaviorSlotParam(behaviourValue, catalogSlot?.param))
+  const catalogParam = $derived(encoder ? activeKeySlot?.param : behaviorSlotParam(behaviourValue, catalogSlot?.param))
   const resolvedChoices = $derived.by(() => {
     if (catalogParam === 'command') {
       if (valueCatalog.choices.length) return valueCatalog.choices as Choice[]
@@ -352,6 +390,7 @@
   )
   const showHolds = $derived(
     !!activeKeySlot &&
+      (!encoderEdit || behaviourValue === '&inc_dec_kp') &&
       !!onToggleHold &&
       String(behaviourValue ?? '') !== '&as'
   )
@@ -371,6 +410,7 @@
   const behaviourChoices = $derived(
     orderedBehaviours.filter(
       choice =>
+        !(encoderEdit && choice.code === '&none') &&
         !holdTapPresetFor(String(choice.code)) &&
         !isRgbLayerRecipeCode(choice.code)
     )
@@ -548,7 +588,7 @@
   const needsTerminal = $derived(needsTerminalKey(showHolds, activeHolds, paramSlots))
   const tabs = $derived(rows.map(({ session, baseline, name, hidden }, index) => {
     const label = session.bindingLabel
-    const unicode = session.slots[0]?.value === '&uc'
+    const unicode = !encoder && session.slots[0]?.value === '&uc'
     const dirty = label !== baseline || (unicode && unicodeValid[index] === false) ||
       timingEdits.some(edit => edit.layer === index)
     const incomplete = dirty && !(unicode ? unicodeValid[index] : canConfirmBinding(session.slots))
@@ -560,11 +600,18 @@
     ].filter(Boolean).join(', ')
     return { name, title, ariaLabel, hidden, label, dirty, incomplete, transparent }
   }))
+  const encoderLabel = $derived.by(() => {
+    if (!encoder) return 'Encoder'
+    const { label, side } = encoder
+    const showSide = side !== 'neutral' && !label.toLowerCase().split(/[^\p{L}\p{N}]+/u).includes(side)
+    return [label, showSide && side, tabs[activeLayer].title].filter(Boolean).join(' · ')
+  })
   const dirtyCount = $derived(tabs.filter(tab => tab.dirty).length)
   const unfinished = $derived(tabs.findIndex(tab => tab.incomplete))
-  const canConfirm = $derived(key ? unfinished < 0 : unicodeEdit ? unicodeReady : canConfirmBinding(editorSlots))
+  const canConfirm = $derived(layered ? unfinished < 0 : unicodeEdit ? unicodeReady : canConfirmBinding(editorSlots))
   const applyReason = $derived(
     unicodeEdit && !unicodeReady ? 'Enter valid Unicode input.'
+      : encoder && unfinished >= 0 ? `Choose both CW and CCW keys or revert ${tabs[unfinished].title}.`
       : unfinished >= 0 ? `Finish or revert ${tabs[unfinished].title} before applying.`
       : !canConfirm ? 'Pick a key to finish the combo.'
       : ''
@@ -575,9 +622,7 @@
   const firmwareNote = $derived(behaviorFirmwareNote(behaviourValue))
 
   function keyParamLabel(slot: EditorSlot | undefined, index: number): string {
-    if (encoderEdit) {
-      return encoderDirections[index].name
-    }
+    if (encoderEdit && encoderDirections[index]) return encoderDirections[index].name
     if (!slot) return 'Key'
     if (keySlots.length > 1 && slot.label === 'Key') return `Key ${index + 1}`
     return slot.label
@@ -608,6 +653,23 @@
     if (choice.code === '&uc' && unicodeEdit) return
     // Re-selecting the sensor behavior would clear both direction arguments.
     if (encoderEdit && choice.code === behaviourValue) return
+    if (encoder) {
+      // A pending Unicode guard must remain reachable before removing the OS tab.
+      if (draft.pending) {
+        changeMode(true)
+        return
+      }
+      if (choice.code === encoder.layers[activeLayer].binding.value) {
+        session.closeEditor()
+        session.openRow(0)
+      } else {
+        session.selectBehaviour(choice)
+      }
+      alignDirection(session)
+      query = ''
+      pinnedContexts = null
+      return
+    }
     stagedHoldTaps = null
     stagedRgbLayerRecipe = isRgbLayerRecipeCode(choice.code)
     pickedBehaviour = choice.code ?? null
@@ -704,6 +766,10 @@
       focusTab()
       return
     }
+    if (encoder && draft.pending) {
+      changeMode(true)
+      return
+    }
     if (revert) {
       const { session } = rows[index]
       session.closeEditor()
@@ -713,6 +779,10 @@
       delete unicodeValid[index]
     }
     activeLayer = index
+    if (encoder) {
+      alignDirection(rows[index].session)
+      if (!supportsOSCharacters) osMode = false
+    }
     pickedBehaviour = null
     pinnedContexts = null
     query = ''
@@ -807,7 +877,7 @@
       applying = false
     }
     const unchanged = !changedBinding && !stagedHoldTaps && !stagedRgbLayerRecipe
-    if (!key && unchanged && (encoderEdit || draft.count || initialOSLevel != null)) {
+    if (!layered && unchanged && (encoderEdit || draft.count || initialOSLevel != null)) {
       onCancel()
       return
     }
@@ -815,7 +885,7 @@
   }
 
   function applyFirmware() {
-    if (key) {
+    if (layered) {
       if (unfinished >= 0) {
         const reason = applyReason
         switchLayer(unfinished)
@@ -824,16 +894,20 @@
       }
       if (dirtyCount) {
         const extras: Pick<ParsedKeymap, 'holdTaps' | 'rgbLayerRecipe'> = {}
-        if (timingEdits.length || sharedTiming?.length !== (holdTaps?.length ?? 0)) {
+        if (key && (timingEdits.length || sharedTiming?.length !== (holdTaps?.length ?? 0))) {
           extras.holdTaps = sharedTiming
         }
         rows.forEach(({ session, baseline }) => {
           if (session.bindingLabel !== baseline) session.confirm()
         })
-        if ([...changes.values()].some(binding => isRgbLayerRecipeCode(binding.value))) {
-          extras.rgbLayerRecipe = true
+        if (encoder) {
+          encoder.apply(changes)
+        } else if (key) {
+          if ([...changes.values()].some(binding => isRgbLayerRecipeCode(binding.value))) {
+            extras.rgbLayerRecipe = true
+          }
+          key.apply(changes, extras)
         }
-        key.apply(changes, extras)
       }
       onCancel() // Close the original single-row session without a second write.
       return
@@ -874,10 +948,15 @@
   // One listener for the dialog lifetime; handleKeyDown reads latest canConfirm/slots.
   onMount(() => {
     if (osMode) changeMode(true)
-    else if (key) void tick().then(focusTab)
+    else if (key || (encoder && !supportsOSCharacters)) void tick().then(focusTab)
     else if (encoderEdit) {
-      // On short screens the direction controls can push the selection below the fold.
-      void tick().then(() => main?.querySelector('.key-editor-values .active')?.scrollIntoView?.({ block: 'nearest' }))
+      // Let Modal capture the opener before moving focus to Firmware.
+      void tick().then(() => {
+        if (tablist?.contains(document.activeElement)) {
+          modes?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus({ preventScroll: true })
+        }
+        main?.querySelector('.key-editor-values .active')?.scrollIntoView?.({ block: 'nearest' })
+      })
     }
     const onKey = (event: KeyboardEvent) => handleKeyDown(event)
     window.addEventListener('keydown', onKey)
@@ -894,7 +973,7 @@
         {#if key}
           <strong>Key {key.index}</strong> {key.position}
         {:else}
-          {encoderContext ?? 'Encoder'} · <strong>{encoderDirections[activeKeySlotIndex]?.short}</strong>
+          {encoderLabel}{#if encoderDirections[activeKeySlotIndex]}{' · '}<strong>{encoderDirections[activeKeySlotIndex].short}</strong>{/if}
           <code id="key-editor-binding" class="binding">{previewLabel}</code>
         {/if}
       </div>
@@ -911,13 +990,13 @@
     </header>
   {/if}
 
-  {#if key}
+  {#if layered}
     <div
       class="key-editor-tabs"
       class:many={tabs.length >= 6}
       role="tablist"
       tabindex="-1"
-      aria-label="Key layers"
+      aria-label={encoder ? 'Encoder layers' : 'Key layers'}
       bind:this={tablist}
       onkeydown={navigate}
     >
@@ -941,9 +1020,9 @@
             {#if tab.hidden}<span aria-hidden="true" title="Hidden on board">⊘</span>{/if}
           </span>
           <code
-            class:binding={active}
+            class:binding={active && !encoder}
             class:transparent={tab.transparent}
-            id={active ? 'key-editor-binding' : undefined}
+            id={active && !encoder ? 'key-editor-binding' : undefined}
           >{tab.label}</code>{#if tab.transparent}<i>{' (passes L0)'}</i>{/if}
           {#if tab.dirty}
             <span class="key-editor-edited">● Edited{tab.incomplete ? ' · Incomplete' : ''}</span>
@@ -956,9 +1035,9 @@
   <span class="key-editor-status" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
   <div
     class="key-editor-body"
-    role={key ? 'tabpanel' : undefined}
-    id={key ? `${id}-panel` : undefined}
-    aria-labelledby={key ? `${id}-layer-${activeLayer}` : undefined}
+    role={layered ? 'tabpanel' : undefined}
+    id={layered ? `${id}-panel` : undefined}
+    aria-labelledby={layered ? `${id}-layer-${activeLayer}` : undefined}
   >
     {#if supportsOSCharacters}
       <div class="key-editor-modes" role="tablist" aria-label="Edit mode" tabindex="-1"
@@ -1013,12 +1092,28 @@
       <div class="firmware-panel" hidden={osMode} role={supportsOSCharacters ? 'tabpanel' : undefined}
         id={`${id}-firmware`} aria-labelledby={supportsOSCharacters ? `${id}-firmware-tab` : undefined}>
       <div class="key-editor-choice-block" data-behavior-choice>
-        <BehaviourRow
-          behaviours={behaviourChoices}
-          {helpContext}
-          activeCode={behaviourValue}
-          onChoose={chooseBehaviour}
-        />
+        {#if encoder}
+          <section class="key-editor-row">
+            <p class="key-editor-section-label">Behaviour</p>
+            <div class="key-editor-chips" data-behaviour-group="params" role="group" aria-label="Encoder behaviour">
+              {#each rows[activeLayer].sensorChoices ?? [] as choice (choice.code)}
+                <SelectChip
+                  active={choice.code === behaviourValue}
+                  aria-pressed={choice.code === behaviourValue}
+                  title={choice.name}
+                  onclick={() => chooseBehaviour(choice)}
+                >{choice.code}</SelectChip>
+              {/each}
+            </div>
+          </section>
+        {:else}
+          <BehaviourRow
+            behaviours={behaviourChoices}
+            {helpContext}
+            activeCode={behaviourValue}
+            onChoose={chooseBehaviour}
+          />
+        {/if}
 
         {#if key}
           <p class="key-editor-mapping" role="status">
@@ -1170,7 +1265,10 @@
                   aria-pressed={slot.codeIndex === activeKeySlot.codeIndex}
                   aria-label={keyParamLabel(slot, index)}
                   title={String(slot.value ?? '')}
-                  onclick={() => onActivateSlot(slot.codeIndex)}
+                  onclick={() => {
+                    if (encoder) direction = index
+                    onActivateSlot(slot.codeIndex)
+                  }}
                 >
                   {slot.value
                     ? `${keyParamLabel(slot, index)} · ${slot.value}`
@@ -1282,7 +1380,16 @@
           {/if}
         </div>
       {:else if inlineSlots.length === 0}
-        <p class="key-editor-empty">This behaviour takes no value.</p>
+        <p class="key-editor-empty">
+          {#if encoder && (behaviourCode === '&trans' || behaviourCode === '&none')}
+            {activeLayer === 0 ? 'No lower layer; rotation does nothing.' : 'Rotation passes through to lower layers.'}
+          {:else if encoder}
+            {@const count = encoder.layers[activeLayer].binding.params.length}
+            {count} {count === 1 ? 'arg' : 'args'} · Behaviors
+          {:else}
+            This behaviour takes no value.
+          {/if}
+        </p>
       {/if}
       {/if}
       </div>
@@ -1291,14 +1398,14 @@
   {#if failure}<p class="os-failure" role="alert">{failure}</p>{/if}
 
   <footer class="key-editor-footer">
-    {#if supportsOSCharacters}
-      {@const total = key ? dirtyCount : Number(changedBinding || !!stagedHoldTaps || stagedRgbLayerRecipe)}
+    {#if supportsOSCharacters || encoder}
+      {@const total = layered ? dirtyCount : Number(changedBinding || !!stagedHoldTaps || stagedRgbLayerRecipe)}
       <div class="key-editor-count" role="status">
         {#if tabs.length > 1}<span>← → Switch layers</span>{/if}
         <strong>{total} {total === 1 ? 'layer' : 'layers'} · {draft.count} OS {draft.count === 1 ? 'character' : 'characters'} staged</strong>
       </div>
     {/if}
-    {#if key}
+    {#if layered}
       <button
         type="button"
         class="key-editor-revert"
@@ -1316,7 +1423,7 @@
       Cancel <span aria-hidden="true">(Esc)</span>
     </button>
     {#if applyReason}
-      <span class="key-editor-status" id={`${id}-reason`}>{applyReason}</span>
+      <span class={encoder ? 'encoder-reason' : 'key-editor-status'} id={`${id}-reason`}>{applyReason}</span>
     {/if}
     <button
       type="button"

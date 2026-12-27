@@ -1,90 +1,34 @@
 <script lang="ts">
-  import { flushSync, onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import {
     conditionalLayerHover,
     effectiveShownLayers,
     encodeKeyBinding,
-    getBehaviorCatalog,
-    getKeycodeCatalog,
-    layerLegendSymbol,
-    mergeHoldTapCatalog,
     type LayerView,
     type ParsedKeymap
   } from '@keymap-editor/keymap-core'
-  import { getDefinitionsContext, getSearchContext } from '../../context'
   import { editor } from '../../editor.svelte.js'
   import { legendHoverTargetsLayer, withLayerHoverOrigin } from '../../editor/helpers'
-  import { createKeyEditSession } from '../../key-edit-session.svelte'
-  import { visibleValueSlots } from '../../key-editor'
-  import { encoderDirections } from '../KeyEditor/KeyEditor.svelte'
+  import { encoderDirections, type EncoderContext } from '../KeyEditor/KeyEditor.svelte'
   import { layerToneStyle } from '../../layer-tone'
-  import { deriveSensorMetadata, sensorSlotCount } from '../../sensor-metadata'
+  import { deriveSensorMetadata } from '../../sensor-metadata'
   import KeyEditorHost from '../KeyEditorHost.svelte'
 
   let { keymap, layerView }: { keymap: ParsedKeymap; layerView?: LayerView } = $props()
 
-  const definitionsBox = getDefinitionsContext()
-  const searchBox = getSearchContext()
-
   const rows = $derived(keymap.sensorBindings ?? [])
   const shownLayers = $derived(effectiveShownLayers(layerView ?? editor.layerView, keymap.layers.length))
-  const sensorCount = $derived(sensorSlotCount(keymap))
+  const sensorCount = $derived(editor.resolvedSensorCount(keymap))
   const sensors = $derived(editor.sensorMetadata.length === sensorCount
     ? editor.sensorMetadata
     : deriveSensorMetadata(sensorCount))
   const headingId = $props.id()
-  let editing = $state<{ layer: number; index: number } | null>(null)
+  let dock: HTMLElement
+  let editing = $state.raw<EncoderContext & { sensorIndex: number; opener: HTMLButtonElement }>()
   let hoveredLayer: number | null = null
   let focusedLayer: number | null = null
 
-  const activeBinding = $derived(
-    editing ? rows[editing.layer]?.[editing.index] ?? null : null
-  )
-
-  const sources = $derived.by(() => {
-    const defs = definitionsBox?.current
-    const searchSources = searchBox?.current?.sources ?? {}
-    const holdTaps = editor.draftKeymap?.holdTaps ?? editor.baselineKeymap?.holdTaps
-    const catalog = defs
-      ? mergeHoldTapCatalog(defs.behaviours, holdTaps).byCode
-      : getBehaviorCatalog().byCode
-    const behaviours: Record<string, unknown> = { ...catalog }
-    const binding = activeBinding
-    if (binding) {
-      const code = String(binding.value)
-      if (!behaviours[code]) {
-        behaviours[code] = {
-          code,
-          name: 'Encoder',
-          params: binding.params.map(() => 'code')
-        }
-      }
-    }
-    return {
-      ...searchSources,
-      code: (searchSources.code ??
-        defs?.keycodes.byCode ??
-        getKeycodeCatalog().byCode) as Record<string, unknown>,
-      behaviours
-    }
-  })
-
-  const session = createKeyEditSession({
-    sources: () => sources as Record<string, Record<string, unknown>>,
-    search: () => searchBox?.current,
-    bindings: () =>
-      activeBinding ? [activeBinding] : [{ value: '&none', params: [] }],
-    layerIndex: () => 0,
-    keyIndex: () => -1,
-    onUpdate: (_keyIndex, _layerIndex, binding) => {
-      if (!editing) return
-      editor.updateSensorBinding(editing.layer, editing.index, binding)
-    }
-  })
-
-  onDestroy(editor.registerLayerOperationGuard(() =>
-    editing || session.editing || Object.keys(session.draftByRow).length ? 'encoder binding' : null
-  ))
+  onDestroy(editor.registerLayerOperationGuard(() => editing ? 'encoder binding' : null))
 
   function isHighlighted(layer: number): boolean {
     const hover = editor.legendHover
@@ -106,35 +50,50 @@
     else highlightLayer(fallback)
   }
 
-  const encoderContext = $derived.by(() => {
-    if (!editing) return
-    const { layer, index } = editing
-    const sensor = sensors.find(item => item.sensorIndex === index)
+  function openEncoder(opener: HTMLButtonElement, initialLayer: number, sensorIndex: number, initialDirection = 0) {
+    const sensor = sensors.find(item => item.sensorIndex === sensorIndex)
     if (!sensor) return
-    const { label, side } = sensor
-    const showSide = side !== 'neutral' && !label.toLowerCase().split(/[^\p{L}\p{N}]+/u).includes(side)
-    const layerLabel = [layerLegendSymbol(layer), keymap.layer_names?.[layer]].filter(Boolean).join(' ')
-    return [label, showSide && side, layerLabel].filter(Boolean).join(' · ')
-  })
-
-  function openTurn(layer: number, index: number, direction: number) {
-    if (rows[layer]?.[index]?.params.length !== 2) return
-    highlightLayer(layer)
-    editing = { layer, index }
-    flushSync()
-    // A wrapped CW argument consumes multiple slots before CCW.
-    const slot = visibleValueSlots(session.slots)[direction]
-    if (slot) session.openEditor(slot.codeIndex, 0)
-    else editing = null
+    highlightLayer(initialLayer)
+    editing = {
+      opener,
+      sensorIndex,
+      label: sensor.label,
+      side: sensor.side,
+      initialLayer,
+      initialDirection,
+      layers: keymap.layers.map((_, layer) => ({
+        name: keymap.layer_names?.[layer] || `Layer ${layer}`,
+        hidden: editor.multilangViewOn ? layer !== 0 : !shownLayers.includes(layer),
+        binding: rows[layer]?.[sensorIndex] ?? { value: '&trans', params: [] }
+      })),
+      apply: changes => editor.updateSensorBindings(sensorIndex, changes)
+    }
   }
 
-  function closeEditor() {
-    session.closeEditor()
-    editing = null
+  async function closeEncoder() {
+    if (!editing) return
+    const { opener, sensorIndex, initialLayer } = editing
+    editing = undefined
+    // Modal restores a surviving opener. Changing the row's arity replaces it.
+    await tick()
+    if (editing || (opener.isConnected && document.activeElement !== document.body)) return
+    dock?.querySelector<HTMLButtonElement>(
+      `[data-encoder="${sensorIndex}"] [data-layer="${initialLayer}"] .turn-btn`
+    )?.focus()
+  }
+
+  function focusLayer(layer: number) {
+    focusedLayer = layer
+    highlightLayer(layer)
+  }
+
+  function blurLayer(layer: number) {
+    focusedLayer = null
+    restoreLayer(layer, hoveredLayer)
   }
 </script>
 
-<section class="encoder-bar" aria-labelledby={headingId}>
+<section bind:this={dock} class="encoder-bar" aria-labelledby={headingId}>
   <h2 id={headingId}>Sensor bindings</h2>
   <div class="sensor-cards" style:--dock-width={`${sensors.length * 244}px`}>
     {#each sensors as { sensorIndex, label, side, rotary } (sensorIndex)}
@@ -169,10 +128,18 @@
             >
               <div class="sensor-summary">
                 <span class="layer-tag" title={layerName}>L{layer}</span>
-                {#if binding}
-                  <code>{binding.params.length === 2 ? binding.value : encodeKeyBinding(binding)}</code>
+                {#if !binding || binding.params.length === 0}
+                  {@const summary = binding ? encodeKeyBinding(binding) : `— no binding on ${layerName}`}
+                  <button
+                    type="button"
+                    class="turn-btn sensor-empty"
+                    aria-label={`Edit ${label}, layer ${layer}, ${summary}`}
+                    onfocus={() => focusLayer(layer)}
+                    onblur={() => blurLayer(layer)}
+                    onclick={event => openEncoder(event.currentTarget, layer, sensorIndex)}
+                  >{summary}</button>
                 {:else}
-                  <span class="sensor-empty">— no binding on {layerName}</span>
+                  <code>{binding.params.length === 2 ? binding.value : encodeKeyBinding(binding)}</code>
                 {/if}
               </div>
               {#if binding?.params.length === 2}
@@ -184,22 +151,16 @@
                       class="turn-btn"
                       data-encoder-turn={direction.short.toLowerCase()}
                       aria-label={`${direction.short} ${param} (${direction.name}), ${label}, layer ${layer}`}
-                      onfocus={() => {
-                        focusedLayer = layer
-                        highlightLayer(layer)
-                      }}
-                      onblur={() => {
-                        focusedLayer = null
-                        restoreLayer(layer, hoveredLayer)
-                      }}
-                      onclick={() => openTurn(layer, sensorIndex, index)}
+                      onfocus={() => focusLayer(layer)}
+                      onblur={() => blurLayer(layer)}
+                      onclick={event => openEncoder(event.currentTarget, layer, sensorIndex, index)}
                     >
                       <span class="turn-direction">{direction.short}</span>
                       <code>{param}</code>
                     </button>
                   {/each}
                 </div>
-              {:else if binding?.params.length === 0}
+              {:else if binding?.params.length === 0 && binding.value !== '&trans' && binding.value !== '&none'}
                 <span class="sensor-hint">0 args · Behaviors</span>
               {/if}
             </div>
@@ -210,33 +171,14 @@
   </div>
 </section>
 
-<KeyEditorHost
-  open={!!(session.editing && session.canEdit && session.activeSlot)}
-  variant="encoder"
-  {encoderContext}
-  bindingLabel={session.bindingLabel}
-  behaviours={activeBinding
-    ? [
-        {
-          code: activeBinding.value,
-          name: 'Encoder',
-          params: activeBinding.params.map(() => 'code')
-        }
-      ]
-    : session.behaviours}
-  editorSlots={session.slots}
-  activeCodeIndex={session.activeSlot?.codeIndex ?? 0}
-  choices={session.choices}
-  onSelectBehaviour={session.selectBehaviour}
-  onSelectValue={session.selectValue}
-  onToggleHold={activeBinding?.value === '&inc_dec_kp' ? session.toggleHold : undefined}
-  onActivateSlot={slot => session.openEditor(slot, 0)}
-  onConfirm={() => {
-    session.confirm()
-    editing = null
-  }}
-  onCancel={closeEditor}
-/>
+{#if editing}
+  <KeyEditorHost
+    open
+    variant="encoder"
+    encoderContext={editing}
+    onCancel={closeEncoder}
+  />
+{/if}
 
 <style>
   .encoder-bar {
@@ -341,7 +283,7 @@
     align-items: center;
     justify-content: center;
     gap: 0 4px;
-    min-width: 0;
+    min-width: 24px;
     min-height: 24px;
     border: 1px solid color-mix(in srgb, var(--text) 20%, var(--border-strong));
     border-radius: 4px;
@@ -366,7 +308,10 @@
     font-weight: 650;
   }
 
-  .sensor-empty,
+  .sensor-empty {
+    flex: 1;
+  }
+
   .sensor-hint {
     color: var(--text-muted);
   }

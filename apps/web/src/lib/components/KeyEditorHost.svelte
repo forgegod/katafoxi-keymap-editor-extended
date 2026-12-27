@@ -4,15 +4,14 @@
   import { editor } from '../editor.svelte.js'
   import type { EditorSlot } from '../key-editor'
   import Modal from './Common/Modal.svelte'
-  import KeyEditor, { type KeyEditorConfirmStaged } from './KeyEditor/KeyEditor.svelte'
+  import KeyEditor, { type EncoderContext, type KeyEditorConfirmStaged } from './KeyEditor/KeyEditor.svelte'
 
   interface Choice extends CatalogChoice {
     faIcon?: string
   }
 
-  interface Props {
+  interface SingleBinding {
     initialOSLevel?: number
-    open: boolean
     bindingLabel: string
     behaviours: Choice[]
     editorSlots: EditorSlot[]
@@ -21,8 +20,6 @@
     usedKeycodes?: ReadonlyMap<string, readonly number[]>
     usedRevision?: string
     usedLayerLabels?: readonly string[]
-    variant?: 'key' | 'encoder'
-    encoderContext?: string
     onSelectBehaviour: (choice: Choice) => void
     onSelectValue: (choice: Choice) => void
     onSelectHsb?: (color: HsbColor, codeIndex: number) => void
@@ -30,27 +27,34 @@
     onActivateSlot: (codeIndex: number) => void
     /** Runs after any staged hold-tap / recipe flags are armed for the next keymap update. */
     onConfirm: () => void
-    onCancel: () => void
   }
+
+  type Props = {
+    open: boolean
+    onCancel: () => void
+  } & (
+    | (SingleBinding & { variant?: 'key'; encoderContext?: never })
+    | (Partial<SingleBinding> & { variant: 'encoder'; encoderContext: EncoderContext })
+  )
 
   let {
     initialOSLevel,
     open,
-    bindingLabel,
-    behaviours,
-    editorSlots,
-    activeCodeIndex,
-    choices,
+    bindingLabel = '',
+    behaviours = [],
+    editorSlots = [],
+    activeCodeIndex = 0,
+    choices = [],
     usedKeycodes,
     usedRevision,
     usedLayerLabels,
     variant = 'key',
     encoderContext,
-    onSelectBehaviour,
-    onSelectValue,
+    onSelectBehaviour = () => {},
+    onSelectValue = () => {},
     onSelectHsb,
     onToggleHold,
-    onActivateSlot,
+    onActivateSlot = () => {},
     onConfirm,
     onCancel
   }: Props = $props()
@@ -69,7 +73,7 @@
   function applyStaged(staged?: KeyEditorConfirmStaged | null) {
     if (staged?.holdTaps?.length) editor.armHoldTapsForNextUpdate(staged.holdTaps)
     if (staged?.rgbLayerRecipe) editor.armRgbLayerRecipeForNextUpdate(true)
-    onConfirm()
+    onConfirm?.()
   }
 </script>
 

@@ -1397,6 +1397,149 @@ describe('KeyEditor board session', () => {
   const slot = (language: string, level: number) => `[data-host-edit][data-language="${language}"][data-level="${level}"]`
   const adapt = (from: string, level: number | 'all') => `.adapt[data-from="${from}"][data-level="${level}"]`
 
+  function openEncoder(raise = '&inc_dec_kp C LS(D)') {
+    prepareBoard()
+    board.layerTonesOn = true
+    view = mount(KeyboardHarness, {
+      target,
+      props: {
+        initialKeymap: {
+          layer_names: ['Base', 'Lower', 'Raise', 'adjust_layer', 'Extra'],
+          layers: Array.from({ length: 5 }, () => [parseKeyBinding('&kp A'), parseKeyBinding('&kp B')]),
+          sensorBindings: [
+            [parseKeyBinding('&inc_dec_kp LC(A) B')],
+            [parseKeyBinding('&rgb_encoder')],
+            [parseKeyBinding(raise)],
+            [],
+            [parseKeyBinding('&none')]
+          ]
+        }
+      }
+    })
+    flushSync()
+    // Leave a captured matrix snapshot behind without opening its editor.
+    const matrix = button('.key .layer-slot[data-layer="0"]')
+    matrix.addEventListener('click', event => event.stopPropagation(), { once: true, capture: true })
+    matrix.click()
+    click('[data-encoder-turn="ccw"]')
+    expect(target.querySelectorAll('.key-editor')).toHaveLength(1)
+    expect(tabs()).toHaveLength(5)
+  }
+
+  it('keeps CCW across wrapped turns, zero-arg and omitted layers with accessible tab navigation', async () => {
+    openEncoder()
+    await tick()
+    expect(document.activeElement).toBe(button(firmwareTab))
+    expect(target.querySelectorAll('#key-editor-binding')).toHaveLength(1)
+    const identity = () => target.querySelector('.key-editor-identity')?.textContent
+    expect(identity()).toContain('Encoder 1 · L0 Base · CCW')
+    expect(tabs()[2].textContent).toContain('⊘')
+    expect(tabs()[2].getAttribute('style')).toContain('--layer-tone')
+    expect(tabs()[3].textContent).toContain('&trans (passes L0)')
+    const navigate = async (key: string, index: number) => {
+      const current = button('.key-editor-tabs [aria-selected=true]')
+      current.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      await tick()
+      const tab = tabs()[index]
+      expect(document.activeElement).toBe(tab)
+      expect(tab.tabIndex).toBe(0)
+      expect(tab.getAttribute('aria-selected')).toBe('true')
+      const panel = document.getElementById(tab.getAttribute('aria-controls')!)
+      expect(panel?.getAttribute('role')).toBe('tabpanel')
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tab.id)
+      expect(live()).toContain(`Editing L${index}`)
+    }
+    click(osTab)
+    await navigate('ArrowRight', 1)
+    expect(target.querySelector('.key-editor-modes')).toBeNull()
+    expect(target.querySelector('.firmware-panel[hidden]')).toBeNull()
+    expect(target.querySelector('.key-editor-empty')?.textContent).toContain('0 args · Behaviors')
+    expect(identity()).not.toContain('CCW')
+    await navigate('End', 4)
+    expect(identity()).toContain('&none')
+    const choices = () => [...target.querySelectorAll('[data-behavior-choice] button')].map(b => b.textContent?.trim())
+    expect(choices()).toEqual(['&inc_dec_kp', '&trans'])
+    flushSync(() => clickChip(target, '&trans'))
+    click('.key-editor-revert')
+    expect(identity()).toContain('&none')
+    await navigate('ArrowLeft', 3)
+    expect(target.querySelector('.key-editor-modes')).toBeNull()
+    await navigate('ArrowLeft', 2)
+    expect(identity()).toMatch(/L2 Raise.*CCW/)
+    expect(button('[aria-label="Counter-clockwise"]').textContent).toContain('D')
+    click('[aria-label="Clockwise"]')
+    await navigate('Home', 0)
+    expect(identity()).toContain('Encoder 1 · L0 Base · CW')
+    expect(button('[aria-label="Clockwise"]').textContent).toContain('A')
+    expect(button('[aria-label="Clockwise"]').getAttribute('aria-pressed')).toBe('true')
+    click('.key-editor-cancel')
+    expect(board.undoStack).toHaveLength(0)
+  })
+
+  it('toggles holds on individual encoder turns and hides them for custom two-argument behaviors', () => {
+    openEncoder('&custom_turn C D')
+    const shift = '.key-editor-holds button[aria-label^="LS hold"]'
+    click(shift)
+    expect(tabs()[0].textContent).toContain('&inc_dec_kp LC(A) LS(B)')
+    select(2)
+    expect(target.querySelector('.key-editor-holds')).toBeNull()
+    expect(button('[aria-label="Counter-clockwise"]').getAttribute('aria-pressed')).toBe('true')
+    select(0)
+    expect(button(shift).classList.contains('active')).toBe(true)
+    click(shift)
+    click('[aria-label="Clockwise"]')
+    click('.key-editor-holds button[aria-label^="LC hold"]')
+    expect(tabs()[0].textContent).toContain('&inc_dec_kp A B')
+    click('.key-editor-ok')
+    expect(board.draftKeymap?.sensorBindings?.[0]).toEqual([parseKeyBinding('&inc_dec_kp A B')])
+    expect(board.draftKeymap?.sensorBindings?.[2]).toEqual([parseKeyBinding('&custom_turn C D')])
+  })
+
+  it('restores CCW when configuring an omitted layer and blocks a missing CW even from another tab', () => {
+    openEncoder()
+    select(3)
+    flushSync(() => clickChip(target, '&inc_dec_kp'))
+    expect(button('[aria-label="Counter-clockwise"]').getAttribute('aria-pressed')).toBe('true')
+    choose('Q')
+    expect(tabs()[3].textContent).toContain('Incomplete')
+    select(0)
+    click('.key-editor-ok')
+    expect(live()).toMatch(/CW and CCW.*L3 adjust_layer/)
+    expect(tabs()[3].getAttribute('aria-selected')).toBe('true')
+    expect(board.undoStack).toHaveLength(0)
+    click('.key-editor-revert')
+    expect(tabs()[3].textContent).toContain('&trans (passes L0)')
+    expect(target.querySelector('.key-editor-modes')).toBeNull()
+    click('.key-editor-ok')
+    expect(board.draftKeymap?.sensorBindings?.[3]).toEqual([])
+    expect(board.undoStack).toHaveLength(0)
+  })
+
+  it('reverts a custom layer independently and applies multiple turns from an unchanged tab with Enter', () => {
+    openEncoder()
+    choose('SEMI')
+    select(1)
+    flushSync(() => clickChip(target, '&trans'))
+    expect(tabs()[1].textContent).toContain('● Edited')
+    select(2)
+    choose('Q')
+    select(1)
+    click('.key-editor-revert')
+    expect(live()).toContain('Reverted L1 Lower')
+    expect(tabs()[1].textContent).toContain('&rgb_encoder')
+    expect(tabs()[1].textContent).not.toContain('Edited')
+    expect(target.querySelector('.key-editor-count')?.textContent).toContain('2 layers · 0 OS characters staged')
+    expect(board.undoStack).toHaveLength(0)
+    tabs()[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    flushSync()
+    expect(target.querySelector('.key-editor')).toBeNull()
+    expect(board.draftKeymap?.sensorBindings?.map(row => row.map(encodeKeyBinding))).toEqual([
+      ['&inc_dec_kp LC(A) SEMI'], ['&rgb_encoder'], ['&inc_dec_kp C LS(Q)'], [], ['&none']
+    ])
+    expect(bindings()).toEqual(Array(5).fill('&kp A'))
+    expect(board.undoStack).toHaveLength(1)
+  })
+
   it('navigates modes without applying and discards both drafts, including a picker edit', async () => {
     open(0, ['&kp A'], undefined, ['de'])
     choose('SEMI')

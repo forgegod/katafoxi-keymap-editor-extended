@@ -217,7 +217,7 @@ describe('EncoderBar', () => {
       [],
       [volPair('PG_UP', 'PG_DN'), volPair('C_MUTE', 'C_VOL_DN')]
     ])
-    const spy = vi.spyOn(editor, 'updateSensorBinding')
+    const spy = vi.spyOn(editor, 'updateSensorBindings')
     expect([...target.querySelectorAll('.sensor-card')].map(card => card.getAttribute('data-encoder')))
       .toEqual(['1', '0'])
     byRole('button', /^CW C_MUTE.*Left, layer 2$/).click()
@@ -229,11 +229,7 @@ describe('EncoderBar', () => {
 
     expect(document.querySelector('[role="dialog"][aria-label="Edit encoder"]')).toBeNull()
     expect(spy).toHaveBeenCalledOnce()
-    expect(spy.mock.calls[0][0]).toBe(2)
-    expect(spy.mock.calls[0][1]).toBe(1)
-    expect(encodeKeyBinding(spy.mock.calls[0][2] as KeyBindingNode)).toBe(
-      '&inc_dec_kp C_VOL_UP C_VOL_DN'
-    )
+    expect(spy).toHaveBeenCalledWith(1, new Map([[2, volPair('C_VOL_UP', 'C_VOL_DN')]]))
     expect(encodeKeyBinding(editor.draftKeymap!.sensorBindings![2][1])).toBe(
       '&inc_dec_kp C_VOL_UP C_VOL_DN'
     )
@@ -244,7 +240,7 @@ describe('EncoderBar', () => {
 
   it('edits counter-clockwise without changing clockwise, and hides hold-tap presets', () => {
     open([[volPair('C_VOL_UP', 'C_VOL_DN')], [], []])
-    const spy = vi.spyOn(editor, 'updateSensorBinding')
+    const spy = vi.spyOn(editor, 'updateSensorBindings')
     byRole('button', /^CCW C_VOL_DN/).click()
     flushSync()
     const dialog = editDialog()
@@ -256,9 +252,7 @@ describe('EncoderBar', () => {
     applyEdit()
 
     expect(spy).toHaveBeenCalledOnce()
-    expect(encodeKeyBinding(spy.mock.calls[0][2] as KeyBindingNode)).toBe(
-      '&inc_dec_kp C_VOL_UP PG_DN'
-    )
+    expect(spy).toHaveBeenCalledWith(0, new Map([[0, volPair('C_VOL_UP', 'PG_DN')]]))
   })
 
   function clickInEditor(selector: string) {
@@ -306,7 +300,7 @@ describe('EncoderBar', () => {
     editor.hostLegend = addHostLanguage(editor.hostLegend, 'de')
     open([[volPair('SEMI', 'C_MUTE')], [], []])
     const before = buildKeymapCode(editor.layout!, editor.draftKeymap!).code
-    const update = vi.spyOn(editor, 'updateSensorBinding')
+    const update = vi.spyOn(editor, 'updateSensorBindings')
     flushSync(() => byRole('button', /^CW SEMI/).click())
     clickInEditor(osMode)
     expect(editDialog().querySelector('.adapt[data-from=en][data-level="2"]')).toBeNull()
@@ -357,6 +351,10 @@ describe('EncoderBar', () => {
       clickInEditor(`.adapt[data-from=ru][data-level="${level}"]`)
       expect(editDialog().querySelector('[data-unicode-guard="confirm"]')?.textContent).toContain('1 &uc key')
       expect(editDialog().querySelector<HTMLButtonElement>('.key-editor-ok')?.disabled).toBe(true)
+      clickInEditor(firmwareMode)
+      flushSync(() => byRole('button', '&trans', editDialog()).click())
+      expect(editDialog().querySelector('[data-unicode-guard="confirm"]')).toBeTruthy()
+      expect(editDialog().querySelector('.binding')?.textContent).toBe('&inc_dec_kp C_MUTE A')
       clickInEditor('[data-unicode-keep]')
       await tick()
       const serviceKey = editDialog().querySelector<HTMLElement>('[data-host-edit][data-language=en][data-level="0"]')
@@ -388,7 +386,7 @@ describe('EncoderBar', () => {
       ]
     }
     open([[unknown], [], []])
-    const spy = vi.spyOn(editor, 'updateSensorBinding')
+    const spy = vi.spyOn(editor, 'updateSensorBindings')
     byRole('button', /^CW C_MUTE/).click()
     flushSync()
     expect(editDialog()).toBeInstanceOf(HTMLElement)
@@ -398,14 +396,12 @@ describe('EncoderBar', () => {
     applyEdit()
 
     expect(spy).toHaveBeenCalledOnce()
-    expect(spy.mock.calls[0][0]).toBe(0)
-    expect(spy.mock.calls[0][1]).toBe(0)
-    expect(encodeKeyBinding(spy.mock.calls[0][2] as KeyBindingNode)).toBe(
-      '&not_a_catalog_enc C_VOL_UP C_VOL_DN'
-    )
+    expect(spy).toHaveBeenCalledWith(0, new Map([
+      [0, parseKeyBinding('&not_a_catalog_enc C_VOL_UP C_VOL_DN')]
+    ]))
   })
 
-  it('shows zero, one and several arguments without adding edit targets', () => {
+  it('offers replacement of zero-arg behaviors and leaves other arities opaque', () => {
     open([
       [{ value: '&dial', params: [] }],
       [{ value: '&one', params: [{ value: 'A', params: [] }] }],
@@ -416,7 +412,85 @@ describe('EncoderBar', () => {
     expect(dock.textContent).toContain('0 args · Behaviors')
     expect(dock.textContent).toContain('&one A')
     expect(dock.textContent).toContain('&many B C D')
-    expect(dock.querySelectorAll('button')).toHaveLength(0)
+    expect(dock.querySelectorAll('button')).toHaveLength(1)
+    flushSync(() => byRole('button', /Edit .*&dial/, dock).click())
+    expect(editDialog().textContent).toContain('0 args · Behaviors')
+    expect(editDialog().querySelector('.key-editor-modes')).toBeNull()
+    flushSync(() => byRole('button', '&trans', editDialog()).click())
+    clickInEditor('.key-editor-revert')
+    expect(editDialog().querySelector('.binding')?.textContent).toBe('&dial')
+    flushSync(() => byRole('tab', /^L1 Raise/, editDialog()).click())
+    expect(editDialog().querySelector('.key-editor-empty')?.textContent).toContain('1 arg · Behaviors')
+    applyEdit()
+    expect(editor.undoStack).toHaveLength(0)
+  })
+
+  it('restores focus to the replacement control on the original sensor and layer after Apply all', async () => {
+    editor.sensorMetadata = deriveSensorMetadata(2, { sensors: ['Right', 'Left'] })
+    open([[], [trans, volPair('A', 'B')], []])
+    const row = target.querySelector('[data-encoder="1"] [data-layer="1"]')!
+    const ccw = byRole('button', /^CCW B/, row)
+    ccw.focus()
+    flushSync(() => ccw.click())
+    flushSync(() => byRole('button', '&trans', editDialog()).click())
+    expect(editDialog().textContent).toContain('Rotation passes through to lower layers.')
+    flushSync(() => byRole('tab', /^L0 Base/, editDialog()).click())
+    applyEdit()
+    await tick()
+    expect(editor.draftKeymap?.sensorBindings).toEqual([[], [], []])
+    expect(ccw.isConnected).toBe(false)
+    const empty = byRole('button', /Edit Left, layer 1.*no binding/, row)
+    await vi.waitFor(() => expect(document.activeElement).toBe(empty))
+
+    flushSync(() => empty.click())
+    flushSync(() => byRole('button', '&inc_dec_kp', editDialog()).click())
+    pickCode('SEMI')
+    flushSync(() => byRole('button', 'Counter-clockwise', editDialog()).click())
+    pickCode('C_MUTE')
+    applyEdit()
+    await tick()
+    expect(empty.isConnected).toBe(false)
+    const cw = byRole('button', /^CW SEMI/, row)
+    await vi.waitFor(() => expect(document.activeElement).toBe(cw))
+    expect(editor.draftKeymap?.sensorBindings).toEqual([[], [trans, volPair('SEMI', 'C_MUTE')], []])
+  })
+
+  it('opens omitted and transparent positions directly and applies only complete layers', () => {
+    const original = [[volPair('A', 'B'), volPair('C', 'D')], [], [volPair('E', 'F'), trans]]
+    open(original)
+    const update = vi.spyOn(editor, 'updateSensorBindings')
+    flushSync(() => byRole('button', /Edit Encoder 2, layer 1.*no binding/).click())
+    const dialog = editDialog()
+    expect(dialog.querySelector('.key-editor-identity')?.textContent).toContain('L1 Raise')
+    expect(dialog.querySelector('.key-editor-modes')).toBeNull()
+    const select = (name: string) => flushSync(() => byRole('button', name, dialog).click())
+    select('&inc_dec_kp')
+    expect(byRole('tab', /^OS Characters/, dialog)).toBeTruthy()
+    pickCode('SEMI')
+    select('&inc_dec_kp')
+    expect(byRole('button', 'Clockwise', dialog).textContent).toContain('SEMI')
+    flushSync(() => byRole('tab', /^L0 Base/, dialog).click())
+    select('&trans')
+    expect(dialog.querySelector('.key-editor-count')?.textContent).toContain('2 layers · 0 OS characters staged')
+    applyEdit()
+    expect(update).not.toHaveBeenCalled()
+    expect(editor.draftKeymap?.sensorBindings).toEqual(original)
+    expect(dialog.querySelector('.encoder-reason')?.textContent).toMatch(/CW and CCW.*L1 Raise/)
+    expect(byRole('tab', /^L1 Raise/, dialog).getAttribute('aria-selected')).toBe('true')
+    select('Counter-clockwise')
+    pickCode('C_MUTE')
+    applyEdit()
+    expect(update).toHaveBeenCalledOnce()
+    expect(update).toHaveBeenCalledWith(1, new Map([[0, trans], [1, volPair('SEMI', 'C_MUTE')]]))
+    expect(editor.draftKeymap?.sensorBindings).toEqual([
+      [volPair('A', 'B'), trans], [trans, volPair('SEMI', 'C_MUTE')], original[2]
+    ])
+    flushSync(() => byRole('button', /Edit Encoder 2, layer 2.*&trans/).click())
+    expect(editDialog().querySelector('.key-editor-identity')?.textContent).toContain('L2 Adjust')
+    clickInEditor('.key-editor-cancel')
+    expect(editor.undoStack).toHaveLength(1)
+    editor.undo()
+    expect(editor.draftKeymap?.sensorBindings).toEqual(original)
   })
 
   it('renders only the effective shown layers and highlights in both directions', () => {
@@ -430,7 +504,7 @@ describe('EncoderBar', () => {
     editor.layerTonesOn = true
     flushSync()
     expect(rows[1].getAttribute('style')).toContain('var(--layer-tone-1)')
-    expect(rows[1].querySelector('button')).toBeNull()
+    expect(byRole('button', /Edit .*no binding on Raise/, rows[1])).toBeTruthy()
     hoverLayer(1)
     expect(rows[1].classList.contains('highlighted')).toBe(true)
     rows[0].dispatchEvent(new MouseEvent('mouseenter'))

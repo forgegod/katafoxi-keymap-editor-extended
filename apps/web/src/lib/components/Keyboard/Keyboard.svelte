@@ -149,7 +149,7 @@
     dictionaryPeek = null
   })
   const hasEncoders = $derived(
-    (keymap.sensorBindings ?? []).some(row => row.length > 0)
+    keymap.sensorBindings !== undefined && editor.resolvedSensorCount(keymap) > 0
   )
   let comboHoverPeek = $state<{
     positions: ReadonlySet<number>

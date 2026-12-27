@@ -23,6 +23,7 @@ import {
   type ZmkHoldTap
 } from '@keymap-editor/keymap-core'
 import { cloneLayout, cloneParsedKeymap, cloneSensorBinding } from './keymap-clone'
+import { sensorSlotCount } from '../sensor-metadata'
 import { HISTORY_LIMIT } from './types'
 import type { EditorState } from './state.svelte'
 import { cloneLayerSnapshot, initialLayerSnapshot, remapLayerIdentityView, type LayerOperationSnapshot } from './layer-operation-state'
@@ -270,15 +271,37 @@ function remapKeymapLayerRefsAfterDelete(
   return { keymap: out, cleared }
 }
 
-/** Replace one encoder turn on a layer. */
-export function updateSensorBinding(this: EditorState, layer: number, index: number, binding: KeyBindingNode) {
+/** Clearing the last concrete row removes the draft's only record of sensor width. */
+export function resolvedSensorCount(this: EditorState, km: ParsedKeymap): number {
+  return sensorSlotCount(km) || sensorSlotCount(this.baselineKeymap) || this.sensorMetadata.length
+}
+
+/** Sensor rows are positional. Only an entirely transparent row can be omitted. */
+export function updateSensorBindings(
+  this: EditorState,
+  sensorIndex: number,
+  changes: ReadonlyMap<number, KeyBindingNode>
+) {
   const km = this.draftKeymap
-  if (!km?.sensorBindings) return
-  const rows = km.sensorBindings.map(row => row.map(cloneSensorBinding))
-  const row = rows[layer]
-  if (!row || index < 0 || index >= row.length) return
-  row[index] = cloneSensorBinding(binding)
+  if (!km?.sensorBindings || !changes.size) return
+  const count = this.resolvedSensorCount(km)
+  if (!Number.isInteger(sensorIndex) || sensorIndex < 0 || sensorIndex >= count) return
+
+  const rows = km.layers.map((_, layer) => (km.sensorBindings?.[layer] ?? []).map(cloneSensorBinding))
+  for (const [layer, binding] of changes) {
+    if (!Number.isInteger(layer) || layer < 0 || layer >= km.layers.length) return
+    const row = Array.from({ length: count }, (_, index) =>
+      index === sensorIndex
+        ? cloneSensorBinding(binding)
+        : rows[layer][index] ?? { value: '&trans', params: [] }
+    )
+    rows[layer] = row.every(slot => slot.value === '&trans') ? [] : row
+  }
   this.updateKeymap({ ...km, sensorBindings: rows })
+}
+
+export function updateSensorBinding(this: EditorState, layer: number, index: number, binding: KeyBindingNode) {
+  this.updateSensorBindings(index, new Map([[layer, binding]]))
 }
 
 /**
