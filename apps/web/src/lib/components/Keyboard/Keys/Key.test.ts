@@ -813,6 +813,53 @@ describe('Key click editor', () => {
     expect(layer0?.querySelector('.zmk-row')?.classList.contains('legend-hit')).toBe(false)
   })
 
+  it('previews conditional activators on pointer and keyboard entry without clearing a newer origin', () => {
+    const layerBindings = ['&mo 1', '&mo 2', '&mo 3', '&kp A'].map(parseKeyBinding)
+    editor.draftKeymap = {
+      layer_names: ['Base', 'Lower', 'Raise', 'Adjust'],
+      layers: layerBindings.map(binding => [binding]),
+      conditionalLayers: [{ id: 'adjust', ifLayers: [1, 2], thenLayer: 3 }]
+    }
+    open({ layerBindings, layerView: { shown: [0, 1, 2, 3], layer0Raw: false } })
+    const adjust = stackRows()[3]
+    vi.spyOn(adjust, 'matches').mockImplementation(selector => selector === ':focus-visible')
+    const hover = { kind: 'layers' as const, layers: [1, 2], source: 3 }
+    const enter = () => adjust.dispatchEvent(new MouseEvent('mouseenter'))
+    const leave = () => adjust.dispatchEvent(new MouseEvent('mouseleave'))
+    for (const [start, end] of [[enter, leave], [() => adjust.focus(), () => adjust.blur()]]) {
+      flushSync(start)
+      expect(editor.legendHover).toEqual({ ...hover, origin: 'key' })
+      expect(target.querySelectorAll('.zmk-row.legend-hit')).toHaveLength(3)
+      flushSync(end)
+      expect(editor.legendHover).toBeNull()
+      expect(target.querySelector('.legend-hit')).toBeNull()
+    }
+
+    enter()
+    editor.setLegendHover(hover)
+    leave()
+    expect(editor.legendHover).toEqual(hover)
+    adjust.focus()
+    editor.setLegendHover({ ...hover, origin: 'encoder' })
+    adjust.blur()
+    expect(editor.legendHover).toEqual({ ...hover, origin: 'encoder' })
+  })
+
+  it('highlights a raw layer-tap activator when its conditional layer is hovered', () => {
+    const layerBindings = ['&lt 1 A', '&trans', '&trans', '&kp B'].map(parseKeyBinding)
+    editor.draftKeymap = {
+      layer_names: ['Base', 'Lower', 'Raise', 'Adjust'],
+      layers: layerBindings.map(binding => [binding]),
+      conditionalLayers: [{ id: 'adjust', ifLayers: [1, 2], thenLayer: 3 }]
+    }
+    open({ layerBindings, layerView: { shown: [0, 3], layer0Raw: true } })
+    const [base, adjust] = stackRows()
+    flushSync(() => adjust.dispatchEvent(new MouseEvent('mouseenter')))
+    expect(base.querySelector('.zmk-raw.legend-hit')).not.toBeNull()
+    flushSync(() => adjust.dispatchEvent(new MouseEvent('mouseleave')))
+    expect(base.querySelector('.legend-hit')).toBeNull()
+  })
+
   it('keeps a newer hover on the same layer when the key loses hover or focus', () => {
     open()
     const row = stackRows()[0]

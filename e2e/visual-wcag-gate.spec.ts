@@ -10,6 +10,13 @@ const UI_CONTRAST = 3
 const TEXT_CONTRAST = 4.5
 const encoderKeymap = parseKeymap(parseDtsKeymap(`
   / {
+    conditional_layers {
+      compatible = "zmk,conditional-layers";
+      tri_layer {
+        if-layers = <1 2>;
+        then-layer = <3>;
+      };
+    };
     keymap {
       compatible = "zmk,keymap";
       base {
@@ -123,11 +130,21 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
       const size = parseFloat(style.fontSize)
       const label = describe(el, text)
       coverage.text++
-      if (size < limits.font) violations.fontSize.add(`${label}: ${size}px`)
+      const badge = el.matches('.keyboard-canvas .layer-slot[aria-label^="&mo "] .zmk-row :is(.zmk-beh, .code)')
+      if (badge) {
+        // Canvas legends scale with the board. Only these two tokens use the row as their reference.
+        const row = el.closest('.zmk-row')!
+        const expected = parseFloat(css(row).fontSize) * (el.matches('.zmk-beh') ? 0.91 : 1)
+        if (Math.abs(size - expected) > 0.05) violations.fontSize.add(`${label}: ${size}px vs ${expected}px`)
+        if (color(style.color)[3] !== 1) violations.textContrast.add(`${label}: translucent ink`)
+        for (let parent: Element | null = el; parent; parent = parent.parentElement) {
+          if (css(parent).opacity !== '1') violations.textContrast.add(`${label}: translucent label or ancestor`)
+        }
+      } else if (size < limits.font) violations.fontSize.add(`${label}: ${size}px`)
       if (el.closest(inactive)) return
       coverage.activeText++
       const large = size >= 24 || (size >= 56 / 3 && Number(style.fontWeight) >= 700)
-      const minimum = large ? limits.ui : limits.text
+      const minimum = large && !badge ? limits.ui : limits.text
       const ratio = contrast(painted(el, color(style.color)), painted(el, transparent))
       if (ratio < minimum) violations.textContrast.add(`${label}: ${ratio.toFixed(2)}:1 < ${minimum}:1`)
     }
@@ -152,6 +169,11 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
       }
       if (el instanceof HTMLSelectElement && el.selectedOptions[0]?.text) checkText(el, el.selectedOptions[0].text)
       if (limits.textOnly) continue
+
+      if (el.matches('tr.highlighted')) {
+        const outline = css(el).outlineStyle === 'solid' ? color(css(el).outlineColor) : transparent
+        checkUI(contrast(painted(el, outline), painted(el, transparent)), `Preview edge ${describe(el)}`)
+      }
 
       if (el.matches('.mini-keycap')) {
         const style = css(el)
@@ -366,6 +388,82 @@ async function loadMockBoard(page: Page) {
   await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName(`${REPO_FULL_NAME} · main`)
 }
 
+async function checkConditionalPreview(page: Page, layer: Locator, dock: Locator, info: TestInfo) {
+  const pills = layer.locator('.layer-switch')
+  for (const index of [1, 2, 3]) {
+    const pill = pills.nth(index)
+    if (await pill.getAttribute('aria-pressed') === 'false') await pill.click()
+  }
+  await expect(dock.locator('.sensor-row[data-layer="3"]')).toBeVisible()
+  const slot = page.getByRole('button', { name: '&kp N3, layer 3', exact: true })
+  const activators = page.locator('.layer-slot[aria-label^="&mo "] .zmk-row.legend-hit')
+  const highlighted = layer.locator('.layer-switch.highlighted .layer-index')
+  const rows = layer.locator('tr.highlighted .layer-index')
+  const indices = ['L1', 'L2', 'L3']
+  const expectPreview = async () => {
+    await expect(activators.locator('.code')).toHaveText(indices)
+    await expect(highlighted).toHaveText(indices)
+    await expect(dock.locator('.sensor-row.highlighted')).toHaveCount(0)
+  }
+
+  await slot.hover()
+  await expectPreview()
+  await page.mouse.move(0, 0)
+  await expect(activators).toHaveCount(0)
+  await expect(highlighted).toHaveCount(0)
+
+  const manage = layer.getByRole('button', { name: 'Manage layers & rules' })
+  await manage.click()
+  await expect(layer.locator('tr.when-then[data-layer="3"]')).toBeVisible()
+  const geometry = () => layer.locator('.layer-switch, tr[data-layer]').evaluateAll(items =>
+    items.map(item => {
+      const { x, y, width, height } = item.getBoundingClientRect()
+      return [x + scrollX, y + scrollY, width, height]
+    }))
+  const before = await geometry()
+  await slot.hover()
+  await expectPreview()
+  await expect(rows).toHaveText(indices)
+  await expect(layer.locator('tr.when-peer .layer-index')).toHaveText(['L1', 'L2'])
+  expect(await geometry()).toEqual(before)
+  await audit(layer, 'Conditional layer preview', info)
+  await noPageOverflow(page, 'Conditional layer preview')
+
+  await page.mouse.move(0, 0)
+  await expect(rows).toHaveCount(0)
+  await focusWithKeyboard(page, slot)
+  await expectPreview()
+  await expect(rows).toHaveText(indices)
+  await slot.blur()
+  await expect(activators).toHaveCount(0)
+  await expect(layer.locator('.highlighted, .when-peer')).toHaveCount(0)
+
+  const lower = pills.nth(1)
+  await lower.click()
+  await expect(lower).toHaveAttribute('aria-pressed', 'false')
+  await slot.hover()
+  await expectPreview()
+  await expect(layer.locator('tr.off.highlighted[data-layer="1"]')).toBeVisible()
+  await audit(layer, 'Conditional preview with hidden activation layer', info)
+  await lower.click()
+  await expect(lower).toHaveAttribute('aria-pressed', 'true')
+
+  const colors = layer.getByRole('button', { name: 'Layer colors' })
+  await colors.click()
+  await expect(colors).toHaveAttribute('aria-pressed', 'true')
+  await slot.hover()
+  await expectPreview()
+  await expect(layer.locator('.layer-switch.toned.highlighted .layer-index')).toHaveText(indices)
+  await expect(rows).toHaveText(indices)
+  await audit(layer, 'Conditional preview with layer colors', info)
+  await colors.click()
+  await expect(colors).toHaveAttribute('aria-pressed', 'false')
+  await manage.click()
+  await page.mouse.move(0, 0)
+  await expect(activators).toHaveCount(0)
+  await expect(highlighted).toHaveCount(0)
+}
+
 async function expectPinnedFooter(panel: Locator, feedback: Locator) {
   const gallery = panel.locator('.display-gallery')
   const footer = panel.locator('.display-footer')
@@ -440,9 +538,10 @@ for (const theme of ['light', 'dark'] as const) {
       await audit(layer, 'Layer folded', info)
       await audit(page.locator('.app-release'), 'Release label', info, true)
       for (const index of [1, 2]) {
-        const badge = page.getByRole('button', { name: `&mo ${index}, layer 0`, exact: true }).locator('.code')
-        await expect(badge).toHaveText(/^L\d+$/)
-        await audit(badge, `Layer key badge for &mo ${index}`, info, true)
+        const row = page.getByRole('button', { name: `&mo ${index}, layer 0`, exact: true }).locator('.zmk-row')
+        await expect(row.locator('.code')).toHaveText(`L${index}`)
+        await expect(row.locator('.zmk-beh')).toHaveText('&mo')
+        await audit(row, `Layer key badge for &mo ${index}`, info, true)
       }
       await noPageOverflow(page, 'Layer folded')
       await capture(page, directory, '01-layer-folded')
@@ -568,6 +667,7 @@ for (const theme of ['light', 'dark'] as const) {
       const dock = page.getByRole('region', { name: 'Sensor bindings' })
       const turn = dock.getByRole('button', { name: /^CW C_VOL_UP/ })
       await expect(turn).toBeVisible()
+      await checkConditionalPreview(page, layer, dock, info)
       await turn.scrollIntoViewIfNeeded()
       await focusWithKeyboard(page, turn)
       await audit(dock, 'Sensor bindings', info)

@@ -146,16 +146,41 @@ function columnPositions(table: Locator) {
   }))
 }
 
-async function expectReadableLayerBadge(badge: Locator) {
-  // CSS max(11px, ...) sets the token floor. Check the rendered size after board scaling.
-  await expect.poll(() => badge.evaluate(el => {
-    const canvas = el.closest('.keyboard-canvas')!
+async function expectReadableLayerBadge(slot: Locator) {
+  const behavior = slot.locator('.zmk-beh')
+  const code = slot.locator('.code')
+  await expect(behavior).toHaveText('&mo')
+  for (const part of [behavior, code]) {
+    await expect(part).toBeVisible()
+    const { ratio, opaque } = await contrast(part)
+    expect(opaque, 'Badge text and its ancestors must be opaque').toBe(true)
+    expect(ratio, `Text contrast for ${await part.innerText()}`).toBeGreaterThanOrEqual(4.5)
+  }
+
+  const sizes = await slot.evaluate(button => {
+    const canvas = button.closest('.keyboard-canvas')!
     const scale = new DOMMatrix(getComputedStyle(canvas).transform).a
-    return parseFloat(getComputedStyle(el).fontSize) * scale
-  })).toBeGreaterThanOrEqual(11)
-  const { ratio, opaque } = await contrast(badge)
-  expect(opaque, 'Badge and its ancestors must be opaque').toBe(true)
-  expect(ratio, `Text contrast for ${await badge.innerText()}`).toBeGreaterThanOrEqual(4.5)
+    const size = (el: Element) => parseFloat(getComputedStyle(el).fontSize) * scale
+    const neighbor = canvas.querySelector('.key[data-u="1"] .layer-slot:not([aria-label^="&mo "]) .zmk-row')!
+    const row = button.querySelector('.zmk-row')!
+    const behavior = row.querySelector('.zmk-beh')!
+    const code = row.querySelector('.code')!
+    const fits = [behavior, code].every(part => {
+      const range = document.createRange()
+      range.selectNodeContents(part)
+      const text = range.getBoundingClientRect()
+      return text.width > 0 && text.height > 0 && [button, row].every(clip => {
+        const bounds = clip.getBoundingClientRect()
+        return text.left >= bounds.left - 0.5 && text.top >= bounds.top - 0.5 &&
+          text.right <= bounds.right + 0.5 && text.bottom <= bounds.bottom + 0.5
+      })
+    })
+    return { fits, neighbor: size(neighbor), behavior: size(behavior), code: size(code) }
+  })
+  expect(sizes.fits, 'Both labels fit inside the stacked row and key slot').toBe(true)
+  expect(sizes.neighbor).toBeGreaterThan(0)
+  expect(sizes.code).toBeCloseTo(sizes.neighbor, 1)
+  expect(sizes.behavior).toBeCloseTo(sizes.neighbor * 0.91, 1)
 }
 
 for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 }]) {
@@ -224,9 +249,9 @@ for (const theme of ['light', 'dark'] as const) {
       expect(release.opaque, 'Release text and its ancestors must be opaque').toBe(true)
       expect(release.ratio, 'Release text contrast').toBeGreaterThanOrEqual(4.5)
       const badges = [1, 2].map(layer =>
-        page.getByRole('button', { name: `&mo ${layer}, layer 0`, exact: true }).locator('.code'))
+        page.getByRole('button', { name: `&mo ${layer}, layer 0`, exact: true }))
       for (const [index, badge] of badges.entries()) {
-        await expect(badge).toHaveText(`L${index + 1}`)
+        await expect(badge.locator('.code')).toHaveText(`L${index + 1}`)
         await expectReadableLayerBadge(badge)
       }
 
@@ -371,8 +396,9 @@ for (const theme of ['light', 'dark'] as const) {
         const scroller = page.locator('.keyboard-column')
         expect(await scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0)
         await scroller.evaluate(el => { el.scrollLeft = 0 })
-        await badges[1].scrollIntoViewIfNeeded()
-        await expect(badges[1]).toBeInViewport({ ratio: 1 })
+        const code = badges[1].locator('.code')
+        await code.scrollIntoViewIfNeeded()
+        await expect(code).toBeInViewport({ ratio: 1 })
         expect(await scroller.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
       }

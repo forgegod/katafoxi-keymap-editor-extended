@@ -1,6 +1,7 @@
 <script lang="ts">
   import { flushSync, onDestroy } from 'svelte'
   import {
+    conditionalLayerHover,
     effectiveShownLayers,
     encodeKeyBinding,
     getBehaviorCatalog,
@@ -12,6 +13,7 @@
   } from '@keymap-editor/keymap-core'
   import { getDefinitionsContext, getSearchContext } from '../../context'
   import { editor } from '../../editor.svelte.js'
+  import { legendHoverTargetsLayer, withLayerHoverOrigin } from '../../editor/helpers'
   import { createKeyEditSession } from '../../key-edit-session.svelte'
   import { visibleValueSlots } from '../../key-editor'
   import { encoderDirections } from '../KeyEditor/KeyEditor.svelte'
@@ -87,18 +89,19 @@
   function isHighlighted(layer: number): boolean {
     const hover = editor.legendHover
     if (hover?.kind !== 'layer' && hover?.kind !== 'layers') return false
-    if (hover.origin === 'key') return false
-    return hover.kind === 'layer' ? hover.layer === layer
-      : hover.source === layer || hover.layers.includes(layer)
+    return hover.origin !== 'key' && legendHoverTargetsLayer(hover, layer)
   }
 
   function highlightLayer(layer: number) {
-    editor.setLegendHover({ kind: 'layer', layer, origin: 'encoder' })
+    const hover = conditionalLayerHover(layer, editor.draftKeymap?.conditionalLayers ?? [])
+    editor.setLegendHover(withLayerHoverOrigin(hover, 'encoder'))
   }
 
   function restoreLayer(layer: number, fallback: number | null) {
     const hover = editor.legendHover
-    if (hover?.kind !== 'layer' || hover.origin !== 'encoder' || hover.layer !== layer) return
+    if (hover?.kind !== 'layer' && hover?.kind !== 'layers') return
+    const source = hover.kind === 'layer' ? hover.layer : hover.source
+    if (hover.origin !== 'encoder' || source !== layer) return
     if (fallback === null) editor.setLegendHover(null)
     else highlightLayer(fallback)
   }

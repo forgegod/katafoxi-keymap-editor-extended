@@ -465,6 +465,33 @@ describe('EncoderBar', () => {
     expect(highlighted()).toEqual(['0', '1', '2', '0', '1', '2'])
   })
 
+  it('restores conditional encoder previews across focus and pointer changes', () => {
+    editor.layerView = { ...editor.layerView, shown: [0, 1, 2] }
+    open([[volPair('A', 'B')], [], [volPair('C', 'D')]])
+    flushSync(() => editor.updateConditionalLayers([{ id: 'adjust', ifLayers: [0, 1], thenLayer: 2 }]))
+    const adjust = byRole('group', 'Layer 2, Adjust')
+    const turn = byRole('button', /^CW C/, adjust)
+    const base = byRole('group', 'Layer 0, Base')
+    const hover = { kind: 'layers' as const, layers: [0, 1], source: 2, origin: 'encoder' as const }
+
+    flushSync(() => turn.focus())
+    expect(editor.legendHover).toEqual(hover)
+    flushSync(() => base.dispatchEvent(new MouseEvent('mouseenter')))
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 0, origin: 'encoder' })
+    flushSync(() => base.dispatchEvent(new MouseEvent('mouseleave')))
+    expect(editor.legendHover).toEqual(hover)
+    flushSync(() => turn.blur())
+    expect(editor.legendHover).toBeNull()
+
+    flushSync(() => adjust.dispatchEvent(new MouseEvent('mouseenter')))
+    expect(editor.legendHover).toEqual(hover)
+    expect(target.querySelectorAll('.sensor-row.highlighted')).toHaveLength(3)
+    editor.setLegendHover({ ...hover, origin: 'key' })
+    flushSync(() => adjust.dispatchEvent(new MouseEvent('mouseleave')))
+    expect(editor.legendHover).toEqual({ ...hover, origin: 'key' })
+    expect(target.querySelector('.sensor-row.highlighted')).toBeNull()
+  })
+
   it('does not restore an encoder fallback over a newer key or legend hover', () => {
     open([[volPair('A', 'B')], [volPair('C', 'D')], []])
     const turn = byRole('button', /^CW A/)

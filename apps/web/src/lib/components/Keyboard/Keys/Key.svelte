@@ -13,6 +13,7 @@
     isHoldTapBinding,
     isSimple,
     CONDITIONAL_OCCUPIED_NOTE,
+    conditionalLayerHover,
     conditionalOccupiedLayers,
     legendHoverHit,
     resolveBinding,
@@ -27,6 +28,7 @@
   import { currentBinding } from '../../../binding-tree'
   import { getSearchContext } from '../../../context'
   import { editor } from '../../../editor.svelte.js'
+  import { withLayerHoverOrigin } from '../../../editor/helpers'
   import { getBehaviourParams } from '../../../hydrate'
   import { createKeyEditSession } from '../../../key-edit-session.svelte'
   import { getKeyStyles } from '../../../key-units'
@@ -137,7 +139,8 @@
   )
 
   function highlightLayer(layer: number) {
-    editor.setLegendHover({ kind: 'layer', layer, origin: 'key' })
+    const hover = conditionalLayerHover(layer, editor.draftKeymap?.conditionalLayers ?? [])
+    editor.setLegendHover(withLayerHoverOrigin(hover, 'key'))
   }
 
   function clearLayerHover() {
@@ -291,7 +294,9 @@
         {:else if row.legend}
           <KeyCap legend={row.legend} stacked {hit} conflict={marks.conflict} />
         {:else}
-          <ZmkLegend binding={row.binding} raw={row.raw} {hit} />
+          <!-- ZMK rows lack the separate hold badge used by composed faces. -->
+          {@const layerHold = hit === 'hold' && (legendHover?.kind === 'layer' || legendHover?.kind === 'layers')}
+          <ZmkLegend binding={row.binding} raw={row.raw} hit={layerHold ? 'combo' : hit} />
         {/if}
       </button>
     {/each}

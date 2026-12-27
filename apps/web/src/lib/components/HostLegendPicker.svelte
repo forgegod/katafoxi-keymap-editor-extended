@@ -8,6 +8,7 @@
     type ParsedKeymap
   } from '@keymap-editor/keymap-core'
   import { editor } from '../editor.svelte.js'
+  import { legendHoverTargetsLayer } from '../editor/helpers'
   import { clickOutside } from '../actions/click-outside'
   import PressToggle from './Common/PressToggle.svelte'
   import HostLegendLayerRow, {
@@ -59,6 +60,7 @@
         index,
         name,
         marked: markedLayers.includes(index),
+        highlighted: legendHoverTargetsLayer(editor.legendHover, index),
         whenTitle: conditionalLayerWhenTitle(conditionalRules, index, layerNames),
         peer: conditionalLayerRowPeer(index, editor.legendHover, conditionalRules)
       })
@@ -174,6 +176,7 @@
       operationMessage = blocker ?? 'Layer 0 stays fixed.'
       return
     }
+    editor.setLegendHover(null)
     draggedMove = { index, document: editor.draftKeymap }
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', layerNames[index])
@@ -296,6 +299,7 @@
         <button
           type="button"
           class="layer-switch"
+          class:highlighted={row.highlighted}
           data-tour="layer-eye"
           aria-pressed={on}
           class:toned={editor.layerTonesOn && on}
@@ -510,6 +514,13 @@
 
   .layer-switch:hover {
     border-color: var(--accent);
+  }
+
+  .layer-switch.highlighted {
+    color: var(--text);
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 2px var(--accent);
   }
 
   .layer-strip :global(.fold-details) {

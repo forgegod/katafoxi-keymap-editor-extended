@@ -350,6 +350,47 @@ describe('Keyboard layers', () => {
     expect(editor.legendHover).toBeNull()
   })
 
+  it('previews conditional activators from keys and encoders but isolates sensor rows from keys', () => {
+    editor.layerView = { shown: [0, 1, 2, 3], layer0Raw: false }
+    const turns = ['&inc_dec_kp UP DOWN', '&inc_dec_kp LEFT RIGHT'].map(parseKeyBinding)
+    open({
+      layer_names: ['Base', 'Lower', 'Raise', 'Adjust'],
+      layers: ['A', 'B', 'C', 'D'].map(code => [parseKeyBinding(`&kp ${code}`), parseKeyBinding('&trans')]),
+      sensorBindings: [turns, turns, turns, turns],
+      conditionalLayers: [{ id: 'adjust', ifLayers: [1, 2], thenLayer: 3 }]
+    })
+    // KeyHarness forwards the live legendHover prop, like the app.
+    for (const binding of ['&mo 1', '&mo 2', '&lt 1 A', '&lt 2 B', '&mo 3']) {
+      const key = mount(KeyHarness, { target, props: { layerBindings: [parseKeyBinding(binding)] } })
+      onTestFinished(() => unmount(key))
+    }
+    unfoldLayerDetails(target)
+    const slot = layerSlot(target, 0, 3)
+    const sensor = target.querySelector('.sensor-row[data-layer="3"]')!
+    const expectPreview = (origin: 'key' | 'encoder') => {
+      expect(editor.legendHover).toEqual({ kind: 'layers', layers: [1, 2], source: 3, origin })
+      expect(target.querySelectorAll('.zmk-row.legend-hit')).toHaveLength(3)
+      expect(target.querySelectorAll('.hold.legend-hit')).toHaveLength(2)
+      expect(target.querySelectorAll('.layer-switch.highlighted')).toHaveLength(3)
+      expect(target.querySelectorAll('tr.highlighted')).toHaveLength(3)
+      expect(target.querySelectorAll('.sensor-row.highlighted')).toHaveLength(origin === 'key' ? 0 : 6)
+    }
+    flushSync(() => slot.dispatchEvent(new MouseEvent('mouseenter')))
+    expectPreview('key')
+    flushSync(() => slot.dispatchEvent(new MouseEvent('mouseleave')))
+    vi.spyOn(slot, 'matches').mockImplementation(selector => selector === ':focus-visible')
+    flushSync(() => slot.focus())
+    expectPreview('key')
+    flushSync(() => slot.blur())
+    expect(target.querySelector('.legend-hit, .highlighted')).toBeNull()
+
+    flushSync(() => sensor.dispatchEvent(new MouseEvent('mouseenter')))
+    expectPreview('encoder')
+    flushSync(() => sensor.dispatchEvent(new MouseEvent('mouseleave')))
+    expect(editor.legendHover).toBeNull()
+    expect(target.querySelector('.legend-hit, .highlighted')).toBeNull()
+  })
+
   it('switches L1 highlights between a key, legend controls and both encoder cards', () => {
     const activator = openWithEncoders('&mo 1')
     unfoldLayerDetails(target)

@@ -367,6 +367,61 @@ describe('HostLegendPicker', () => {
     expect(editor.draftKeymap?.layers[2]).toEqual([{ value: '&trans', params: [] }])
   })
 
+  it('distinguishes previewed layers from conditional partners without toggling visibility', async () => {
+    await open({
+      ...keymapOf(['Base', 'Lower', 'Raise', 'Adjust']),
+      conditionalLayers: [{ id: 'adjust', ifLayers: [1, 2], thenLayer: 3 }]
+    }, { unfolded: false })
+    const pills = [...strip().querySelectorAll('.layer-switch')]
+    const pressed = () => pills.map(pill => pill.getAttribute('aria-pressed'))
+    const initial = pressed()
+    const marked = (items: Element[], name = 'highlighted') =>
+      items.flatMap((item, index) => item.classList.contains(name) ? [index] : [])
+
+    flushSync(() => editor.setLegendHover({ kind: 'layer', layer: 1, origin: 'key' }))
+    expect(marked(pills)).toEqual([1])
+    flushSync(() => detailsButton().click())
+    expect(marked(panelRows())).toEqual([1])
+    expect(marked(panelRows(), 'when-peer')).toEqual([3])
+
+    flushSync(() => editor.setLegendHover({ kind: 'layers', layers: [1, 2], source: 3, origin: 'key' }))
+    expect(marked(pills)).toEqual([1, 2, 3])
+    expect(marked(panelRows())).toEqual([1, 2, 3])
+    expect(marked(panelRows(), 'when-peer')).toEqual([1, 2])
+    expect(pressed()).toEqual(initial)
+
+    flushSync(() => editor.setLegendHover(null))
+    expect(marked(pills)).toEqual([])
+    expect(marked(panelRows())).toEqual([])
+    expect(marked(panelRows(), 'when-peer')).toEqual([])
+    expect(marked(panelRows(), 'when-then')).toEqual([3])
+  })
+
+  it('clears the conditional preview only when a layer drag starts successfully', async () => {
+    await open({
+      ...keymapOf(['Base', 'Lower', 'Raise', 'Adjust']),
+      conditionalLayers: [{ id: 'adjust', ifLayers: [1, 2], thenLayer: 3 }]
+    })
+    const [, lower, , adjust] = panelRows()
+    const handle = adjust.querySelector('.drag-handle')!
+    const dataTransfer = new DataTransfer()
+    const drag = (type: string) =>
+      Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer })
+    flushSync(() => adjust.dispatchEvent(new MouseEvent('mouseenter')))
+    const unblock = editor.registerLayerOperationGuard(() => 'key binding')
+    expect(handle.dispatchEvent(drag('dragstart'))).toBe(false)
+    unblock()
+    expect(editor.legendHover).toEqual({ kind: 'layers', layers: [1, 2], source: 3 })
+    expect(lower.classList.contains('highlighted')).toBe(true)
+
+    expect(handle.dispatchEvent(drag('dragstart'))).toBe(true)
+    expect(editor.legendHover).toBeNull()
+    flushSync(() => lower.dispatchEvent(drag('dragover')))
+    expect(lower.classList.contains('drop-target')).toBe(true)
+    expect(strip().querySelector('.highlighted, .when-peer')).toBeNull()
+    handle.dispatchEvent(drag('dragend'))
+  })
+
   it('marks the then-layer and offers more pairs after adding a layer', async () => {
     await open({
       ...keymapOf(['Base', 'Lower', 'Raise', 'Adjust']),

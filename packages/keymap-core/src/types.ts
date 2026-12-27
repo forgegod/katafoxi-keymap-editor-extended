@@ -301,7 +301,7 @@ export interface ComposeKeyInput {
   hostView?: HostLegendView
 }
 
-type LayerHoverOrigin = 'key' | 'legend' | 'encoder'
+export type LayerHoverOrigin = 'key' | 'legend' | 'encoder'
 
 /** Preview only. Layer strip and table hovers may omit the origin. */
 export type LegendHover =

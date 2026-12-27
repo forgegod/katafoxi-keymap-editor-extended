@@ -1,5 +1,6 @@
 import {
   hostLanguageName,
+  type LayerHoverOrigin,
   type LegendHover,
   type ParsedKeymap
 } from '@keymap-editor/keymap-core'
@@ -47,6 +48,15 @@ export function hostLegendAnchorIndex(keymap: ParsedKeymap | null | undefined): 
       LETTER_KEYCODE.test(String(node.params[0]?.value ?? ''))
   )
   return letterAt >= 0 ? letterAt : 0
+}
+
+export function withLayerHoverOrigin(hover: LegendHover, origin: LayerHoverOrigin): LegendHover {
+  return hover.kind === 'layer' || hover.kind === 'layers' ? { ...hover, origin } : hover
+}
+
+export function legendHoverTargetsLayer(hover: LegendHover | null, layer: number): boolean {
+  if (hover?.kind === 'layer') return hover.layer === layer
+  return hover?.kind === 'layers' && (hover.source === layer || hover.layers.includes(layer))
 }
 
 /** The same layer can highlight different surfaces depending on its origin. */

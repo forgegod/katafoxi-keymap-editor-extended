@@ -10,6 +10,7 @@
     index: number
     name: string
     marked: boolean
+    highlighted: boolean
     /** Full rule sentence for the layer this rule turns on. */
     whenTitle?: string | null
     /** Partner row while the other side of a conditional layer is hovered. */
@@ -60,6 +61,7 @@
   class:raw={row.index === 0 && layer0Raw}
   class:when-then={!!row.whenTitle}
   class:when-peer={row.peer === true}
+  class:highlighted={row.highlighted}
   style={editor.layerTonesOn ? layerToneStyle(row.index) : undefined}
   onmouseenter={hoverLayer}
   onmouseleave={clearHover}
@@ -237,6 +239,16 @@
   tr.when-then,
   tr.when-peer {
     box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  tr.highlighted {
+    background-color: color-mix(in srgb, var(--accent) 12%, var(--surface));
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  tr.highlighted:is(.when-then, .when-peer) {
+    box-shadow: inset 6px 0 0 var(--accent);
   }
 
   .layer-name {
