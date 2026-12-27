@@ -10,6 +10,7 @@ import {
   primarySystemLayoutId,
   standardHostLegendView
 } from '@keymap-editor/keymap-core'
+import logoMacos from '../assets/logo-macos.svg'
 import { editor } from '../editor.svelte.js'
 import { clearHostLayoutStore } from '../host-layout-store'
 import HostPipeline from './HostPipeline.svelte'
@@ -51,9 +52,7 @@ describe('HostPipeline', () => {
     const hostStatus = root?.querySelector('.chrome-status')
     expect(rootStatus()).toBe('Ready (OS built-in)')
     expect(hostStatus?.getAttribute('aria-label')).toBe('Ready (OS built-in)')
-    const support = root?.querySelector('.host-export .os-support')
-    expect(support?.textContent).toContain('Linux .xkb · Windows .klc')
-    expect(support?.textContent).toContain('macOS .keylayout')
+    expect(root?.querySelector('.os-support')).toBeNull()
     const buttons = [...target.querySelectorAll('button.download')] as HTMLButtonElement[]
     expect(buttons).toHaveLength(3)
     expect(buttons.every(button => !button.disabled)).toBe(true)
@@ -143,6 +142,16 @@ describe('HostPipeline', () => {
     flushSync()
     expect(badge()?.dataset.unicodeHost).toBe('incompatible')
     expect(badge()?.title).toMatch(/no longer types unshifted 1/)
+  })
+
+  it('shows the macOS logo on the export button and in the install header', () => {
+    mountPipeline()
+    const button = target.querySelector<HTMLButtonElement>('[aria-label="Install host layout on macOS"]')!
+    expect(button.querySelector('img.os-icon')?.getAttribute('src')).toBe(logoMacos)
+    button.click()
+    flushSync()
+    const dialog = modalRoot.querySelector('[aria-labelledby="macos-install-title"]')!
+    expect(dialog.querySelector('.dialog-head img.dialog-logo')?.getAttribute('src')).toBe(logoMacos)
   })
 
   it('previews direct macOS XML and discloses dead-key limitations before downloading', async () => {

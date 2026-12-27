@@ -498,9 +498,8 @@ for (const theme of ['light', 'dark'] as const) {
       const pipeline = page.locator('.host-pipeline')
       await expect(pipeline.locator('.chrome-status')).toHaveText('Ready (OS built-in)')
       await expectReadable(pipeline.locator('.chrome-status'))
-      await expect(pipeline.locator('.os-support')).toContainText('Linux .xkb · Windows .klc')
-      await expect(pipeline.locator('.os-support')).toContainText('macOS .keylayout')
-      await expectReadable(pipeline.locator('.os-support'))
+      await expect(pipeline.locator('.os-support')).toHaveCount(0)
+      await expect(pipeline.locator('.os-icon:visible')).toHaveCount(viewport.width === 1280 ? 0 : 3)
 
       const legend = page.getByRole('region', { name: 'Layer', exact: true })
       const decodeHint = page.locator('.legend-decode .mode-hint')

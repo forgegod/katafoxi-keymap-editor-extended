@@ -1,4 +1,5 @@
 <script lang="ts">
+  import logoMacos from '../assets/logo-macos.svg'
   import { editor } from '../editor.svelte.js'
   import { downloadFileName, downloadText } from '../download'
   import Button from './Common/Button.svelte'
@@ -17,6 +18,7 @@
 <Modal onBackdrop={onClose} ariaLabelledby="macos-install-title">
   <div class="install-dialog">
     <header class="dialog-head">
+      <img class="dialog-logo" src={logoMacos} alt="" width="28" height="28" />
       <div>
         <h2 id="macos-install-title">Install on macOS</h2>
         <p class="lede">

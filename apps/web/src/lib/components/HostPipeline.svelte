@@ -8,6 +8,7 @@
     windowsCapsPairingRecommended
   } from '@keymap-editor/keymap-core'
   import logoLinux from '../assets/logo-linux.png'
+  import logoMacos from '../assets/logo-macos.svg'
   import logoWindows from '../assets/logo-windows.png'
   import ChromeStatus from './Common/ChromeStatus.svelte'
   import Button from './Common/Button.svelte'
@@ -203,12 +204,9 @@
       title="Open macOS install guide"
       onclick={() => openSheet('macos')}
     >
+      <img class="os-icon" src={logoMacos} alt="" width="16" height="16" />
       <span class="dl-label">macOS</span>
     </Button>
-    <span class="os-support">
-      <span>Linux .xkb · Windows .klc</span>
-      <span>macOS .keylayout</span>
-    </span>
   </div>
 </div>
 
@@ -276,18 +274,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px;
-  }
-
-  .os-support {
-    flex: 1 0 100%;
-    /* Let the controls set the intrinsic width and wrap the caption beneath them. */
-    width: 0;
-    min-width: 0;
-    display: grid;
-    gap: 1px;
-    color: var(--text-muted);
-    font-size: var(--font-xs);
-    line-height: 1.2;
   }
 
   .host-pipeline .host-export :global(.download) {
