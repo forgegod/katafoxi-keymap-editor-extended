@@ -292,6 +292,7 @@
       : bindingLabel || editorBindingPreview(editorSlots)
   )
   const encoderEdit = $derived(variant === 'encoder')
+  const supportsOSCharacters = $derived(!encoderEdit)
   const showPresets = $derived(!encoderEdit)
   /** Recipe node kept local until Apply, like hold-tap presets. */
   let stagedRgbLayerRecipe = $state(false)
@@ -524,10 +525,10 @@
     return filteredGroups.filter(group => selected.has(group.context))
   })
 
-  const gridGroups = $derived(key && keycodePicker
+  const gridGroups = $derived(supportsOSCharacters && keycodePicker
     ? visibleGroups.map(group => ({
         ...group,
-        items: group.items.map(choice => hostKeyByZmk(String(choice.code))
+        items: group.items.map(choice => hostKeyByZmk(typewriterTerminalCode(String(choice.code)))
           ? { ...choice, osMapped: true }
           : choice)
       }))
@@ -935,7 +936,7 @@
     id={key ? `${id}-panel` : undefined}
     aria-labelledby={key ? `${id}-layer-${activeLayer}` : undefined}
   >
-    {#if !encoderEdit}
+    {#if supportsOSCharacters}
       <div class="key-editor-modes" role="tablist" aria-label="Edit mode" tabindex="-1"
         bind:this={modes} onkeydown={navigateMode}>
         {#each [false, true] as os}
@@ -949,7 +950,7 @@
       </div>
     {/if}
     <div class="key-editor-main" class:paper={osMode} bind:this={main}>
-      {#if !encoderEdit}
+      {#if supportsOSCharacters}
         <div class="os-characters" role="tabpanel" id={`${id}-os`} aria-labelledby={`${id}-os-tab`} hidden={!osMode}>
           {#if osMode}
             {#if previous !== undefined}<strong>{previous ? `Was ${previous}` : 'Was empty'}</strong>{/if}
@@ -980,13 +981,13 @@
               </div>
             {:else}
               <p>{unicodeEdit ? 'Unicode input sends a service sequence.' : 'This binding has no OS character levels.'}
-                Choose a character key on Firmware to edit its OS layout.</p>
+                Choose an underlined <span class="key-editor-mapped">OS-mapped</span> character key on Firmware to edit its OS layout.</p>
             {/if}
           {/if}
         </div>
       {/if}
-      <div class="firmware-panel" hidden={osMode} role={encoderEdit ? undefined : 'tabpanel'}
-        id={`${id}-firmware`} aria-labelledby={encoderEdit ? undefined : `${id}-firmware-tab`}>
+      <div class="firmware-panel" hidden={osMode} role={supportsOSCharacters ? 'tabpanel' : undefined}
+        id={`${id}-firmware`} aria-labelledby={supportsOSCharacters ? `${id}-firmware-tab` : undefined}>
       <div class="key-editor-choice-block" data-behavior-choice>
         <BehaviourRow
           behaviours={behaviourChoices}
@@ -1196,7 +1197,7 @@
             <span class="key-editor-legend-swatch selected" aria-hidden="true"></span>
             Selected
           </li>
-          {#if key}
+          {#if supportsOSCharacters}
             <li><span class="key-editor-mapped" aria-hidden="true">A</span> OS-mapped character</li>
           {/if}
           {#if dimUsed}
@@ -1265,7 +1266,7 @@
   {#if failure}<p class="os-failure" role="alert">{failure}</p>{/if}
 
   <footer class="key-editor-footer">
-    {#if !encoderEdit}
+    {#if supportsOSCharacters}
       {@const total = key ? dirtyCount : Number(changedBinding || !!stagedHoldTaps || stagedRgbLayerRecipe)}
       <div class="key-editor-count" role="status">
         {#if tabs.length > 1}<span>← → Switch layers</span>{/if}

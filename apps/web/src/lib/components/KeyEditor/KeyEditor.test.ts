@@ -6,6 +6,7 @@ import {
   getBehaviorCatalog,
   isInstantBehavior,
   mergeHoldTapCatalog,
+  normalizeZmkKeycodes,
   parseDtsKeymap,
   parseKeyBinding,
   type CatalogChoice,
@@ -770,6 +771,24 @@ describe('KeyEditor value catalog', () => {
     onCancel: () => {}
   }
 
+  it('matches combo Firmware markings and the legend to the OS Characters tab without a board key', () => {
+    open(filterScene, filterSearch)
+    const osTab = target.querySelector<HTMLButtonElement>('.key-editor-modes button:last-child')!
+    expect(osTab.textContent).toContain('OS Characters')
+    osTab.click()
+    flushSync()
+    expect(target.querySelector('.os-characters')?.textContent).toContain('Affects every key that sends A')
+    expect(target.querySelector('.os-characters [data-host-edit]')).toBeTruthy()
+
+    target.querySelector<HTMLButtonElement>('.key-editor-modes button:first-child')!.click()
+    flushSync()
+    const letter = target.querySelector<HTMLButtonElement>('.key-editor-values .key-editor-choice.active')!
+    expect(letter.classList.contains('os-mapped')).toBe(true)
+    expect(letter.title).toContain('OS-mapped')
+    expect(target.querySelector('.key-editor-legend .key-editor-mapped')?.parentElement?.textContent)
+      .toContain('OS-mapped character')
+  })
+
   it('shows the filter field while the Keyboard+Keypad chip is active', () => {
     open(filterScene, filterSearch)
 
@@ -1094,6 +1113,8 @@ describe('KeyEditor value catalog', () => {
     })
 
     expect(target.querySelector('.key-editor-tabs, .key-editor-revert')).toBeNull()
+    expect(target.querySelector('.key-editor-modes, .os-characters, .key-editor-legend .key-editor-mapped')).toBeNull()
+    expect(target.querySelector('.key-editor-choice.os-mapped')).toBeNull()
     expect(target.querySelector('[data-behavior-presets]')).toBeNull()
     expect(target.querySelector('[data-behavior-recipe="&rgblayer"]')).toBeNull()
     expect(target.querySelector('[data-keycode-slots]')).toBeInstanceOf(HTMLElement)
@@ -1514,8 +1535,34 @@ describe('KeyEditor board session', () => {
     expect(button(osTab).textContent).toContain('DE · RU')
     for (const index of [1, 2, 3, 4]) {
       select(index)
-      expect(target.querySelector('.os-characters')?.textContent).toContain('Choose a character key')
+      const panel = target.querySelector('.os-characters')!
+      expect(panel.textContent).toContain('Choose an underlined OS-mapped character key on Firmware to edit its OS layout.')
+      expect(panel.querySelector('.key-editor-mapped')?.textContent).toBe('OS-mapped')
       expect(target.querySelector('.decode-table')).toBeNull()
+    }
+  })
+
+  it('marks plain and modifier-wrapped character choices as OS-mapped, including in tooltips', () => {
+    prepareBoard()
+    const mapped = ['LBKT', 'LS(LBKT)', 'RA(RS(LBKT))', 'COLON']
+    const unmapped = ['BSPC', 'C_VOL_UP', 'LS(C_VOL_UP)']
+    const list = normalizeZmkKeycodes([...mapped, ...unmapped].map(code => ({ names: [code] })))
+    board.definitions = {
+      behaviours: getBehaviorCatalog(),
+      keycodes: { list, byCode: Object.fromEntries(list.map(key => [key.code, key])) }
+    }
+    board.layout = [{ x: 0, y: 0 }]
+    board.draftKeymap = { layers: [[parseKeyBinding('&kp LBKT')]] }
+    view = mount(EditorKeyboardHarness, { target })
+    flushSync()
+    click('.key .layer-slot')
+    click('[data-band="punct"] .key-editor-codes-toggle')
+
+    const choices = [...target.querySelectorAll<HTMLButtonElement>('.key-editor-values .key-editor-choice')]
+    for (const code of [...mapped, ...unmapped]) {
+      const choice = choices.find(item => item.title.split(/\s/, 1)[0] === code)
+      expect(choice?.classList.contains('os-mapped'), code).toBe(mapped.includes(code))
+      expect(choice?.title.includes('OS-mapped'), code).toBe(mapped.includes(code))
     }
   })
 
