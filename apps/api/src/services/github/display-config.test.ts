@@ -3,7 +3,8 @@ import {
   applyKconfigDisplayPatch,
   detectDisplayCapabilityState,
   detectDisplayShieldInBuildYaml,
-  parseKconfigDisplayState
+  parseKconfigDisplayState,
+  validateDisplayPatch
 } from './display-config.js'
 
 describe('detectDisplayShieldInBuildYaml', () => {
@@ -90,6 +91,16 @@ include:
 })
 
 describe('parseKconfigDisplayState', () => {
+  it('detects an explicit central preset alongside the peripheral choice', () => {
+    const bongo = 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT'
+    const balloon = 'CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON'
+    const conf = `${balloon}=y\n${bongo}=y # cat\n`
+    expect(parseKconfigDisplayState(conf).activePresets).toEqual([balloon, bongo])
+    for (const disabled of [`${bongo}=n`, `# ${bongo} is not set`]) {
+      expect(parseKconfigDisplayState(conf + disabled).activePresets).toEqual([balloon])
+    }
+  })
+
   it('parses active display keys and ignores all commented lines', () => {
     const conf = [
       '# CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
@@ -125,6 +136,32 @@ describe('parseKconfigDisplayState', () => {
       durationMs: null,
       activePresets: []
     })
+  })
+})
+
+describe('validateDisplayPatch', () => {
+  it('accepts the central Bongo Cat preset with supported options only', () => {
+    const patch = { confPath: 'config/device.conf', presetId: 'central_bongo_cat', inverted: true, rotate180: false }
+    expect(validateDisplayPatch(patch)).toMatchObject(patch)
+    expect(() => validateDisplayPatch({ ...patch, durationMs: 1200 })).toThrow(/Invalid display preset options/)
+    expect(() => validateDisplayPatch({ ...patch, presetId: 'slideshow_hammerbeam' })).toThrow(/Unavailable display preset/)
+  })
+
+  it('accepts a peripheral choice paired with Bongo Cat and enforces both roles', () => {
+    const patch = {
+      confPath: 'config/device.conf',
+      presetId: 'anim_urchin_loop',
+      centralPresetId: 'central_bongo_cat',
+      durationMs: 1200
+    }
+    expect(validateDisplayPatch(patch)).toMatchObject(patch)
+    for (const invalid of [
+      { centralPresetId: 'static_balloon' },
+      { centralPresetId: 'slideshow_hammerbeam' },
+      { presetId: 'central_bongo_cat' }
+    ]) {
+      expect(() => validateDisplayPatch({ ...patch, ...invalid })).toThrow(/Unavailable central display preset/)
+    }
   })
 })
 

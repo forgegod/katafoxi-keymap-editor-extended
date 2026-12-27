@@ -90,6 +90,94 @@ describe('publishKeymap', () => {
     expect(editor.displayConfig).toBeNull()
   })
 
+  it.each([
+    {
+      peripheralPresetId: null,
+      expectedPatch: { presetId: 'central_bongo_cat', inverted: true }
+    },
+    {
+      peripheralPresetId: 'anim_urchin_loop',
+      expectedPatch: {
+        presetId: 'anim_urchin_loop', centralPresetId: 'central_bongo_cat', inverted: true, durationMs: 12000
+      }
+    }
+  ])('publishes the staged central preset with peripheral selection $peripheralPresetId', async ({
+    peripheralPresetId, expectedPatch
+  }) => {
+    const keymap = km('A')
+    const keymapPath = 'config/a.keymap'
+    const displayConfig = { supported: true, driver: 'sharp_mip', confPath: 'config/a.conf' }
+    await editor.selectKeyboard({
+      source: 'github', github: { repository: 'owner/display', branch: 'main', headSha: 'old', keymapPath },
+      displayConfig, layout, keymap
+    })
+    const staged = stageDisplayCombination(getSharpMipDisplayCatalog(), {
+      centralPresetId: 'central_bongo_cat', peripheralPresetId, inverted: true, durationMs: 12000
+    })
+    editor.stageDisplayConfig(staged)
+    const refreshedDisplay = { ...displayConfig, confLines: staged.lines }
+    const write = vi.fn().mockResolvedValue({})
+    const reload = vi.fn().mockResolvedValue({ keymap, keymapPath, headSha: 'new', displayConfig: refreshedDisplay })
+
+    await expect(publishKeymap(editor, { write, reload })).resolves.toBe(true)
+    expect(write).toHaveBeenCalledOnce()
+    expect(write).toHaveBeenCalledWith(keymap, { confPath: displayConfig.confPath, ...expectedPatch })
+    expect(reload).toHaveBeenCalledOnce()
+    expect(editor.githubMeta?.headSha).toBe('new')
+    expect(editor.displayConfig).toEqual(refreshedDisplay)
+    expect(editor.stagedDisplayConfig).toBeNull()
+    expect(editor.isPublishDirty).toBe(false)
+  })
+
+  it.each([
+    { peripheralPresetId: 'slideshow_hammerbeam' },
+    { centralPresetId: 'static_balloon' },
+    { centralPresetId: null, peripheralPresetId: null }
+  ])('rejects invalid staged display selections before a GitHub write %o', async invalid => {
+    await editor.selectKeyboard({
+      source: 'github', github: { repository: 'owner/display', branch: 'main' },
+      displayConfig: { supported: true, driver: 'sharp_mip', confPath: 'config/a.conf' },
+      layout, keymap: km('A')
+    })
+    const staged = {
+      ...stageDisplayCombination(getSharpMipDisplayCatalog(), { centralPresetId: 'central_bongo_cat' }),
+      ...invalid
+    }
+    editor.stageDisplayConfig(staged)
+    const write = vi.fn()
+    const reload = vi.fn()
+
+    await expect(publishKeymap(editor, { write, reload })).resolves.toBe(false)
+    expect(write).not.toHaveBeenCalled()
+    expect(reload).not.toHaveBeenCalled()
+    expect(editor.stagedDisplayConfig).toBe(staged)
+  })
+
+  it.each([null, 'anim_urchin_loop'])('blocks Bongo Cat publishing under Strata with peripheral %s', async peripheralPresetId => {
+    await editor.selectKeyboard({
+      source: 'github', github: { repository: 'owner/display', branch: 'main' },
+      displayConfig: {
+        supported: true, driver: 'sharp_mip', confPath: 'config/a.conf',
+        confLines: ['CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=y']
+      },
+      layout, keymap: km('A')
+    })
+    const staged = stageDisplayCombination(getSharpMipDisplayCatalog(), {
+      centralPresetId: 'central_bongo_cat', peripheralPresetId
+    })
+    editor.stageDisplayConfig(staged)
+    const write = vi.fn()
+    const reload = vi.fn()
+
+    await expect(publishKeymap(editor, { write, reload })).resolves.toBe(false)
+    expect(write).not.toHaveBeenCalled()
+    expect(reload).not.toHaveBeenCalled()
+    expect(editor.stagedDisplayConfig).toBe(staged)
+    expect(editor.saveNotice?.messages).toEqual([
+      'Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
+    ])
+  })
+
   it('ignores a stale reload after switching to another keyboard', async () => {
     await editor.selectKeyboard({
       source: 'local',

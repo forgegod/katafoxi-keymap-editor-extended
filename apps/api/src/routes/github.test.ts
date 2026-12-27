@@ -1318,7 +1318,7 @@ describe('session and errors', () => {
 
 describe('POST /github/keyboard-files commit', () => {
   it.each([
-    { confPath: '../device.conf' }, { presetId: 'central_bongo_cat' },
+    { confPath: '../device.conf' }, { presetId: 'slideshow_hammerbeam' },
     { inverted: 'y' }, { rotate180: 1 }, { durationMs: 200 }, { enablePresetSymbol: 'CONFIG_OTHER' }
   ])('rejects invalid display options before commit %o', async invalid => {
     const displayConfig = { confPath: 'config/b.conf', presetId: 'anim_urchin_loop', ...invalid }
@@ -1329,8 +1329,12 @@ describe('POST /github/keyboard-files commit', () => {
     expect(files.commitChanges).not.toHaveBeenCalled()
   })
 
-  it('forwards validated display options with the selected file', async () => {
-    const displayConfig = { confPath: 'config/b.conf', presetId: 'anim_urchin_loop', durationMs: 9600 }
+  it.each([
+    { presetId: 'anim_urchin_loop', durationMs: 9600 },
+    { presetId: 'central_bongo_cat', inverted: true },
+    { presetId: 'anim_urchin_loop', centralPresetId: 'central_bongo_cat', durationMs: 9600 }
+  ])('forwards validated display options with the selected file %o', async options => {
+    const displayConfig = { confPath: 'config/b.conf', ...options }
     const commit = vi.mocked(files.commitChanges).mockResolvedValue({ mode: 'splice', warnings: [], hostWritesOmitted: false })
     const { res } = await authedRequest('/github/keyboard-files/1/acme%2Flark/main', {
       method: 'POST', body: JSON.stringify({ layout: [], keymap: parseKeymap(VALID_KEYMAP), keymapPath: 'config/b.keymap', displayConfig })

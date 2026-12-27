@@ -1,6 +1,6 @@
 {
   "sourceRepo": "forgegod/keebart-zmk-config",
-  "sourceCommit": "bea2b8fc2b05ce69a01dcd34aa5df9fd9413a256",
+  "sourceCommit": "8907b7e509443edf39735c7bfb71998fde82e93a",
   "spdx": "MIT",
   "files": [
     {
@@ -29,6 +29,16 @@
         "corro10",
         "corro11",
         "corro12"
+      ]
+    },
+    {
+      "path": "boards/shields/sharp_mip/widgets/bongo_cat_art.c",
+      "sha256": "2e2b73c59780bf0dd363abf17e17bed63df9f8be7b1f63966359a1e2d692f44a",
+      "frameIds": [
+        "bongo_cat_idle",
+        "bongo_cat_left",
+        "bongo_cat_right",
+        "bongo_cat_fast"
       ]
     }
   ],
@@ -186,6 +196,50 @@
       "portraitRotate": "90ccw",
       "sha256": "f2a246ce77ffbc37cbe02108685731a6563bb6238328fe91828062cf026e6dbb",
       "dataBase64": "///////////////////////w////+7u////////////////w///////////////////////w////7u7/5//////////////w///////v7//////////////w////u7uvzXb////////////w///////t3Hb////////////w////7u7t0Ob////////////w///////tUMz////////////w////+7vpEAl+///////////w///////IIhl+///////////w////7u7AAhL8///////////w///////AAAL5///////////w////u7vAAADn///////////w//////+AAABD///////////w////7u+AAAAH///////////w//////8AAAAHv//////////w////u7sAAAAef//////////w//////8AAAAg///////////w////7u4D4ABB///////////w//////8HoAAD///////////w////+74NcACF///////////w//////8arAACwf/////////w////7u8V1AAED//////////w//////4r7gAgP//////////w////+743tQAA//7////////w//////wrKwABP//////////w/////uwV1wAe//u////////w//////4qqwACB//////////w////u741VQAAP+/v///////w//////4aqwABA//////////w////7u811QAAAL/7///////w//////wr6wA+D//////////w////u74XtgAD/+/v///////w//////4LLAAAD//////////w///+7uwV2AAAB/u////////w//////4aqAAB///////////w////u74VeAAAf/7////////w//////8KsAAAP//////////w///+7u8DwAAAH//////////w//////4AAAABw//////////w////+7sAAAAAeH/////////w//////8AAAAAP//////////w/////u4AAAAAH//////////w//////8AAAAAB//////////w/////7oAAAAB8//////////w//////8AAAQIf//////////w/////u8AAAMkH//////////w//////8AAACbh//////////w////+7sAAAhN8//////////w//////8AAAQmef/////////w////7u8AAAIXf//////////w//////8AAABL////+//////w////+7sAAAAg///////////w//////8AAAA0P///7v/////w////7u+ABAAfP//////////w//////+ABATfn///+//////w////+7uEDTJ////////////w//////+ACDn////////////w////7u+hKj3////////////w//////+lqxz////////////w////+7vlo57////////////w///////ns9/////////////w/////+7ns//////////////w///////n9//////////////w/////7vn9//////////////w///////v9//////////////w/////+7////////////////w"
+    },
+    {
+      "id": "bongo_cat_idle",
+      "width": 68,
+      "height": 40,
+      "stride": 9,
+      "format": "lv_img_cf_indexed_1bit_msb",
+      "inkBit": 1,
+      "portraitRotate": "none",
+      "sha256": "c15fcfdaa3e5f5fde8d679ad4623f2ca70bd4f377e6c45efb2ef6cb85a826a81",
+      "dataBase64": "AAAAAAAAAAAAAADAAAAAMAAAAAHgAAAAeAAAAAGwAAAA2AAAAAOcAAADnAAAAAMHD/8ODAAAAAMx+AH4zAAAAAM4AGABzAAAAAM8GGGDzAAAAAMYDAMBjAAAAAMAAAAADAAAAAcAAAAADgAAAAYAAAAABgAAAwYAAAAABgwAAOwBkACYA3AAAA8A4PBwDwAAAOwAAGAAA3AAAwwUAGACgwwAAAYoAmQBRgAAAAYAAZgABgAAAAMAAAAADAAAAAH/AAAP+AAAAADhwAA4cAAAAAGSYABkmAAAAAGAMADAGAAAAAGAMADAGAAAAP/APAPAP/AAAwBwYwxg4AwABgAfwZg/gAYABgAAAZgAAAYAA////w////wAAwAAAwwAAAwAAf////////gAAaEIRgYhCFgAAZKUpgZSlJgAAMxjHAOMYzAAAMxjHAOMYzAAAGAAGAGAAGAAAD//8AD//8AAAAAAAAAAAAAA"
+    },
+    {
+      "id": "bongo_cat_left",
+      "width": 68,
+      "height": 40,
+      "stride": 9,
+      "format": "lv_img_cf_indexed_1bit_msb",
+      "inkBit": 1,
+      "portraitRotate": "none",
+      "sha256": "a469877b7c200b23550f680fd7531e6f85d008e631bb07c6fbbd9aa579908795",
+      "dataBase64": "AADAAAAAMAAAAAHgAAAAeAAAAAGwAAAA2AAAAAOcAAADnAAAAAMHD/8ODAAAAAMx+AH4zAAAAAM4AGABzAAAAAM8GGGDzAAAAAMYDAMBjAAAAAMAAAAADAAAAAcAAAAADgAAAAYA4ABwBgAAAwYBsADYBgyAAOwB8AD4A3CAAA8B8PD4DwPgAOwA4GBwA3CAAwwUAGACgwyAAAYoAmQBfwAAAAYAAZgA4cAAAAMAAAABkmAAMgHAAAADAGAAGQBwAAADAGAADAAeAAAHAMAAAYH/8AD9g4AAOAcDgAAM/gAAAAwBgAAGAAAAAPwB/AP///AAAwxJgwwAAAwABgf/AZgAAAYABgAAAZgAAAYAA////w////wAAwAAAwwAAAwAAf////////gAAaEIRgYhCFgAAZKUpgZSlJgAAMxjHAOMYzAAAMxjHAOMYzAAAGAAGAGAAGAAAD//8AD//8AAAAAAAAAAAAAA"
+    },
+    {
+      "id": "bongo_cat_right",
+      "width": 68,
+      "height": 40,
+      "stride": 9,
+      "format": "lv_img_cf_indexed_1bit_msb",
+      "inkBit": 1,
+      "portraitRotate": "none",
+      "sha256": "e6407cd7bbe1b14ae7f9bddc52dc2ea87c46e81d8ef1be2d109ff7ceda79662b",
+      "dataBase64": "AADAAAAAMAAAAAHgAAAAeAAAAAGwAAAA2AAAAAOcAAADnAAAAAMHD/8ODAAAAAMx+AH4zAAAAAM4AGABzAAAAAM8GGGDzAAAAAMYDAMBjAAAAAMAAAAADAAAAAcAAAAADgAAAAYA4ABwBgAAEwYBsADYBgwAEOwB8AD4A3AAfA8B8PD4DwAAEOwA4GBwA3AAEwwUAGACgwwAAA/oAmQBRgAAADhwAZgABgAAAGSYAAAADAAAAGAMAAAAOATAAGAMAAAA4AmAADAOAAAHgAMAABwb8AD/+BgAAAfzAAAcDgHAAAAGAAAYAwAAAP///AP4A/AAAwAAAwwZIwwABgAAAZgP/gYABgAAAZgAAAYAA////w////wAAwAAAwwAAAwAAf////////gAAaEIRgYhCFgAAZKUpgZSlJgAAMxjHAOMYzAAAMxjHAOMYzAAAGAAGAGAAGAAAD//8AD//8AAAAAAAAAAAAAA"
+    },
+    {
+      "id": "bongo_cat_fast",
+      "width": 68,
+      "height": 40,
+      "stride": 9,
+      "format": "lv_img_cf_indexed_1bit_msb",
+      "inkBit": 1,
+      "portraitRotate": "none",
+      "sha256": "899ae0da4c565f804d37af9305e88400da1377fbdab0f06ec18fd9998c95a2b9",
+      "dataBase64": "AAAAAAAAAAAAAAAAAAAAAAAAAADAAAAAMAAAA4HgAAAAeBwABwGwAAAA2A4ADgOcAAADnAcAH4MHD/8ODB+ABwMx+AH4zA4ADgM4AGABzAcAGAM8GGGDzAGAEAMYDAMBjACAAAMAAAAADAAAAAcAAAAADgAAAAYBgAAYBgAAAwYA4ABwBgwAAOwAcADgA3AAAA8A4PBwDwAAAOwBgGAYA3AAAwwUAGACgwwAAAYoAmQBRgAAMgYAAZgABgTAGQMAAAAADAmADAHAAAAAOAMAAYH+AAAH+BgAOAcDgAAcDgHAAAwB8AD4AwAAAPwB/AP4A/AAAwxJgwwZIwwABgf/AZgP/gYABgAAAZgAAAYAA////w////wAAwAAAwwAAAwAAf////////gAAaEIRgYhCFgAAZKUpgZSlJgAAMxjHAOMYzAAAMxjHAOMYzAAAGAAGAGAAGAAAD//8AD//8AAAAAAAAAAAAAA"
     }
   ]
 }

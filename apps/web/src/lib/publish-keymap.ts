@@ -1,6 +1,11 @@
 import {
+  BONGO_CAT_STYLE_REQUIREMENT,
   cloneParsedKeymap,
   encodeHostKeymapSnapshot,
+  findIncompatibleCentralStyleForBongoCat,
+  getSharpMipDisplayCatalog,
+  isDisplayPresetAvailable,
+  SHARP_MIP_BONGO_CAT_PRESET_ID,
   type DisplayConfigPatch,
   type HostKeymapSnapshot,
   type LayoutKey,
@@ -72,11 +77,31 @@ export async function publishKeymap(
     let patch: DisplayConfigPatch | undefined
     if (staged) {
       const report = editor.displayConfig
-      if (sourceAtStart !== 'github' || !report?.supported || !report.confPath ||
-          !staged.peripheralPresetId || staged.centralPresetId) {
+      const { centralPresetId, peripheralPresetId, options } = staged
+      const presetId = peripheralPresetId ?? centralPresetId
+      if (sourceAtStart !== 'github' || !report?.supported || !report.confPath || !presetId) {
         throw new Error('Cannot publish this staged display configuration.')
       }
-      patch = { confPath: report.confPath, presetId: staged.peripheralPresetId, ...staged.options }
+
+      const catalog = getSharpMipDisplayCatalog()
+      const selected = [[centralPresetId, 'central'], [peripheralPresetId, 'peripheral']] as const
+      if (selected.some(([id, role]) => id !== null && !catalog.presets.some(preset =>
+        preset.id === id && preset.role === role && isDisplayPresetAvailable(preset)
+      ))) {
+        throw new Error('Cannot publish an unavailable display preset.')
+      }
+      if (centralPresetId === SHARP_MIP_BONGO_CAT_PRESET_ID &&
+          findIncompatibleCentralStyleForBongoCat(catalog, report.confLines ?? [])) {
+        editor.applySaveFailure({ errors: [BONGO_CAT_STYLE_REQUIREMENT] })
+        return false
+      }
+
+      patch = {
+        confPath: report.confPath,
+        presetId,
+        ...(peripheralPresetId && centralPresetId ? { centralPresetId } : {}),
+        ...options
+      }
     }
     const saveMeta = patch ? await handlers.write(sentDraft, patch) : await handlers.write(sentDraft)
     try {

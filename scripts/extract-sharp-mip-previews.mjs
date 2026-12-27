@@ -14,7 +14,7 @@ const sourceDir = resolve(source)
 const dataDir = resolve(import.meta.dirname, '../packages/keymap-core/data')
 const git = (...args) => execFileSync('git', args, { cwd: sourceDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
 const sourceCommit = git('rev-parse', 'HEAD').trim()
-if (!/^[a-f0-9]{40}$/.test(sourceCommit) || sourceCommit !== 'bea2b8fc2b05ce69a01dcd34aa5df9fd9413a256') {
+if (sourceCommit !== '8907b7e509443edf39735c7bfb71998fde82e93a') {
   throw new Error(`Expected the reviewed Sharp MIP artwork revision, got ${sourceCommit}`)
 }
 
@@ -31,7 +31,8 @@ const upstream = {
 }
 const inventory = [
   { file: 'art.c', ids: ['balloon', 'mountain'] },
-  { file: 'art_urchin.c', ids: Array.from({ length: 12 }, (_, i) => `corro${String(i + 1).padStart(2, '0')}`), ...upstream }
+  { file: 'art_urchin.c', ids: Array.from({ length: 12 }, (_, i) => `corro${String(i + 1).padStart(2, '0')}`), ...upstream },
+  { file: 'bongo_cat_art.c', ids: ['bongo_cat_idle', 'bongo_cat_left', 'bongo_cat_right', 'bongo_cat_fast'], nativePortrait: true }
 ]
 
 function bytes(text, id) {
@@ -40,8 +41,18 @@ function bytes(text, id) {
   return Buffer.from(tokens.map(Number))
 }
 
-function extractFrames(text, ids) {
+function extractFrames(text, ids, nativePortrait) {
   const code = text.replace(/\/\*[\s\S]*?\*\//g, '')
+  const width = nativePortrait ? 68 : 140
+  const height = nativePortrait ? 40 : 68
+  const stride = Math.ceil(width / 8)
+  const pixelCount = stride * height
+  if (nativePortrait) {
+    const palette = code.match(/^#else\s*\n#define BONGO_PALETTE ([^\n]+)\n#endif/m)
+    if (!palette || bytes(palette[1], 'Bongo Cat').toString('hex') !== 'ffffffff000000ff') {
+      throw new Error('Bongo Cat: unexpected palette')
+    }
+  }
   const maps = [...code.matchAll(/uint8_t\s+(\w+)_map\[\]\s*=\s*\{([^}]*)\};/g)]
   const descriptors = [...code.matchAll(/lv_img_dsc_t\s+(\w+)\s*=\s*\{([^}]*)\};/g)]
   for (const symbols of [maps, descriptors]) {
@@ -52,22 +63,32 @@ function extractFrames(text, ids) {
 
   return ids.map((id, i) => {
     const descriptor = descriptors[i][2].replace(/\s/g, '')
-    if (descriptor !== '.header.cf=LV_IMG_CF_INDEXED_1BIT,.header.always_zero=0,.header.reserved=0,' +
-        `.header.w=140,.header.h=68,.data_size=1232,.data=${id}_map,`) {
+    const header = nativePortrait ? '' : '.header.always_zero=0,.header.reserved=0,'
+    const dataSize = nativePortrait ? `sizeof(${id}_map)` : pixelCount + 8
+    if (descriptor !== `.header.cf=LV_IMG_CF_INDEXED_1BIT,${header}` +
+        `.header.w=${width},.header.h=${height},.data_size=${dataSize},.data=${id}_map,`) {
       throw new Error(`${id}: invalid LVGL descriptor`)
     }
     // Only the non-inverted palette and unrotated bitmap are bundled.
-    const branches = maps[i][2].trim().match(
-      /^#if CONFIG_SHARP_MIP_WIDGET_INVERTED[^#]*#else([^#]*)#endif\s*#ifdef CONFIG_SHARP_MIP_ROTATE_180[^#]*#else([^#]*)#endif$/
-    )
-    if (!branches || bytes(branches[1], id).toString('hex') !== '000000ffffffffff') {
-      throw new Error(`${id}: unexpected palette or preprocessor branches`)
+    const map = maps[i][2].trim()
+    let pixels
+    if (nativePortrait) {
+      if (!map.startsWith('BONGO_PALETTE,')) throw new Error(`${id}: missing Bongo Cat palette`)
+      pixels = bytes(map.slice('BONGO_PALETTE,'.length), id)
+    } else {
+      const branches = map.match(
+        /^#if CONFIG_SHARP_MIP_WIDGET_INVERTED[^#]*#else([^#]*)#endif\s*#ifdef CONFIG_SHARP_MIP_ROTATE_180[^#]*#else([^#]*)#endif$/
+      )
+      if (!branches || bytes(branches[1], id).toString('hex') !== '000000ffffffffff') {
+        throw new Error(`${id}: unexpected palette or preprocessor branches`)
+      }
+      pixels = bytes(branches[2], id)
     }
-    const pixels = bytes(branches[2], id)
-    if (pixels.length !== 1224) throw new Error(`${id}: expected 1224 pixel bytes`)
+    if (pixels.length !== pixelCount) throw new Error(`${id}: expected ${pixelCount} pixel bytes`)
     return {
-      id, width: 140, height: 68, stride: 18, format: 'lv_img_cf_indexed_1bit_msb',
-      inkBit: 0, portraitRotate: '90ccw', sha256: sha256(pixels), dataBase64: pixels.toString('base64')
+      id, width, height, stride, format: 'lv_img_cf_indexed_1bit_msb',
+      inkBit: nativePortrait ? 1 : 0, portraitRotate: nativePortrait ? 'none' : '90ccw',
+      sha256: sha256(pixels), dataBase64: pixels.toString('base64')
     }
   })
 }
@@ -75,7 +96,7 @@ function extractFrames(text, ids) {
 const files = []
 const frames = []
 const headers = []
-for (const { file, ids, ...origin } of inventory) {
+for (const { file, ids, nativePortrait = false, ...origin } of inventory) {
   const path = `boards/shields/sharp_mip/widgets/${file}`
   const text = await readSource(path)
   const header = text.slice(0, text.indexOf('*/'))
@@ -85,14 +106,16 @@ for (const { file, ids, ...origin } of inventory) {
   }
   headers.push(header)
   files.push({ path, sha256: sha256(text), ...origin, frameIds: ids })
-  frames.push(...extractFrames(text, ids))
+  frames.push(...extractFrames(text, ids, nativePortrait))
 }
 
 const notices = await readSource('THIRD_PARTY_NOTICES.md')
-const license = notices.match(/```text\n(MIT License[\s\S]*?)\n```/)?.[1]
-if (!license || !notices.includes(upstream.pinnedRef)) throw new Error('Missing MIT notice')
-const copyright = headers[0].match(/Copyright .+/g).join('\n')
-const artworkLicense = `Sharp MIP artwork (art.c and art_urchin.c)
+const license = notices.match(/```text\n(MIT License\n\nCopyright \(c\) 2024 GPeye\n[\s\S]*?)\n```/)?.[1]
+if (!license || !notices.includes(upstream.pinnedRef) || !notices.includes('`widgets/bongo_cat_art.c` | `MIT`')) {
+  throw new Error('Missing Sharp MIP MIT notice')
+}
+const copyright = [...new Set(headers.flatMap(header => header.match(/Copyright .+/g) ?? []))].join('\n')
+const artworkLicense = `Sharp MIP artwork (art.c, art_urchin.c, and bongo_cat_art.c)
 ${copyright}
 SPDX-License-Identifier: MIT
 

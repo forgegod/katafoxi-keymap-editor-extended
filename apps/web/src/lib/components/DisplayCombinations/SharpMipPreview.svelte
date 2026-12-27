@@ -39,6 +39,7 @@
     hasRotationBaseline?: boolean
     durationMs?: number
     playing?: boolean
+    reducedMotion?: boolean
     compact?: boolean
     widthPx?: number
     heightPx?: number
@@ -55,6 +56,7 @@
     hasRotationBaseline = true,
     durationMs,
     playing = false,
+    reducedMotion = false,
     compact = false,
     widthPx = 68,
     heightPx = 160
@@ -62,8 +64,9 @@
 
   const previewKind = $derived(classifyDisplayPreview(preset))
   const frames = $derived(getSharpMipPresetPreviewFrames(preset))
+  const catStatus = $derived(role === 'central' && preset?.mode === 'reactive_wpm' && frames.length > 0)
   const totalFrames = $derived(frames.length || 1)
-  const animating = $derived(playing && totalFrames > 1)
+  const animating = $derived(playing && totalFrames > 1 && !(compact && catStatus))
   const notice = $derived.by(() => {
     if (!preset || frames.length) return null
     return !preset.license.cleared
@@ -71,6 +74,8 @@
       : 'Preview unavailable'
   })
   const intervalMs = $derived.by(() => {
+    // Sample all four poses at the firmware's fast typing cadence.
+    if (catStatus) return 150
     const candidate = durationMs ?? preset?.defaultDurationMs ?? DEFAULT_DISPLAY_DURATION_MS
     if (!Number.isFinite(candidate) || candidate <= 0) return DEFAULT_DISPLAY_DURATION_MS
     const perFrame = totalFrames > 1 ? candidate / totalFrames : candidate
@@ -100,6 +105,10 @@
   })
 
   $effect(() => {
+    if (reducedMotion || (compact && catStatus)) frameIndex = 0
+  })
+
+  $effect(() => {
     if (!animating) return
     const timer = window.setInterval(() => {
       frameIndex = (frameIndex + 1) % totalFrames
@@ -118,13 +127,22 @@
   ] as const
   // Matches boards/shields/sharp_mip/widgets/status.c (points[i].x = 2 + i * 7, y = 60 - v * 36 / range).
   const CENTRAL_WPM_POINTS = '2,60 9,60 16,60 23,60 30,60 37,42 44,56 51,31 58,24 65,60'
+  const BONGO_WPM_POINTS = '2,66 6,66 10,66 14,66 18,66 22,63 26,65 30,60 34,59 38,66'
+  const BONGO_WPM_BY_POSE: Record<string, number> = {
+    bongo_cat_idle: 0,
+    bongo_cat_left: 30,
+    bongo_cat_right: 40,
+    bongo_cat_fast: 60
+  }
   // Approximate LV_SYMBOL_SETTINGS gear shown for an unbonded BLE profile.
   const CENTRAL_SETTINGS_GEAR_PATH =
     'M57.6 1h2.8l.5 2c.5.1 1 .3 1.4.6l1.8-1 2 2-1 1.8c.3.4.5.9.6 1.4l2 .5v2.8l-2 .5c-.1.5-.3 1-.6 1.4l1 1.8-2 2-1.8-1c-.4.3-.9.5-1.4.6l-.5 2h-2.8l-.5-2c-.5-.1-1-.3-1.4-.6l-1.8 1-2-2 1-1.8c-.3-.4-.5-.9-.6-1.4l-2-.5V8.3l2-.5c.1-.5.3-1 .6-1.4l-1-1.8 2-2 1.8 1c.4-.3.9-.5 1.4-.6l.5-2z'
 
   const activeFrame = $derived(frameIndex % totalFrames)
   const activeFrameMeta = $derived(frames[activeFrame])
-  const decoded = $derived(activeFrameMeta && decodedFrame(activeFrameMeta, orientation))
+  const wpm = $derived(catStatus && animating && activeFrameMeta ? BONGO_WPM_BY_POSE[activeFrameMeta.id] ?? 0 : 0)
+  const decoded = $derived(activeFrameMeta && decodedFrame(activeFrameMeta, catStatus ? 'portrait' : orientation))
+  const centralTransform = $derived(orientation === 'landscape' ? 'translate(0, 68) rotate(-90)' : undefined)
   const ariaLabel = $derived.by(() => {
     const parts = [
       `${role === 'central' ? 'Central' : 'Peripheral'} display preview: ${displayLabel}`,
@@ -136,13 +154,26 @@
     if (firmwareRotationDeg !== undefined && hasRotationBaseline) {
       parts.push(`preview ${previewOrientation.toLowerCase()}`)
     }
-    if (totalFrames > 1) {
+    if (totalFrames > 1 && !catStatus) {
       parts.push(`frame ${activeFrame + 1} of ${totalFrames}`)
     }
     if (notice) parts.push(notice)
     return parts.join(', ')
   })
 </script>
+
+{#snippet bitmap(transform: string)}
+  {#if decoded}
+    <g {transform}>
+      <path
+        data-frame-asset={activeFrameMeta.id}
+        d={decoded.path}
+        fill="currentColor"
+        shape-rendering="crispEdges"
+      />
+    </g>
+  {/if}
+{/snippet}
 
 <div
   class="mip-preview"
@@ -169,15 +200,8 @@
         class:is-rotated-270={normalizedRotation === 270}
       >
         <svg class="mip-svg" {viewBox} aria-hidden="true">
-          {#if decoded}
-            <g transform={orientation === 'portrait' ? 'translate(0, 20)' : 'translate(0, 0)'}>
-              <path
-                data-frame-asset={activeFrameMeta.id}
-                d={decoded.path}
-                fill="currentColor"
-                shape-rendering="crispEdges"
-              />
-            </g>
+          {#if decoded && !catStatus}
+            {@render bitmap(orientation === 'portrait' ? 'translate(0, 20)' : 'translate(0, 0)')}
           {:else if notice}
             <text x={cx} y={cy - 4} font-size="9" text-anchor="middle">
               Preview
@@ -186,7 +210,7 @@
           {:else if role === 'central'}
             <g
               data-central-status="sharp_mip"
-              transform={orientation === 'landscape' ? 'translate(0, 68) rotate(-90)' : undefined}
+              transform={centralTransform}
             >
               <!-- Battery icon (util.c draw_battery) -->
               <rect x="0.5" y="2.5" width="28" height="11" fill="none" stroke="currentColor" stroke-width="1" />
@@ -198,18 +222,26 @@
               <circle cx="59" cy="9.7" r="2.2" fill="var(--mip-bg)" />
 
               <!-- WPM curve box (status.c draw_top) -->
-              <rect x="0.5" y="21.5" width="67" height="41" fill="none" stroke="currentColor" stroke-width="1" />
+              {#if catStatus}
+                {@render bitmap('translate(0, 18)')}
+              {:else}
+                <rect x="0.5" y="21.5" width="67" height="41" fill="none" stroke="currentColor" stroke-width="1" />
+              {/if}
               <polyline
                 data-wpm-curve="true"
-                points={CENTRAL_WPM_POINTS}
+                points={catStatus ? BONGO_WPM_POINTS : CENTRAL_WPM_POINTS}
                 fill="none"
                 stroke="currentColor"
                 stroke-width="1.2"
                 stroke-linejoin="round"
                 stroke-linecap="round"
               />
-              <rect x="57" y="52" width="8.5" height="8.5" fill="var(--mip-bg)" />
-              <text x="64" y="59" font-size="7.5" text-anchor="end">0</text>
+              {#if !catStatus}
+                <rect x="57" y="52" width="8.5" height="8.5" fill="var(--mip-bg)" />
+              {/if}
+              <text data-wpm-readout="true" x="64" y={catStatus ? 66 : 59} font-size={catStatus ? 11 : 7.5} text-anchor="end">
+                {wpm}
+              </text>
 
               <!-- Bluetooth profile selector [1-5] (status.c draw_middle) -->
               {#each CENTRAL_BT_PROFILES as profile (profile.num)}

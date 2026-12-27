@@ -612,4 +612,27 @@ describe('display-combinations web helpers', () => {
     expect(unavailableOnly.peripheralPreset).toBeNull()
     expect(unavailableOnly.centralPreset).toBeNull()
   })
+
+  it('stages and restores Bongo Cat alongside the existing peripheral configuration', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    const catLine = 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y'
+    const previousLines = ['CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y']
+    const staged = stageDisplayCombination(catalog, {
+      centralPresetId: 'central_bongo_cat', durationMs: 1200, previousLines
+    })
+    expect(staged.lines).toEqual([catLine])
+    expect(staged.diffLines).toEqual([{ kind: 'add', text: catLine }])
+    expect(staged.options).toEqual({})
+    for (const previews of [
+      resolveActiveDisplayPreviews(catalog, previousLines, staged),
+      resolveActiveDisplayPreviews(catalog, [...previousLines, catLine])
+    ]) {
+      expect(previews.centralPreset?.id).toBe('central_bongo_cat')
+      expect(previews.peripheralPreset?.id).toBe('static_balloon')
+    }
+    expect(resolveActiveDisplayPreviews(catalog, [catLine, '# CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT is not set'])
+      .centralPreset).toBeNull()
+    expect(() => stageDisplayCombination(catalog, { peripheralPresetId: 'slideshow_hammerbeam' }))
+      .toThrow(/unavailable/)
+  })
 })

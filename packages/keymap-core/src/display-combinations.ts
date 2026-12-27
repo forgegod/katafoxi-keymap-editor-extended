@@ -81,8 +81,8 @@ export interface DisplayPreset {
   supportsInvert: boolean
   reflashRequired: boolean
   requiresLvgl: number
-  sourceFork?: string
-  pinnedRef?: string
+  sourceFork?: string | null
+  pinnedRef?: string | null
   previewFrames?: string[]
   externalWestModule?: ExternalWestModule
   notes?: string
@@ -188,6 +188,8 @@ export interface EmitDisplayPresetKconfigOptions {
 export interface DisplayConfigPatch extends EmitDisplayPresetKconfigOptions {
   confPath: string
   presetId: string
+  /** Optional central preset when presetId selects the peripheral role. */
+  centralPresetId?: string
 }
 
 let sharpMipCatalog: DisplayCatalog | undefined
@@ -202,6 +204,32 @@ export function isDisplayPresetAvailable(preset: DisplayPreset): boolean {
 
 export function isCentralStyleAvailable(style: CentralStyle): boolean {
   return style.implemented !== false && style.license.cleared
+}
+
+export const SHARP_MIP_BONGO_CAT_PRESET_ID = 'central_bongo_cat'
+const SHARP_MIP_CENTRAL_RUNTIME_SWITCH = 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH'
+export const BONGO_CAT_STYLE_REQUIREMENT =
+  `Bongo Cat requires the Default central style or ${SHARP_MIP_CENTRAL_RUNTIME_SWITCH}=y.`
+
+export function findIncompatibleCentralStyleForBongoCat(
+  catalog: DisplayCatalog,
+  conf: string | readonly string[]
+): CentralStyle | null {
+  const lines = typeof conf === 'string' ? conf.split(/\r\n?|\n/) : conf
+  const enabled = new Set<string>()
+  for (const line of lines) {
+    const assignment = /^\s*(CONFIG_[A-Z0-9_]+)\s*=\s*([yn])\s*(?:#.*)?$/.exec(line)
+    if (assignment) {
+      const [, symbol, value] = assignment
+      if (value === 'y') enabled.add(symbol)
+      else enabled.delete(symbol)
+    } else {
+      const unset = /^\s*#\s*(CONFIG_[A-Z0-9_]+)\s+is not set\s*$/.exec(line)
+      if (unset) enabled.delete(unset[1])
+    }
+  }
+  if (enabled.has(SHARP_MIP_CENTRAL_RUNTIME_SWITCH)) return null
+  return catalog.centralStyles?.find(style => style.id !== 'default' && enabled.has(style.kconfigSymbol)) ?? null
 }
 
 export function isCentralAddonAvailable(addon: CentralAddon): boolean {
@@ -246,15 +274,17 @@ export function decodePreviewFramePath(
   orientation: DisplayOrientation
 ): { width: number; height: number; path: string } {
   const bytes = Uint8Array.from(atob(frame.dataBase64), char => char.charCodeAt(0))
-  const portrait = orientation === 'portrait'
-  const width = portrait ? frame.height : frame.width
-  const height = portrait ? frame.width : frame.height
+  const turnCounterclockwise = orientation === 'portrait' && frame.portraitRotate === '90ccw'
+  const turnClockwise = orientation === 'landscape' && frame.portraitRotate === 'none'
+  const turned = turnCounterclockwise || turnClockwise
+  const width = turned ? frame.height : frame.width
+  const height = turned ? frame.width : frame.height
   const runs: string[] = []
 
-  // Scan output rows, reversing the portrait turn to read MSB-first source pixels.
+  // Map each output pixel back to the source before reading its MSB-first bit.
   function isInk(col: number, row: number): boolean {
-    const x = portrait ? frame.width - 1 - row : col
-    const y = portrait ? col : row
+    const x = turnCounterclockwise ? frame.width - 1 - row : turnClockwise ? row : col
+    const y = turnClockwise ? frame.height - 1 - col : turnCounterclockwise ? col : row
     const byte = bytes[y * frame.stride + (x >> 3)]
     return ((byte >> (7 - (x & 7))) & 1) === frame.inkBit
   }
@@ -919,14 +949,14 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
         errors.push(`${prefix}.requiresLvgl must be a positive integer`)
       }
 
-      if (rawPreset.sourceFork !== undefined) {
+      if (rawPreset.sourceFork !== undefined && rawPreset.sourceFork !== null) {
         if (!isNonEmptyString(rawPreset.sourceFork)) {
           errors.push(`${prefix}.sourceFork must be a non-empty string when present`)
         } else if (containsRuntimeUrl(rawPreset.sourceFork)) {
           errors.push(`${prefix}.sourceFork must not be a runtime URL`)
         }
       }
-      if (rawPreset.pinnedRef !== undefined) {
+      if (rawPreset.pinnedRef !== undefined && rawPreset.pinnedRef !== null) {
         if (!isNonEmptyString(rawPreset.pinnedRef)) {
           errors.push(`${prefix}.pinnedRef must be a non-empty string when present`)
         } else if (containsRuntimeUrl(rawPreset.pinnedRef)) {
@@ -968,11 +998,16 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
         if (typeof lic.cleared !== 'boolean') {
           errors.push(`${prefix}.license.cleared must be a boolean`)
         }
+        if (lic.noticePath !== undefined &&
+            (typeof lic.noticePath !== 'string' || !isSafeRelativeAssetPath(lic.noticePath))) {
+          errors.push(`${prefix}.license.noticePath must be a safe relative path`)
+        }
         if (isNonEmptyString(lic.code) && isNonEmptyString(lic.artwork) && typeof lic.cleared === 'boolean') {
           license = {
             code: lic.code,
             artwork: lic.artwork,
-            cleared: lic.cleared
+            cleared: lic.cleared,
+            ...(typeof lic.noticePath === 'string' ? { noticePath: lic.noticePath } : {})
           }
         }
       }
@@ -999,10 +1034,10 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
           preset.flashWarning = rawPreset.flashWarning as boolean
         }
         if (rawPreset.sourceFork !== undefined) {
-          preset.sourceFork = rawPreset.sourceFork as string
+          preset.sourceFork = rawPreset.sourceFork as string | null
         }
         if (rawPreset.pinnedRef !== undefined) {
-          preset.pinnedRef = rawPreset.pinnedRef as string
+          preset.pinnedRef = rawPreset.pinnedRef as string | null
         }
         if (previewFrames !== undefined) {
           preset.previewFrames = previewFrames
@@ -1147,7 +1182,7 @@ export function matchDisplayCatalog(
 
 /**
  * Emit deterministic, sorted `CONFIG_*` lines for a display preset selection.
- * Throws on unknown presets, unsupported options, or invalid durations.
+ * Throws on unavailable presets, unsupported options, or invalid durations.
  */
 export function emitDisplayPresetKconfig(
   catalog: DisplayCatalog,
@@ -1157,6 +1192,9 @@ export function emitDisplayPresetKconfig(
   const preset = catalog.presets.find(entry => entry.id === presetId)
   if (!preset) {
     throw new Error(`Unknown display preset "${presetId}".`)
+  }
+  if (!isDisplayPresetAvailable(preset)) {
+    throw new Error(`Display preset "${presetId}" is unavailable.`)
   }
 
   const invertedSymbol = catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL

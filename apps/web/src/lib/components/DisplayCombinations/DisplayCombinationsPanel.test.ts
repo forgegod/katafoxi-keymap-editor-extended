@@ -184,6 +184,9 @@ function stubMatchMedia(reducedMotion: boolean) {
       dispatchEvent: () => false
     }))
   )
+  return (matches: boolean) => {
+    for (const listener of listeners) listener({ matches } as MediaQueryListEvent)
+  }
 }
 
 function findButton(label: string): HTMLButtonElement {
@@ -979,7 +982,122 @@ describe('DisplayCombinationsPanel', () => {
     expectFrame(preview, 'corro02', 12)
   })
 
-  it.each(['slideshow_hammerbeam', 'central_bongo_cat', 'urchin-wave'])(
+  it('selects and stages Bongo Cat, renders each central pose and honors reduced motion', () => {
+    const changeMotion = stubMatchMedia(true)
+    const onStage = vi.fn()
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog: getSharpMipDisplayCatalog(),
+        declared: makeDeclared({ width_px: 160, height_px: 68 }),
+        source: 'github', open: true, onStage
+      }
+    })
+    flushSync()
+    clickPreset('Bongo Cat (WPM Reactive)')
+    const hammerbeam = [...modalRoot.querySelectorAll<HTMLButtonElement>('.display-preset-card')]
+      .find(card => card.querySelector('.display-preset-title')?.textContent === 'Hammerbeam Slideshow (30 images)')
+    expect(hammerbeam?.disabled).toBe(true)
+
+    const preview = modalRoot.querySelector<HTMLElement>('.mip-preview[data-role="central"]')!
+    const bitmap = preview.querySelector('[data-frame-asset]')!
+    expect(preview.dataset.previewSource).toBe('extracted')
+    expect(preview.dataset.frameCount).toBe('4')
+    expect(preview.dataset.playing).toBe('false')
+    expect(bitmap.parentElement?.getAttribute('transform')).toBe('translate(0, 18)')
+    expect(preview.querySelectorAll('[data-bt-profile]')).toHaveLength(5)
+    expect(preview.querySelector('a')?.getAttribute('href')).toBe('/licenses/sharp-mip-artwork-LICENSE.txt')
+
+    const ariaLabel = preview.getAttribute('aria-label')
+    expect(ariaLabel).not.toContain('frame 1 of 4')
+
+    function expectPose(id: string, wpm: number) {
+      expect(bitmap.getAttribute('data-frame-asset')).toBe(id)
+      expect(bitmap.getAttribute('d')).toBe(decodePreviewFramePath(getSharpMipPreviewFrame(id)!, 'portrait').path)
+      expect(preview.querySelector('[data-wpm-readout]')?.textContent?.trim()).toBe(String(wpm))
+      expect(preview.getAttribute('aria-label')).toBe(ariaLabel)
+    }
+
+    advance(1500)
+    expectPose('bongo_cat_idle', 0)
+    findButton('Play preview').click()
+    flushSync()
+    for (const [id, wpm] of [
+      ['bongo_cat_left', 30], ['bongo_cat_right', 40], ['bongo_cat_fast', 60]
+    ] as const) {
+      advance(150)
+      expectPose(id, wpm)
+    }
+    findButton('Pause preview').click()
+    flushSync()
+    advance(1500)
+    expectPose('bongo_cat_fast', 0)
+    changeMotion(false)
+    flushSync()
+    changeMotion(true)
+    flushSync()
+    expectPose('bongo_cat_idle', 0)
+    expect(preview.dataset.playing).toBe('false')
+
+    findButton('Stage display config').click()
+    expect(onStage).toHaveBeenCalledWith(expect.objectContaining({
+      centralPresetId: 'central_bongo_cat',
+      lines: expect.arrayContaining(['CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y'])
+    }))
+  })
+
+  it('keeps the compact Bongo Cat idle even when playback is enabled', () => {
+    const preset = getSharpMipDisplayCatalog().presets.find(entry => entry.id === 'central_bongo_cat')!
+    view = mount(SharpMipPreview, { target, props: { role: 'central', preset, compact: true, playing: true } })
+    flushSync()
+    const preview = target.querySelector<HTMLElement>('.mip-preview')!
+    const bitmap = preview.querySelector('[data-frame-asset]')!
+    expect(preview.dataset.playing).toBe('false')
+    expect(bitmap.getAttribute('data-frame-asset')).toBe('bongo_cat_idle')
+    advance(1500)
+    expect(bitmap.getAttribute('data-frame-asset')).toBe('bongo_cat_idle')
+  })
+
+  it('blocks Bongo Cat selection and staging under Strata until runtime switching is enabled', () => {
+    const conf = writable<string[]>([])
+    const confLines = fromStore(conf)
+    const onStage = vi.fn()
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog: getSharpMipDisplayCatalog(),
+        declared: makeDeclared({ width_px: 160, height_px: 68 }),
+        get currentKconfigLines() { return confLines.current },
+        source: 'github', open: true, onStage
+      }
+    })
+    flushSync()
+    clickPreset('Bongo Cat (WPM Reactive)')
+    const stage = findButton('Stage display config')
+    expect(stage.disabled).toBe(false)
+
+    conf.set(['CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=y'])
+    flushSync()
+    const card = [...modalRoot.querySelectorAll<HTMLButtonElement>('.display-preset-card')]
+      .find(button => button.querySelector('.display-preset-title')?.textContent === 'Bongo Cat (WPM Reactive)')!
+    expect(card.disabled).toBe(true)
+    const note = document.getElementById(card.getAttribute('aria-describedby')!)
+    expect(note?.textContent).toContain(
+      'Strata is active. Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
+    )
+    expect(stage.disabled).toBe(true)
+    stage.click()
+    expect(onStage).not.toHaveBeenCalled()
+
+    conf.update(lines => [...lines, 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y'])
+    flushSync()
+    expect(card.disabled).toBe(false)
+    expect(stage.disabled).toBe(false)
+    stage.click()
+    expect(onStage).toHaveBeenCalledWith(expect.objectContaining({ centralPresetId: 'central_bongo_cat' }))
+  })
+
+  it.each(['slideshow_hammerbeam', 'urchin-wave'])(
     'shows a static notice for %s without starting playback', id => {
       const catalog = id === 'urchin-wave' ? makeCatalog() : getSharpMipDisplayCatalog()
       const preset = catalog.presets.find(entry => entry.id === id)!

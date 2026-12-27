@@ -1,4 +1,4 @@
-import { parseKeymap, validateKeymapJson, HOST_KEYMAP_SNAPSHOT_PATH } from '@keymap-editor/keymap-core'
+import { parseKeymap, validateKeymapJson, HOST_KEYMAP_SNAPSHOT_PATH, type DisplayConfigPatch } from '@keymap-editor/keymap-core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiRequestOptions } from './api.js'
 import * as api from './api.js'
@@ -663,7 +663,7 @@ describe('commitChanges', () => {
     } as Awaited<ReturnType<typeof auth.createInstallationToken>>)
   })
 
-  const commitDisplay = (displayConfig: { confPath: string; presetId: string; inverted?: boolean }) =>
+  const commitDisplay = (displayConfig: DisplayConfigPatch) =>
     commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, EDITED_KEYMAP, null, null, CURRENT_COMMIT_SHA, { displayConfig })
 
   it.each([
@@ -714,6 +714,71 @@ describe('commitChanges', () => {
     expect(treeBlobs(request).tree?.at(-1)?.content).toBe(
       '# keep\r\nCONFIG_OTHER=y\r\nCONFIG_SHARP_MIP_WIDGET_INVERTED=y # polarity\r\n# CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y\r\nCONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y\r\n'
     )
+  })
+
+  it('enables Bongo Cat in the companion file and preserves the peripheral choice', async () => {
+    const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main') })
+    await commitDisplay({ confPath, presetId: 'central_bongo_cat' })
+    expect(treeBlobs(request).tree?.at(-1)).toMatchObject({
+      path: confPath,
+      content: displayFiles[confPath] + 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\r\n'
+    })
+  })
+
+  it('applies Bongo Cat and the peripheral selection in the same companion file', async () => {
+    const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main') })
+    await commitDisplay({ confPath, presetId: 'anim_urchin_loop', centralPresetId: 'central_bongo_cat', durationMs: 1200 })
+    expect(treeBlobs(request).tree?.at(-1)).toMatchObject({
+      path: confPath,
+      content: [
+        '# keep',
+        'CONFIG_OTHER=y',
+        'CONFIG_SHARP_MIP_WIDGET_INVERTED=n # polarity',
+        '# CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y',
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP=y',
+        'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y',
+        'CONFIG_SHARP_MIP_ART_DURATION_MS=1200',
+        ''
+      ].join('\r\n')
+    })
+  })
+
+  it.each([
+    { presetId: 'central_bongo_cat' },
+    { presetId: 'anim_urchin_loop', centralPresetId: 'central_bongo_cat' }
+  ])('rejects Bongo Cat before any write when Strata is active %o', async patch => {
+    const request = mockGithub({
+      ...displayFiles,
+      ...gitCommitEndpoints('main'),
+      [confPath]: displayFiles[confPath] + 'CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=y\r\n'
+    })
+    await expect(commitDisplay({ confPath, ...patch })).rejects.toThrow(
+      'Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
+    )
+    expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
+  })
+
+  it('applies Bongo Cat under Strata when runtime switching is enabled', async () => {
+    const conf = displayFiles[confPath] +
+      'CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=y\r\nCONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y\r\n'
+    const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main'), [confPath]: conf })
+    await commitDisplay({ confPath, presetId: 'central_bongo_cat' })
+    expect(treeBlobs(request).tree?.at(-1)).toMatchObject({
+      path: confPath,
+      content: conf + 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\r\n'
+    })
+  })
+
+  it('rejects Bongo Cat when the selected layout declares only a peripheral slot', async () => {
+    const request = mockGithub({
+      ...displayFiles,
+      'config/info.json': { ...INFO, x_displays: { LAYOUT: [{
+        driver: 'sharp_mip', role: 'peripheral', width_px: 160, height_px: 68,
+        orientation: 'portrait', rotation_deg: 0, x: 1, y: 1, w: 1, h: 2
+      }] } }
+    })
+    await expect(commitDisplay({ confPath, presetId: 'central_bongo_cat' })).rejects.toThrow(/declared slots/)
+    expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
   })
 
   it('keeps the existing commit path untouched without a staged patch', async () => {

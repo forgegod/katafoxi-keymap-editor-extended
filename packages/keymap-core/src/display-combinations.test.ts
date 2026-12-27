@@ -13,6 +13,7 @@ import {
   getSharpMipPresetPreviewFrames,
   getSharpMipPreviewFrame,
   emitDisplayPresetKconfig,
+  findIncompatibleCentralStyleForBongoCat,
   getSharpMipDisplayCatalog,
   isCentralAddonAvailable,
   isCentralAddonCompatible,
@@ -33,11 +34,7 @@ describe('Sharp MiP catalog', () => {
     expect(getSharpMipDisplayCatalog()).toBe(catalog)
     expect(catalog).not.toHaveProperty('x_displays_layouts')
     expect(catalog.presets.filter(isDisplayPresetAvailable).map(p => p.id)).toEqual([
-      'random_boot_balloon_mountain', 'static_mountain', 'static_balloon', 'anim_urchin_loop'
-    ])
-    expect(catalog.presets.slice(4)).toMatchObject([
-      { implemented: false, license: { cleared: false } },
-      { implemented: false, license: { cleared: false } }
+      'random_boot_balloon_mountain', 'static_mountain', 'static_balloon', 'anim_urchin_loop', 'central_bongo_cat'
     ])
   })
 
@@ -77,7 +74,7 @@ describe('Sharp MiP central catalog', () => {
   const telemetry = catalog.centralAddons![2]!
   const rgbOverlay = catalog.centralAddons!.find(addon => addon.id === 'rgb_control_overlay')!
 
-  it('validates all bundled styles and add-ons and keeps Bongo Cat disabled', () => {
+  it('validates bundled styles and add-ons and keeps Hammerbeam disabled', () => {
     expect(catalog.schemaVersion).toBe(1)
     expect(catalog.centralStyles).toEqual(sharpMipPresets.centralStyles)
     expect(catalog.centralAddons).toEqual(sharpMipPresets.centralAddons)
@@ -125,8 +122,20 @@ describe('Sharp MiP central catalog', () => {
       license: 'MIT'
     })
     const bongoCat = catalog.presets.find(preset => preset.id === 'central_bongo_cat')!
-    expect(bongoCat).toMatchObject({ implemented: false, license: { cleared: false } })
-    expect(isDisplayPresetAvailable(bongoCat)).toBe(false)
+    expect(bongoCat).toMatchObject({
+      implemented: true, frameCount: 4, estimatedFlashBytes: 1472,
+      sourceFork: null, pinnedRef: null,
+      license: {
+        code: 'MIT',
+        artwork: 'MIT (original 68×40 pixel art by keebart-zmk-config Contributors)',
+        noticePath: 'THIRD_PARTY_NOTICES.md',
+        cleared: true
+      }
+    })
+    expect(isDisplayPresetAvailable(bongoCat)).toBe(true)
+    const hammerbeam = catalog.presets.find(preset => preset.id === 'slideshow_hammerbeam')!
+    expect(hammerbeam).toMatchObject({ implemented: false, license: { cleared: false } })
+    expect(isDisplayPresetAvailable(hammerbeam)).toBe(false)
   })
 
   it('limits the RGB control overlay to the six implemented central styles', () => {
@@ -473,9 +482,40 @@ describe('Sharp MiP central catalog', () => {
   )
 })
 
+describe('findIncompatibleCentralStyleForBongoCat', () => {
+  const catalog = getSharpMipDisplayCatalog()
+  const strata = 'CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA'
+  const runtime = 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH'
+
+  it.each([
+    [],
+    ['CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y'],
+    [`${strata}=y`, `${runtime} = y # allow Default at runtime`],
+    [`${strata}=y`, `${strata}=n # disable Strata`],
+    [`${strata}=y`, `# ${strata} is not set`],
+    [`# ${strata}=y`]
+  ].map(lines => ({ lines })))('allows Bongo Cat with $lines', ({ lines }) => {
+    expect(findIncompatibleCentralStyleForBongoCat(catalog, lines)).toBeNull()
+  })
+
+  it.each([
+    [`${strata} = y # enable Strata`],
+    [`${strata}=y`, `${runtime}=y`, `${runtime}=n`],
+    [`${strata}=y`, `${runtime}=y`, `# ${runtime} is not set`],
+    [`${strata}=y`, `# ${runtime}=y`],
+    [`${strata}=n`, `${strata}=y`]
+  ].map(lines => ({ lines })))('identifies active Strata without runtime switching in $lines', ({ lines }) => {
+    expect(findIncompatibleCentralStyleForBongoCat(catalog, lines.join('\r\n'))).toMatchObject({
+      kconfigSymbol: strata,
+      label: 'Strata'
+    })
+  })
+})
+
 describe('Sharp MIP preview artwork', () => {
   const urchin = Array.from({ length: 12 }, (_, i) => `corro${String(i + 1).padStart(2, '0')}`)
-  const ids = ['balloon', 'mountain', ...urchin]
+  const bongo = ['bongo_cat_idle', 'bongo_cat_left', 'bongo_cat_right', 'bongo_cat_fast']
+  const ids = ['balloon', 'mountain', ...urchin, ...bongo]
   const catalog = getSharpMipDisplayCatalog()
 
   it('ships the same MIT notice with the artwork and the web app', () => {
@@ -483,12 +523,13 @@ describe('Sharp MIP preview artwork', () => {
     const published = readFileSync(new URL('../../../apps/web/public/licenses/sharp-mip-artwork-LICENSE.txt', import.meta.url))
     expect(published).toEqual(notice)
     expect(notice.toString()).toContain('Permission is hereby granted')
+    expect(notice.toString()).toContain('Copyright (c) 2026 keebart-zmk-config Contributors')
   })
 
   it('bundles only reviewed frames with verifiable source and bitmap hashes', () => {
     expect(artwork).toMatchObject({
       sourceRepo: 'forgegod/keebart-zmk-config',
-      sourceCommit: 'bea2b8fc2b05ce69a01dcd34aa5df9fd9413a256',
+      sourceCommit: '8907b7e509443edf39735c7bfb71998fde82e93a',
       spdx: 'MIT',
       files: [
         {
@@ -502,22 +543,28 @@ describe('Sharp MIP preview artwork', () => {
           sourceFork: 'forgegod/GPeye-urchin-peripheral-animation',
           pinnedRef: '8b79464acfa8bb4c668e53049ad28b57889f2fe1',
           frameIds: urchin
+        },
+        {
+          path: 'boards/shields/sharp_mip/widgets/bongo_cat_art.c',
+          sha256: '2e2b73c59780bf0dd363abf17e17bed63df9f8be7b1f63966359a1e2d692f44a',
+          frameIds: bongo
         }
       ]
     })
     expect(artwork.frames.map(frame => frame.id)).toEqual(ids)
     const hashes = artwork.frames.map(({ id, sha256 }) => `${id}:${sha256}`).sort().join('\n')
     expect(createHash('sha256').update(hashes).digest('hex'))
-      .toBe('d1c8ed9ceacf0b285ec6b7ed36285b8c7b2d008e1a3807e37790aa969a2d62cd')
+      .toBe('f9efa2d722ddcaef075a30e288504e3b5bcc2815af3ee2cb06f8792e170df5cd')
     expect(JSON.stringify(artwork)).not.toMatch(/(?:https?|file|data|blob):/i)
     for (const id of ids) {
       const frame = getSharpMipPreviewFrame(id)!
-      expect(frame).toMatchObject({
-        id, width: 140, height: 68, stride: 18, format: 'lv_img_cf_indexed_1bit_msb',
-        inkBit: 0, portraitRotate: '90ccw'
-      })
+      const cat = bongo.includes(id)
+      expect(frame).toMatchObject({ id, format: 'lv_img_cf_indexed_1bit_msb' })
+      expect(frame).toMatchObject(cat
+        ? { width: 68, height: 40, stride: 9, inkBit: 1, portraitRotate: 'none' }
+        : { width: 140, height: 68, stride: 18, inkBit: 0, portraitRotate: '90ccw' })
       const bytes = Buffer.from(frame.dataBase64, 'base64')
-      expect(bytes).toHaveLength(1224)
+      expect(bytes).toHaveLength(cat ? 360 : 1224)
       expect(createHash('sha256').update(bytes).digest('hex')).toBe(frame.sha256)
     }
     expect(getSharpMipPreviewFrame('corro13')).toBeNull()
@@ -532,7 +579,7 @@ describe('Sharp MIP preview artwork', () => {
       static_balloon: ['balloon'],
       anim_urchin_loop: urchin,
       slideshow_hammerbeam: [],
-      central_bongo_cat: []
+      central_bongo_cat: bongo
     })
     const preset = catalog.presets[0]
     for (const input of [
@@ -546,13 +593,20 @@ describe('Sharp MIP preview artwork', () => {
     for (const frame of artwork.frames) {
       const { width, height, path } = decodePreviewFramePath(frame, orientation)
       const portrait = orientation === 'portrait'
-      expect([width, height]).toEqual(portrait ? [68, 140] : [140, 68])
+      const cat = bongo.includes(frame.id)
+      expect([width, height]).toEqual(cat
+        ? (portrait ? [68, 40] : [40, 68])
+        : (portrait ? [68, 140] : [140, 68]))
       const expected = new Uint8Array(width * height)
       const bytes = Buffer.from(frame.dataBase64, 'base64')
-      for (let y = 0; y < 68; y++) {
-        for (let x = 0; x < 140; x++) {
-          const index = portrait ? (139 - x) * width + y : y * width + x
-          if (!(bytes[y * 18 + Math.floor(x / 8)] & (128 >> (x % 8)))) expected[index] = 1
+      for (let y = 0; y < frame.height; y++) {
+        for (let x = 0; x < frame.width; x++) {
+          const bit = Boolean(bytes[y * frame.stride + Math.floor(x / 8)] & (128 >> (x % 8)))
+          if (bit !== cat) continue
+          const index = cat
+            ? (portrait ? y * width + x : x * width + 39 - y)
+            : (portrait ? (139 - x) * width + y : y * width + x)
+          expected[index] = 1
         }
       }
       const rendered = new Uint8Array(width * height)
@@ -915,6 +969,17 @@ describe('matchDisplayCatalog', () => {
 })
 
 describe('emitDisplayPresetKconfig', () => {
+  it('emits the central Bongo Cat toggle and keeps Hammerbeam fail-closed', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    expect(emitDisplayPresetKconfig(catalog, 'central_bongo_cat', { inverted: true })).toEqual([
+      'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=y'
+    ])
+    expect(() => emitDisplayPresetKconfig(catalog, 'central_bongo_cat', { durationMs: 1200 }))
+      .toThrow(/does not support durationMs/)
+    expect(() => emitDisplayPresetKconfig(catalog, 'slideshow_hammerbeam')).toThrow(/unavailable/)
+  })
+
   it('emits deterministic sorted lines for random_boot with invert and rotate180', () => {
     const lines = emitDisplayPresetKconfig(validCatalog(), 'boot-random', {
       inverted: true,

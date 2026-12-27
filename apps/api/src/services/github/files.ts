@@ -1,7 +1,10 @@
 import path from 'node:path'
 import {
+  BONGO_CAT_STYLE_REQUIREMENT,
   buildKeymapCode,
+  findIncompatibleCentralStyleForBongoCat,
   getSharpMipDisplayCatalog,
+  SHARP_MIP_BONGO_CAT_PRESET_ID,
   encodeHostKeymapSnapshot,
   HOST_KEYMAP_SNAPSHOT_PATH,
   isRepositoryKeymapPath,
@@ -597,17 +600,22 @@ export async function commitChanges(
       throw new RepositorySelectionError('Display support and a matching companion .conf are required')
     }
     const catalog = getSharpMipDisplayCatalog()
-    const preset = catalog.presets.find(p => p.id === patch.presetId)!
+    const presets = catalog.presets.filter(p => p.id === patch.presetId || p.id === patch.centralPresetId)
+    if (presets.some(preset => preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID) &&
+        findIncompatibleCentralStyleForBongoCat(catalog, confText)) {
+      throw new RepositorySelectionError(BONGO_CAT_STYLE_REQUIREMENT)
+    }
+    const primaryPreset = presets.find(p => p.id === patch.presetId)!
     const slots = displayConfig.slots ? Object.values(displayConfig.slots) : []
-    if (slots.length && (!slots.some(slot => slot.role === preset.role) ||
+    if (slots.length && (presets.some(preset => !slots.some(slot => slot.role === preset.role)) ||
         slots.some(slot => slot.width_px !== catalog.capability.width_px || slot.height_px !== catalog.capability.height_px ||
           slot.orientation !== catalog.capability.orientation || !catalog.capability.rotation_supported.includes(slot.rotation_deg)))) {
       throw new RepositorySelectionError('Display preset does not match the declared slots')
     }
     const result = applyKconfigDisplayPatch(confText, {
-      enablePresetSymbol: preset.kconfigSymbol,
+      enablePresetSymbols: presets.map(preset => preset.kconfigSymbol),
       inverted: patch.inverted, rotate180: patch.rotate180,
-      durationMs: patch.durationMs ?? preset.defaultDurationMs
+      durationMs: patch.durationMs ?? primaryPreset.defaultDurationMs
     })
     if (result.changed) {
       const { mode } = inventory.entries.get(displayConfig.confPath)!

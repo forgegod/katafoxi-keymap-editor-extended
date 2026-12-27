@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { DEFAULT_INVERTED_SYMBOL, DEFAULT_ROTATE_180_SYMBOL, isDisplayPresetAvailable } from '@keymap-editor/keymap-core'
+  import {
+    BONGO_CAT_STYLE_REQUIREMENT,
+    DEFAULT_INVERTED_SYMBOL,
+    DEFAULT_ROTATE_180_SYMBOL,
+    findIncompatibleCentralStyleForBongoCat,
+    isDisplayPresetAvailable,
+    SHARP_MIP_BONGO_CAT_PRESET_ID
+  } from '@keymap-editor/keymap-core'
   import {
     DEFAULT_CENTRAL_STYLE_SELECTION,
     DEFAULT_DISPLAY_DURATION_MS,
@@ -122,7 +129,9 @@
     onStage,
     onClose
   }: Props = $props()
-  const rgbOverlayNoteId = $props.id()
+  const panelId = $props.id()
+  const rgbOverlayNoteId = `${panelId}-rgb-overlay`
+  const bongoCatNoteId = `${panelId}-bongo-cat-style`
 
   let isOpen = $state(false)
   let activeFilter = $state<DisplayFilterTab>('all')
@@ -175,6 +184,12 @@
     match.eligible ? filterDisplayPresets(match.compatiblePresets, activeFilter) : []
   )
   const pairedFiltered = $derived(pairPresetsByRole(filteredPresets))
+  const bongoCatConflict = $derived(
+    catalog && match.compatiblePresets.some(preset => preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID)
+      ? findIncompatibleCentralStyleForBongoCat(catalog, currentKconfigLines)
+      : null
+  )
+  const blockedCentralSelection = $derived(bongoCatConflict !== null && centralPresetId === SHARP_MIP_BONGO_CAT_PRESET_ID)
 
   const selectedCentral = $derived(
     centralPresetId
@@ -254,7 +269,7 @@
   )
 
   const previewConfig = $derived.by((): StagedDisplayConfig | null => {
-    if (!catalog || !match.eligible || selectedList.length === 0) return null
+    if (!catalog || !match.eligible || blockedCentralSelection || selectedList.length === 0) return null
     try {
       return stageDisplayCombination(catalog, {
         centralPresetId: selectedCentral?.id ?? null,
@@ -320,7 +335,7 @@
     !sandbox && !previewOnly && !stageBlocker && !saving && match.eligible && previewConfig !== null && !durationInputInvalid
   )
   const confExport = $derived(
-    durationInputInvalid || centralPreview?.error ? null : buildDisplayConfExport(diffLines, {
+    blockedCentralSelection || durationInputInvalid || centralPreview?.error ? null : buildDisplayConfExport(diffLines, {
       peripheral: selectedPeripheral?.label,
       central: selectedCentral?.label ??
         (centralPreview?.config || configuredCentralDiff.length || centralControlsDiff.length
@@ -429,7 +444,7 @@
   }
 
   function selectPreset(preset: DisplayPreset) {
-    if (!isDisplayPresetAvailable(preset)) return
+    if (!isDisplayPresetAvailable(preset) || (preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID && bongoCatConflict)) return
     if (preset.role === 'central') {
       centralStyleSelection = DEFAULT_CENTRAL_STYLE_SELECTION
       centralPresetId = preset.id
@@ -731,11 +746,13 @@
                   <div class="display-empty-note">No central presets match this filter.</div>
                 {:else}
                     {#each pairedFiltered.central as preset (preset.id)}
+                      {@const blocked = preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID && bongoCatConflict !== null}
                       <button
                         type="button"
                         class="display-preset-card"
                         aria-pressed={centralPresetId === preset.id}
-                        disabled={!isDisplayPresetAvailable(preset)}
+                        disabled={blocked || !isDisplayPresetAvailable(preset)}
+                        aria-describedby={blocked ? bongoCatNoteId : undefined}
                         onclick={() => selectPreset(preset)}
                       >
                         <div class="display-preset-title-row">
@@ -760,6 +777,11 @@
                       </button>
                     {/each}
                 {/if}
+                  {#if bongoCatConflict}
+                    <p class="display-preset-meta" id={bongoCatNoteId}>
+                      {bongoCatConflict.label} is active. {BONGO_CAT_STYLE_REQUIREMENT}
+                    </p>
+                  {/if}
                 </div>
               </div>
 
@@ -831,6 +853,7 @@
                     {hasRotationBaseline}
                     durationMs={centralPreviewDurationMs}
                     {playing}
+                    {reducedMotion}
                   />
                 {/if}
                 <SharpMipPreview

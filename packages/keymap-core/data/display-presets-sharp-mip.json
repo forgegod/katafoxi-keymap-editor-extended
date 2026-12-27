@@ -173,23 +173,23 @@
       "label": "Bongo Cat (WPM Reactive)",
       "role": "central",
       "mode": "reactive_wpm",
-      "implemented": false,
+      "implemented": true,
+      "assets": ["bongo_cat_idle", "bongo_cat_left", "bongo_cat_right", "bongo_cat_fast"],
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT",
-      "frameCount": 7,
-      "estimatedFlashBytes": 2576,
-      "sourceFork": "forgegod/dsifry-nice-view-mod",
-      "pinnedRef": "5f328cce749b2760cb61dcac30db29432685af69",
+      "frameCount": 4,
+      "estimatedFlashBytes": 1472,
+      "sourceFork": null,
+      "pinnedRef": null,
       "supportsInvert": true,
       "reflashRequired": true,
       "requiresLvgl": 8,
       "license": {
         "code": "MIT",
-        "artwork": "non-commercial attribution (@StrayRogue, @DitzyFlama); rights retained, external reference only",
-        "noticePath": "LICENSES/BONGO_CAT_NOTICE.md",
-        "attribution": "@StrayRogue (original drawing, 2018), @DitzyFlama (bongo meme, 2018)",
-        "cleared": false
+        "artwork": "MIT (original 68×40 pixel art by keebart-zmk-config Contributors)",
+        "noticePath": "THIRD_PARTY_NOTICES.md",
+        "cleared": true
       },
-      "notes": "External reference only (zero bytes vendored). See LICENSES/BONGO_CAT_NOTICE.md for provenance and non-commercial attribution terms."
+      "notes": "Opt-in on the Default central style with ZMK_WPM. Four original frames in widgets/bongo_cat_art.c alternate taps and add double strikes at 60 WPM."
     }
   ],
   "centralStyles": [

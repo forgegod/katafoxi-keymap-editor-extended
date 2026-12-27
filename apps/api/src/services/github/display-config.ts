@@ -385,6 +385,8 @@ export function parseKconfigDisplayState(confText: string): KconfigDisplayState 
   if (typeof confText !== 'string' || !confText) return state
 
   const presetSet = new Set<string>()
+  const knownPresetSymbols = new Set(getSharpMipDisplayCatalog().presets.map(preset => preset.kconfigSymbol))
+  const isPresetSymbol = (symbol: string) => symbol.startsWith(KCONFIG_PRESET_PREFIX) || knownPresetSymbols.has(symbol)
   const lines = confText.split(/\r\n|\n|\r/)
 
   for (const rawLine of lines) {
@@ -393,7 +395,7 @@ export function parseKconfigDisplayState(confText: string): KconfigDisplayState 
       const symbol = notSetMatch[1]!
       if (symbol === KCONFIG_INVERTED_SYMBOL) state.inverted = false
       else if (symbol === KCONFIG_ROTATE_180_SYMBOL) state.rotate180 = false
-      else if (symbol.startsWith(KCONFIG_PRESET_PREFIX)) presetSet.delete(symbol)
+      else if (isPresetSymbol(symbol)) presetSet.delete(symbol)
       continue
     }
     if (/^\s*#/.test(rawLine)) continue
@@ -401,7 +403,7 @@ export function parseKconfigDisplayState(confText: string): KconfigDisplayState 
     const match = /^\s*(CONFIG_[A-Z0-9_]+)\s*=\s*(.+?)\s*$/.exec(code)
     if (!match) continue
 
-    const [, symbol, value] = match
+    const [, symbol = '', value] = match
 
     if (symbol === KCONFIG_INVERTED_SYMBOL) {
       if (value === 'y') state.inverted = true
@@ -414,9 +416,9 @@ export function parseKconfigDisplayState(confText: string): KconfigDisplayState 
         const parsed = Number(value)
         if (Number.isSafeInteger(parsed)) state.durationMs = parsed
       }
-    } else if (symbol!.startsWith(KCONFIG_PRESET_PREFIX)) {
-      if (value === 'y') presetSet.add(symbol!)
-      else if (value === 'n') presetSet.delete(symbol!)
+    } else if (isPresetSymbol(symbol)) {
+      if (value === 'y') presetSet.add(symbol)
+      else if (value === 'n') presetSet.delete(symbol)
     }
   }
 
@@ -658,7 +660,7 @@ export function detectDisplayCapabilityState(
 // Accept options only. Symbols and defaults always come from the bundled catalog.
 export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
   if (!isPlainRecord(value) ||
-      Object.keys(value).some(key => !['confPath', 'presetId', 'inverted', 'rotate180', 'durationMs'].includes(key)) ||
+      Object.keys(value).some(key => !['confPath', 'presetId', 'centralPresetId', 'inverted', 'rotate180', 'durationMs'].includes(key)) ||
       typeof value.confPath !== 'string' || !value.confPath.endsWith('.conf') ||
       !isRepositoryKeymapPath(value.confPath.slice(0, -5) + '.keymap') ||
       (value.inverted !== undefined && typeof value.inverted !== 'boolean') ||
@@ -671,8 +673,16 @@ export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
   if (!preset || !isDisplayPresetAvailable(preset)) {
     throw new RepositorySelectionError('Unavailable display preset')
   }
+  const central = value.centralPresetId === undefined
+    ? undefined
+    : catalog.presets.find(p => p.id === value.centralPresetId)
+  if (value.centralPresetId !== undefined &&
+      (!central || !isDisplayPresetAvailable(central) || central.role !== 'central' || preset.role !== 'peripheral')) {
+    throw new RepositorySelectionError('Unavailable central display preset for this combination')
+  }
   const patch: DisplayConfigPatch = {
     confPath: value.confPath, presetId: preset.id,
+    ...(central ? { centralPresetId: central.id } : {}),
     inverted: value.inverted, rotate180: value.rotate180, durationMs: value.durationMs
   }
   try {

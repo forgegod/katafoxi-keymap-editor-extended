@@ -1,6 +1,8 @@
-Sharp MIP artwork (art.c and art_urchin.c)
+Sharp MIP artwork (art.c, art_urchin.c, and bongo_cat_art.c)
 Copyright (c) 2023 Collin Hodge
 Copyright (c) 2023 The ZMK Contributors
+Copyright (c) 2024 GPeye
+Copyright (c) 2026 keebart-zmk-config Contributors
 SPDX-License-Identifier: MIT
 
 art_urchin.c ported from forgegod/GPeye-urchin-peripheral-animation at 8b79464acfa8bb4c668e53049ad28b57889f2fe1.
