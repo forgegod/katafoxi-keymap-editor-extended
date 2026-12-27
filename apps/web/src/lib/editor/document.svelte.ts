@@ -303,7 +303,7 @@ export function updateHoldTaps(this: EditorState, holdTaps: ZmkHoldTap[]) {
 /** Replace conditional-layer rules on the draft. An empty list drops the block on save. */
 export function updateConditionalLayers(this: EditorState, conditionalLayers: ZmkConditionalLayer[]) {
   const km = this.draftKeymap
-  if (!km) return
+  if (!km || this.conditionalLayersUnparsed) return
   this.updateKeymap({ ...km, conditionalLayers })
 }
 

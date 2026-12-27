@@ -33,6 +33,7 @@
 {#if lines.length > 0}
   <div
     class="host-gaps"
+    role="status"
     aria-label="Missing basic symbols"
     title="Basic letters, digits, and punctuation missing from this layout. A keypad key counts as present."
   >
@@ -49,7 +50,8 @@
 <style>
   .host-gaps {
     align-self: flex-start;
-    max-width: 18rem;
+    max-width: min(18rem, 100%);
+    overflow-wrap: anywhere;
     margin-left: 0;
     padding: 2px 2px 0 0;
     color: var(--warn-ink);

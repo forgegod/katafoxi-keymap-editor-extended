@@ -300,6 +300,10 @@ describe('EncoderBar', () => {
     const rows = [...bar.querySelectorAll('.sensor-row')]
     expect(rows.map(row => row.getAttribute('data-layer'))).toEqual(['0', '1'])
     expect(rows[1].textContent).toContain('— no binding on Raise')
+    expect(rows[1].getAttribute('style') ?? '').not.toContain('--layer-tone')
+    editor.layerTonesOn = true
+    flushSync()
+    expect(rows[1].getAttribute('style')).toContain('var(--layer-tone-1)')
     expect(rows[1].querySelector('button')).toBeNull()
     hoverLayer(1)
     expect(rows[1].classList.contains('highlighted')).toBe(true)

@@ -280,10 +280,9 @@ async function noPageOverflow(page: Page, state: string) {
       }
     }
 
-    // Measure the owning boxes. Descendant scrollers such as .legend-scroll
-    // and .keyboard-stage can be wider internally than their scrollports.
+    // The narrow keyboard stage has its own horizontal scrollport.
     const owners = document.querySelectorAll(
-      `.app-top, ${sensorColumn}, ${dialog}, ` +
+      `.app-top, .legend-scroll, .assemblies, ${sensorColumn}, ${dialog}, ` +
       '.modal-wrapper > .modal-content, .modal-wrapper > .modal-content > *, .modal-content .key-editor-body'
     )
     const horizontalOverflow: string[] = []
@@ -317,13 +316,13 @@ async function focusWithKeyboard(page: Page, control: Locator) {
   expect(await control.evaluate(element => element.matches(':focus-visible'))).toBe(true)
 }
 
-async function enableDifferences(page: Page, layer: Locator) {
-  await layer.getByRole('button', { name: 'Computer language', exact: true }).click()
-  await layer.getByRole('option', { name: 'German', exact: true }).click()
-  await layer.getByRole('button', { name: 'Profile English: System · OS built-in', exact: true }).click()
-  await layer.getByRole('menu', { name: 'Profile English', exact: true })
+async function enableDifferences(page: Page, host: Locator) {
+  await host.getByRole('button', { name: 'Add language', exact: true }).click()
+  await host.getByRole('option', { name: 'Ukrainian', exact: true }).click()
+  await host.getByRole('button', { name: 'Profile English: System · OS built-in', exact: true }).click()
+  await host.getByRole('menu', { name: 'Profile English', exact: true })
     .getByRole('menuitem', { name: 'Import xkb…', exact: true }).click()
-  const profile = layer.getByRole('dialog', { name: 'Import xkb', exact: true })
+  const profile = host.getByRole('dialog', { name: 'Import xkb', exact: true })
   await profile.getByRole('textbox', { name: 'xkb text' }).fill(`
     xkb_symbols "visual-gate" {
       key <AD01> { [ q, Q, section ] };
@@ -401,15 +400,22 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName('Start with layout: Corne')
       const toolbar = page.getByRole('group', { name: 'ZMK editor controls' })
       const layer = page.getByRole('region', { name: 'Layer', exact: true })
-      const unfold = layer.getByRole('button', { name: 'Expand table & rules' })
-      const fold = layer.getByRole('button', { name: 'Collapse table & rules' })
+      const unfold = layer.getByRole('button', { name: 'Manage layers & rules', expanded: false })
+      const fold = layer.getByRole('button', { name: 'Manage layers & rules', expanded: true })
       await expect(toolbar.getByText('ZMKee', { exact: true })).toBeVisible()
       await expect(unfold).toHaveAttribute('aria-expanded', 'false')
       await expect(unfold).toHaveAttribute('aria-controls', 'layer-details-area')
       await focusWithKeyboard(page, page.getByTestId('source-menu-trigger'))
       await audit(toolbar, 'ZMKee lane', info)
       const tools = page.getByRole('region', { name: 'Legend tools' })
-      await audit(tools.getByRole('group', { name: 'What the OS types' }), 'Host pipeline', info)
+      const host = tools.getByRole('group', { name: 'What the OS types' })
+      await audit(host, 'Host pipeline', info)
+      const pairs = host.getByRole('button', { name: /^Pairs:/ })
+      await pairs.press('Enter')
+      await audit(host.getByRole('group', { name: 'Saved layout pairs' }), 'Pairs', info)
+      await noPageOverflow(page, 'Pairs')
+      await page.keyboard.press('Escape')
+      await expect(pairs).toBeFocused()
       await audit(layer, 'Layer folded', info)
       await audit(page.locator('.app-release'), 'Release label', info, true)
       for (const index of [1, 2]) {
@@ -428,7 +434,17 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(fold).toHaveAttribute('aria-expanded', 'true')
       await focusWithKeyboard(page, layer.locator('.drag-handle[draggable="true"]').first())
       await audit(layer, 'Muted row and drag handle', info)
+      const colors = layer.getByRole('button', { name: 'Layer colors' })
+      await colors.press('Space')
+      await expect(colors).toHaveAttribute('aria-pressed', 'true')
+      await expect(page.locator('.keyboard-stage .layer-slot.toned').first()).toBeVisible()
+      await audit(layer, 'Layer colors on with hidden layer', info)
+      await noPageOverflow(page, 'Layer colors on')
+      await capture(page, directory, '01a-layer-colors')
+      await colors.press('Space')
       await eye.press('Space')
+      await expect(layer.getByRole('button', { name: 'Add conditional layer' })).toHaveCount(0)
+      await layer.getByRole('button', { name: 'Add Layer', exact: true }).click()
       const addRule = layer.getByRole('button', { name: 'Add conditional layer' })
       await addRule.press('Enter')
       const held = layer.getByRole('group', { name: 'Conditional layers' }).locator('.when-chip:not(.then)')
@@ -442,7 +458,9 @@ for (const theme of ['light', 'dark'] as const) {
       await layer.locator('.when-chip.then').nth(2).press('Space')
       await audit(layer, 'Conditional layer choices', info)
       await layer.locator('.when-commit').press('Enter')
-      await expect(addRule).toBeFocused()
+      await expect(addRule).toHaveCount(0)
+      await expect(layer.locator('.when-note[role="status"]')).toContainText('No conditional pairs')
+      await expect(layer.locator('.when-remove')).toBeFocused()
       await focusWithKeyboard(page, layer.locator('.when-remove').first())
       await audit(layer, 'Conditional rule removal', info)
       await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
@@ -453,7 +471,9 @@ for (const theme of ['light', 'dark'] as const) {
       await audit(confirmation, 'Layer deletion', info)
       await page.keyboard.press('Escape')
       await expect(confirmation).toBeHidden()
-      await enableDifferences(page, layer)
+      await toolbar.getByRole('button', { name: 'Undo', exact: true }).click()
+      await enableDifferences(page, host)
+      await audit(host, 'Host with two languages', info)
       await audit(layer, 'Layer unfolded', info)
       await noPageOverflow(page, 'Layer unfolded')
       await capture(page, directory, '02-layer-unfolded')
@@ -475,10 +495,12 @@ for (const theme of ['light', 'dark'] as const) {
       const explanations = marks.getByRole('button', { name: 'Full explanations' })
       await expect(explanations).toHaveAttribute('aria-expanded', 'false')
       await page.mouse.move(0, 0)
-      await marks.locator('.mini-keycap.moved').scrollIntoViewIfNeeded()
+      if (viewport.width === 360) await expect(marks.locator('.samples')).toBeHidden()
+      else await marks.locator('.mini-keycap.moved').scrollIntoViewIfNeeded()
       await expect(positionMark).toBeInViewport()
       await capture(page, directory, '03-symbol-difference-marks')
-      const anchors = [page.locator('.align-key'), marks.locator('.mark-details'), marks.locator('.mini-keycap').first()]
+      const anchors = [page.locator('.align-key'), marks.locator('.mark-details')]
+      if (viewport.width > 360) anchors.push(marks.locator('.mini-keycap').first())
       const readX = () => Promise.all(anchors.map(async anchor => {
         const box = await anchor.boundingBox()
         if (!box) throw new Error(`Missing bounding box for ${anchor}`)

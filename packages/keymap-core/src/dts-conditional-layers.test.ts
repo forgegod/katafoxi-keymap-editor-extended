@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  availableConditionalPairs,
   buildKeymapCode,
   conditionalLayerCoverWarning,
   conditionalLayerHover,
@@ -19,6 +20,28 @@ import {
   summarizeKeymapDiff
 } from './index.js'
 import type { LayoutKey, ParsedKeymap, ZmkCombo, ZmkConditionalLayer } from './types.js'
+
+describe('availableConditionalPairs', () => {
+  it.each([[3, 0], [4, 1], [5, 4], [6, 10]])('offers only increasing triples for %i layers', (count, slots) => {
+    const pairs = availableConditionalPairs(count, [])
+    expect(pairs).toHaveLength(slots)
+    const rules = pairs.map(({ ifLayers, thenLayer }, i) => ({
+      id: String(i), ifLayers: [...ifLayers].reverse(), thenLayer
+    }))
+    expect(availableConditionalPairs(count, rules)).toEqual([])
+  })
+
+  it('ignores odd rules without changing them', () => {
+    const rules = [
+      { id: 'base', ifLayers: [0, 1], thenLayer: 3 },
+      { id: 'covered', ifLayers: [1, 3], thenLayer: 2 },
+      { id: 'many', ifLayers: [1, 2, 3], thenLayer: 4 }
+    ]
+    const before = structuredClone(rules)
+    expect(availableConditionalPairs(5, rules)).toEqual(availableConditionalPairs(5, []))
+    expect(rules).toEqual(before)
+  })
+})
 
 const TINY: LayoutKey[] = [
   { x: 0, y: 0, row: 0, col: 0 },

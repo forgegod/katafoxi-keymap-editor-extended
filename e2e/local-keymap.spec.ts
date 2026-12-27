@@ -43,12 +43,6 @@ async function openLocalEditor(page: Page) {
   await expect(popover).toBeHidden()
 }
 
-async function expandLayers(page: Page) {
-  const unfold = page.getByRole('button', { name: 'Expand table & rules' })
-  if (await unfold.isVisible()) await unfold.press('Enter')
-  await expect(page.getByRole('table', { name: 'Layer table' })).toBeVisible()
-}
-
 async function waitForPersistedDraft(page: Page) {
   await expect.poll(() => readDraftCount(page)).toBeGreaterThan(0)
 }
@@ -173,8 +167,9 @@ test.describe('local adapter smoke', () => {
     await expect(layer0Row).toBeVisible()
     await expect(key.locator('.keycap')).not.toContainText(hostGlyph)
 
-    await expandLayers(page)
-    const addLanguage = page.getByRole('button', { name: 'Computer language' })
+    const host = page.getByRole('group', { name: 'What the OS types' })
+    await expect(page.getByRole('table', { name: 'Layer table' })).toHaveCount(0)
+    const addLanguage = host.getByRole('button', { name: 'Add language' })
     await expect(addLanguage).toBeVisible()
     await addLanguage.click()
     await page.getByRole('option', { name: 'Russian' }).click()

@@ -2,6 +2,8 @@
   import { editor } from '../editor.svelte.js'
   import {
     hostLayout,
+    hostLanguagesAvailable,
+    type HostLanguageId,
     hostLegendColumns,
     pairedKbdId,
     unicodeHostLayoutCompatibility,
@@ -16,6 +18,25 @@
   import LinuxInstallSheet from './LinuxInstallSheet.svelte'
   import WindowsInstallSheet from './WindowsInstallSheet.svelte'
   import { downloadBytes, downloadFileName, downloadText } from '../download'
+
+  import HostLegendLanguageHead from './HostLegendLanguageHead.svelte'
+  import HostAssemblyBar from './HostAssemblyBar.svelte'
+  import HostProfileBar from './HostProfileBar.svelte'
+  import HostSymbolCatalog from './HostSymbolCatalog.svelte'
+  import HostBasicGaps from './HostBasicGaps.svelte'
+  import PressToggle from './Common/PressToggle.svelte'
+
+  const columns = $derived(hostLegendColumns(editor.hostLegend))
+  let openProfile = $state<HostLanguageId | null>(null)
+  let pickingNew = $state(false)
+  let pickingFor = $state<HostLanguageId | null>(null)
+  const stacked = $derived(editor.multilangViewOn)
+  const canAlign = $derived(editor.canAlignHostSymbols)
+  const marksOn = $derived(canAlign && editor.symbolAlignOn)
+  const alignTitle = $derived(canAlign
+    ? 'Highlight symbol differences between the languages on the key'
+    : 'Highlight symbol differences. Draw two host languages on the key first.'
+  )
 
   type InstallSheet = 'linux' | 'windows' | 'macos' | null
 
@@ -34,7 +55,6 @@
     }
   }
 
-  const languageCodes = $derived(editor.hostLegend.columns.map(column => column.language.toUpperCase()).join(' + '))
   const dirty = $derived(editor.isHostDirty)
   const hasDeliverable = $derived(editor.hostDeliverableLayoutIds.length > 0)
   const statusLabel = $derived(
@@ -158,7 +178,59 @@
   data-host-dirty={dirty ? 'true' : 'false'}
 >
   <span class="lane-label">Host</span>
-  <span class="languages">{languageCodes}</span>
+  {#each columns as column (column.language)}
+    <HostLegendLanguageHead {column} languagesStacked={stacked} bind:pickingFor bind:pickingNew bind:openProfile />
+  {/each}
+  {#if hostLanguagesAvailable(editor.hostLegend).length}
+    <HostLegendLanguageHead bind:pickingFor bind:pickingNew bind:openProfile />
+  {/if}
+  <PressToggle
+    class="view-toggle"
+    density="bar"
+    pressed={marksOn}
+    aria-label="Highlight symbol differences"
+    title={alignTitle}
+    disabled={!canAlign}
+    onclick={() => (editor.symbolAlignOn = !editor.symbolAlignOn)}
+  >
+    <!-- Three-way diverge: same idea as the old fork PNG, theme-colored. -->
+    <svg class="diff-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path
+        d="M8 14V7M8 7 3 2.5M8 7l5-4.5M3 2.5H1.5M13 2.5h1.5"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.35"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </svg>
+    <span class="view-label">Differences</span>
+  </PressToggle>
+
+  {#if columns.length >= 3}
+    <PressToggle
+      class="view-toggle"
+      density="bar"
+      pressed={stacked}
+      aria-label="Stack languages"
+      title="Show every host language as its own row on the key and hide other firmware layers."
+      onclick={() => (editor.multilangView = !editor.multilangView)}
+    >
+      <!-- Layered sheets: matches “Stack” better than a colorful PNG at 14px. -->
+      <svg class="stack-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <path
+          d="M2.5 10.2 8 13.2l5.5-3M2.5 7.8 8 10.8l5.5-3M8 2.8 2.5 5.8 8 8.8l5.5-3Z"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.25"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+        />
+      </svg>
+      <span class="view-label">Stack</span>
+    </PressToggle>
+  {/if}
+  <HostAssemblyBar />
   <ChromeStatus dirty={dirty} label={statusLabel} title={statusLabel.replace('\n', ' ')} />
   {#if unicodeKeys > 0}
     <span
@@ -208,6 +280,9 @@
       <span class="dl-label">macOS</span>
     </Button>
   </div>
+  <HostBasicGaps />
+  <HostProfileBar />
+  <HostSymbolCatalog />
 </div>
 
 {#if sheet === 'linux'}
@@ -238,19 +313,20 @@
 {/if}
 
 <style>
-  :global(.chrome-lane.loaded:has(.host-pipeline)) {
-    align-items: flex-start;
-  }
-
   .host-pipeline {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-start;
+    align-items: center;
     min-width: 0;
+    width: 100%;
     gap: 4px;
     margin: 0;
     color: var(--text-muted);
     font-size: var(--font-md);
+  }
+
+  .host-pipeline :global(.pairs) {
+    margin-inline-start: auto;
   }
 
   .host-pipeline :global(.chrome-status) {
@@ -259,7 +335,21 @@
     white-space: pre-line;
   }
 
-  .languages,
+  .host-pipeline :global(.view-toggle) {
+    margin: 0;
+    height: var(--chrome-h);
+    padding-inline: 5px;
+  }
+
+  .host-pipeline :global(.view-toggle.on) {
+    box-shadow: inset 0 -2px var(--accent);
+  }
+
+  .host-pipeline :global(.view-toggle:not(.on)) {
+    border-color: var(--border-strong);
+    opacity: 1;
+  }
+
   .export-label {
     display: inline-flex;
     align-items: center;

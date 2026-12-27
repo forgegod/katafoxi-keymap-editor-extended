@@ -291,6 +291,7 @@ export async function selectKeyboard(this: EditorState, event: KeyboardSelection
   const km = event.keymap ?? null
   this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(km), event.info)
   if (!keepLiveDraft) {
+    this.conditionalLayersUnparsed = event.warnings?.includes('conditional_layers_unparsed') ?? false
     this.layerOperationSnapshot = km ? initialLayerSnapshot(km, this.clipboardOriginalSource) : null
     this._baselineLayerIds = [...(this.layerOperationSnapshot?.ids ?? [])]
     this._baselineClipboardSource = this.clipboardOriginalSource

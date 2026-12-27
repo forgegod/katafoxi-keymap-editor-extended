@@ -110,7 +110,7 @@
   .key-editor-tabs button:hover,
   .key-editor-tabs button[aria-selected="true"] {
     border-color: var(--accent);
-    background: color-mix(in srgb, var(--layer-tone, var(--accent)) 8%, var(--surface));
+    background: color-mix(in srgb, var(--layer-tone, var(--surface)) 8%, var(--surface));
   }
 
   .key-editor-tabs button[aria-selected="true"] {
@@ -128,7 +128,7 @@
   .key-editor-layer-name b {
     padding: 1px 5px;
     border-radius: 4px;
-    background: color-mix(in srgb, var(--layer-tone, var(--accent)) 18%, var(--surface));
+    background: color-mix(in srgb, var(--layer-tone, var(--surface)) 18%, var(--surface));
     font-size: var(--font-sm);
   }
 

@@ -1,4 +1,3 @@
-import { addHostLanguage } from '@keymap-editor/keymap-core'
 import { flushSync, mount, unmount } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { editor } from '../editor.svelte.js'
@@ -32,82 +31,15 @@ describe('HostLegendView', () => {
     return found
   }
 
-  it('keeps stack pale until a third language and hides the difference marks', () => {
+  it('keeps only Scheme and Combos in View', () => {
     mountView()
-
-    const stack = button('Stack languages')
-    expect(stack.disabled).toBe(true)
-    expect(stack.classList.contains('pale')).toBe(true)
-    expect(stack.title).toBe('Needs 3 host languages. Two languages already share the key.')
-
-    const highlight = button('Highlight symbol differences')
-    expect(highlight.disabled).toBe(true)
-    expect(highlight.title).toBe(
-      'Highlight symbol differences. Draw two host languages on the key first.'
-    )
-    expect(target.querySelector('.moved')).toBeNull()
-    expect(stack.querySelector('.view-label')?.textContent).toBe('Stack')
-    expect(highlight.querySelector('.view-label')?.textContent).toBe('Differences')
-  })
-
-  it('toggles Differences in the View group with the samples on the keyboard stage', () => {
-    editor.hostLegend = addHostLanguage(editor.hostLegend, 'ru')
-    editor.symbolAlignOn = false
-    mountView()
-
-    const highlight = button('Highlight symbol differences')
-    expect(highlight.disabled).toBe(false)
-    expect(highlight.closest('[role="group"]')?.getAttribute('aria-label')).toBe('View')
-    expect(highlight.getAttribute('aria-pressed')).toBe('false')
-    highlight.click()
-    flushSync()
-    expect(highlight.getAttribute('aria-pressed')).toBe('true')
-    expect(target.querySelector('[aria-label="Symbol difference marks"]')).toBeNull()
-  })
-
-  it('turns stacking on when a third language is present', () => {
-    editor.hostLegend = addHostLanguage(addHostLanguage(editor.hostLegend, 'ru'), 'uk')
-    mountView()
-
-    const stack = button('Stack languages')
-    expect(stack.disabled).toBe(false)
-    expect(stack.classList.contains('pale')).toBe(false)
-    expect(stack.title).toMatch(/own row on the key/)
-    stack.click()
-    flushSync()
-    expect(editor.multilangView).toBe(true)
-    expect(stack.getAttribute('aria-pressed')).toBe('true')
-  })
-
-  it('toggles layer color wash off by default and on when pressed', () => {
-    mountView()
-
-    const tones = button('Layer colors')
-    expect(editor.layerTonesOn).toBe(false)
-    expect(tones.getAttribute('aria-pressed')).toBe('false')
-    expect(tones.classList.contains('on')).toBe(false)
-    expect(tones.title).toMatch(/soft wash/)
-
-    tones.click()
-    flushSync()
-    expect(editor.layerTonesOn).toBe(true)
-    expect(tones.getAttribute('aria-pressed')).toBe('true')
-    expect(tones.classList.contains('on')).toBe(true)
-  })
-
-  it('shows a scheme toggle beside layer colors', () => {
-    mountView()
-
     const modes = [...target.querySelectorAll('.view-toggle')]
     const scheme = button('Show matrix scheme')
     expect(modes.map(el => el.getAttribute('aria-label'))).toEqual([
-      'Stack languages',
-      'Highlight symbol differences',
-      'Layer colors',
       'Show matrix scheme',
       'Edit ZMK combos: pick key positions on the board'
     ])
-    expect(modes[2]?.nextElementSibling).toBe(scheme)
+    expect(modes[0]).toBe(scheme)
     expect(scheme.classList.contains('on')).toBe(false)
     expect(scheme.getAttribute('aria-pressed')).toBe('false')
     expect(scheme.querySelector('.view-label')?.textContent).toBe('Scheme')
@@ -134,10 +66,5 @@ describe('HostLegendView', () => {
     expect(editor.schemeMode).toBe(false)
     expect(combos.getAttribute('aria-label')).toBe('Exit combo editing')
     expect(combos.getAttribute('aria-pressed')).toBe('true')
-  })
-
-  it('keeps all five controls in the same View group', () => {
-    mountView()
-    expect(target.querySelectorAll('[aria-label="View"] > button')).toHaveLength(5)
   })
 })

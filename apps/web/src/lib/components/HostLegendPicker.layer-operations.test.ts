@@ -75,19 +75,19 @@ describe('layer actions and rules', () => {
     const host = JSON.stringify(editor.hostLegend)
     await click('Move down layer Lower (1)')
     expect(actions().querySelector('select')).toBeNull()
-    expect(target.querySelector('[role="status"]')?.textContent).toMatch(/Moved Lower/)
+    expect(target.querySelector('.operation-feedback')?.textContent).toMatch(/Moved Lower/)
     expect(editor.hostLegendLayerNames).toEqual(['Base', 'Raise', 'Lower'])
     expect(editor.draftKeymap!.layers[0][0]).toEqual(parseKeyBinding('&mo 1'))
     expect(editor.layerView).toEqual({ shown: [0, 2, 7], layer0Raw: true })
     expect(JSON.stringify(editor.hostLegend)).toBe(host)
     expect(editor.undoStack).toHaveLength(1)
     expect(document.activeElement).toBe(button('Move down layer Lower (2)'))
-    expect(target.querySelector('[role="status"]')?.textContent).toMatch(/priority/i)
+    expect(target.querySelector('.operation-feedback')?.textContent).toMatch(/priority/i)
     await click('Move up layer Lower (2)')
     expect(editor.hostLegendLayerNames).toEqual(['Base', 'Lower', 'Raise'])
     expect(editor.draftKeymap!.layers[0][0]).toEqual(parseKeyBinding('&mo 2'))
     expect(document.activeElement).toBe(button('Move up layer Lower (1)'))
-    expect(actions().querySelector('[role="status"]')?.textContent).toContain('Moved Lower to position 1')
+    expect(actions().querySelector('.operation-feedback')?.textContent).toContain('Moved Lower to position 1')
   })
 
   it('moves and duplicates layers hidden on keycaps in Stack mode', async () => {
@@ -109,7 +109,7 @@ describe('layer actions and rules', () => {
   it('blocks immediate keyboard and drag moves while a name is being edited', async () => {
     await click('Rename layer Raise (2)')
     await click('Move down layer Lower (1)')
-    expect(actions().querySelector('[role="status"]')?.textContent).toMatch(/layer name/)
+    expect(actions().querySelector('.operation-feedback')?.textContent).toMatch(/layer name/)
     expect(grip(1).dispatchEvent(dragEvent('dragstart'))).toBe(false)
     expect(editor.undoStack).toHaveLength(0)
     expect(actions().querySelector('.rename-row input')).toHaveProperty('value', 'Raise')
@@ -179,7 +179,7 @@ describe('layer actions and rules', () => {
     const dataTransfer = new DataTransfer()
     handle.dispatchEvent(dragEvent('dragstart', dataTransfer))
     flushSync()
-    expect(target.querySelector('[role="status"]')?.textContent).toMatch(/Moving Lower/)
+    expect(target.querySelector('.operation-feedback')?.textContent).toMatch(/Moving Lower/)
     row(2).dispatchEvent(dragEvent('dragover', dataTransfer))
     flushSync()
     expect(row(2).classList.contains('drop-target')).toBe(true)
@@ -221,7 +221,7 @@ describe('layer actions and rules', () => {
   })
 
   it('keeps layer zero fixed and exposes one dedicated grip per row alongside five non-draggable buttons', async () => {
-    expect(actions().querySelector('thead tr:last-child th:last-child')?.textContent).toBe('Actions')
+    expect(actions().querySelector('thead tr:last-child th:last-child')?.textContent).toBe('Priority & actions')
     for (const index of [0, 1, 2]) {
       expect(grip(index).getAttribute('draggable')).toBe(String(index > 0))
       expect(grip(index).querySelectorAll('svg circle')).toHaveLength(6)
@@ -236,13 +236,13 @@ describe('layer actions and rules', () => {
     for (const label of ['Move up layer Base (0)', 'Move down layer Base (0)']) {
       expect(button(label).getAttribute('aria-disabled')).toBe('true')
       await click(label)
-      expect(actions().querySelector('[role="status"]')?.textContent).toBe(
+      expect(actions().querySelector('.operation-feedback')?.textContent).toBe(
         'Layer 0 stays fixed. Duplicate it to append a non-default copy.'
       )
     }
     expect(grip(0).dispatchEvent(dragEvent('dragstart'))).toBe(false)
     flushSync()
-    expect(actions().querySelector('[role="status"]')?.textContent).toContain('Layer 0 stays fixed')
+    expect(actions().querySelector('.operation-feedback')?.textContent).toContain('Layer 0 stays fixed')
     expect(editor.undoStack).toHaveLength(0)
     await click('Duplicate layer Base (0)')
     expect(editor.hostLegendLayerNames.at(-1)).toBe('Base copy')
@@ -256,9 +256,9 @@ describe('layer actions and rules', () => {
     flushSync()
     const before = editor.draftKeymap
     await click('Duplicate layer Lower (1)')
-    expect(target.querySelector('[role="status"]')?.textContent).toMatch(/source|provenance/i)
+    expect(target.querySelector('.operation-feedback')?.textContent).toMatch(/source|provenance/i)
     await click('Move down layer Lower (1)')
-    expect(target.querySelector('[role="status"]')?.textContent).toMatch(/source|provenance/i)
+    expect(target.querySelector('.operation-feedback')?.textContent).toMatch(/source|provenance/i)
     expect(editor.draftKeymap).toBe(before)
     expect(editor.undoStack).toHaveLength(0)
   })
@@ -269,12 +269,12 @@ describe('layer actions and rules', () => {
     flushSync()
     const before = editor.draftKeymap
     await click('Move down layer lower (1)')
-    const diagnostic = target.querySelector('[role="status"]')?.textContent
+    const diagnostic = target.querySelector('.operation-feedback')?.textContent
     expect(diagnostic).toMatch(/source: unverified include.*#include/)
     grip(1).dispatchEvent(dragEvent('dragstart'))
     row(2).dispatchEvent(dragEvent('drop'))
     flushSync()
-    expect(target.querySelector('[role="status"]')?.textContent).toBe(diagnostic)
+    expect(target.querySelector('.operation-feedback')?.textContent).toBe(diagnostic)
     expect(editor.draftKeymap).toBe(before)
     expect(editor.clipboardOriginalSource).toBe(source)
     expect(editor.isDirty).toBe(false)
@@ -284,7 +284,7 @@ describe('layer actions and rules', () => {
     const source = grip(1)
     const strip = target.querySelector('.host-legend-strip')!
     const panel = actions()
-    const status = panel.querySelector('[role="status"]')!
+    const status = panel.querySelector('.operation-feedback')!
     source.dispatchEvent(dragEvent('dragstart'))
     flushSync()
     editor.renameLayer(1, 'New name')
@@ -296,7 +296,7 @@ describe('layer actions and rules', () => {
     control.blur()
     strip.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }))
     flushSync()
-    expect(panel.querySelector('[role="status"]')).toBe(status)
+    expect(panel.querySelector('.operation-feedback')).toBe(status)
     expect(disclosure().getAttribute('aria-expanded')).toBe('true')
     await tick()
     flushSync()
@@ -304,7 +304,7 @@ describe('layer actions and rules', () => {
     expect(grip(1)).toBe(source)
     await vi.waitFor(() => expect(document.activeElement).toBe(source))
     flushSync()
-    expect(actions().querySelector('[role="status"]')).toBe(status)
+    expect(actions().querySelector('.operation-feedback')).toBe(status)
     expect(status.textContent).toBe('The document changed. Choose the layer again before moving it.')
     expect(status.getAttribute('aria-live')).toBe('polite')
     expect(disclosure().getAttribute('aria-expanded')).toBe('true')
@@ -317,7 +317,7 @@ describe('layer actions and rules', () => {
     const unregister = editor.registerLayerOperationGuard(() => 'test key')
     row(2).dispatchEvent(dragEvent('drop'))
     flushSync()
-    expect(target.querySelector('[role="status"]')?.textContent).toMatch(/Close the test key draft/)
+    expect(target.querySelector('.operation-feedback')?.textContent).toMatch(/Close the test key draft/)
     expect(editor.layerOperationBlocker()).toMatch(/test key/)
     expect(editor.undoStack).toHaveLength(0)
     unregister()
@@ -333,13 +333,13 @@ describe('layer actions and rules', () => {
     flushSync()
     expect(document.activeElement).toBe(move)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(toggle.textContent?.trim()).toBe('Table & rules')
+    expect(toggle.textContent?.trim()).toBe('Manage layers & rules')
 
     toggle.focus()
     toggle.click()
     flushSync()
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(toggle.textContent?.trim()).toBe('Table & rules')
+    expect(toggle.textContent?.trim()).toBe('Manage layers & rules')
     expect(details?.hidden).toBe(true)
     expect(move.isConnected).toBe(false)
     expect(target.querySelector('button[aria-label="Show L1 Lower"]')).toBeInstanceOf(HTMLButtonElement)
@@ -360,7 +360,7 @@ describe('layer actions and rules', () => {
     expect(editor.undoStack).toHaveLength(1)
     expect(editor.layerView.shown).toEqual(shown)
     expect(document.activeElement).toBe(button('Duplicate layer Lower (1)'))
-    expect(target.querySelector('[role="status"]')?.textContent).toContain('Lower copy')
+    expect(target.querySelector('.operation-feedback')?.textContent).toContain('Lower copy')
     editor.undo()
     expect(editor.hostLegendLayerNames).toEqual(['Base', 'Lower', 'Raise'])
     editor.redo()

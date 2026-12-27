@@ -139,7 +139,7 @@
               aria-label={`Layer ${layer}, ${layerName}`}
               class:highlighted={isHighlighted(layer)}
               data-layer={layer}
-              style={layerToneStyle(layer)}
+              style={editor.layerTonesOn ? layerToneStyle(layer) : undefined}
               onmouseenter={() => {
                 hoveredLayer = layer
                 highlightLayer(layer)
@@ -281,14 +281,14 @@
     min-height: 44px;
     box-sizing: border-box;
     padding: 2px 4px;
-    border-inline-start: 3px solid var(--layer-tone);
+    border-inline-start: 3px solid var(--layer-tone, var(--border-strong));
     border-radius: 4px;
-    background: color-mix(in srgb, var(--layer-tone) 4%, var(--key-face));
+    background: color-mix(in srgb, var(--layer-tone, var(--key-face)) 4%, var(--key-face));
   }
 
   .sensor-row.highlighted {
-    background: color-mix(in srgb, var(--layer-tone) 7%, var(--key-face));
-    box-shadow: inset 0 0 0 1px var(--layer-tone);
+    background: color-mix(in srgb, var(--layer-tone, var(--accent)) 7%, var(--key-face));
+    box-shadow: inset 0 0 0 1px var(--layer-tone, var(--accent));
   }
 
   .sensor-summary {

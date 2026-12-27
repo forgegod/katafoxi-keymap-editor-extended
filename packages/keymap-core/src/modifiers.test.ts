@@ -42,8 +42,8 @@ describe('modifierHoldLegend', () => {
   it('leaves the left side unmarked and prefixes the right side', () => {
     const legends = MODIFIER_HOLDS.map(hold => modifierHoldLegend(hold))
     expect(legends).toEqual(['⇧', '⌃', '⎇', '⌘', 'R⇧', 'R⌃', 'R⎇', 'R⌘'])
-    expect(ALT_GR_COLUMN_LABEL).toBe('R⎇')
-    expect(ALT_GR_SHIFT_COLUMN_LABEL).toBe('⇧R⎇')
+    expect(ALT_GR_COLUMN_LABEL).toBe('R⌥')
+    expect(ALT_GR_SHIFT_COLUMN_LABEL).toBe('⇧R⌥')
   })
 })
 

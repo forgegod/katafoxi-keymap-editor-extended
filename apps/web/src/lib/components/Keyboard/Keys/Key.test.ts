@@ -1240,11 +1240,11 @@ describe('Key click editor', () => {
   it('marks Position and Win AltGr on the same row while preserving its key label', () => {
     const us = hostLayout('system-us')!
     const english = { id: 'user:unicode-en', language: 'en', name: 'English test', flag: '', origin: 'user' } as const
-    const national = { id: 'user:unicode-national', language: 'de', name: 'German test', flag: '', origin: 'user' } as const
+    const national = { id: 'user:unicode-national', language: 'uk', name: 'Ukrainian test', flag: '', origin: 'user' } as const
     registerHostLayout(english, { ...withHostKey(us, 'A', 2, 'section')!, id: english.id })
     registerHostLayout(national, { ...withHostKey(us, 'A', 2, 'paragraph')!, id: national.id })
     editor.hostLegend = assignHostLanguageLayout(
-      assignHostLanguageLayout(addHostLanguage(editor.hostLegend, 'de'), 'de', national.id),
+      assignHostLanguageLayout(addHostLanguage(editor.hostLegend, 'uk'), 'uk', national.id),
       'en', english.id
     )
     editor.symbolAlignOn = true

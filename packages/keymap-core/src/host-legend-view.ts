@@ -1,4 +1,4 @@
-import { primarySystemLayoutId } from './host-layout-catalog.js'
+import { catalogLayoutsForLanguage, primarySystemLayoutId } from './host-layout-catalog.js'
 import { standardHostLegendView } from './host-legend-presets.js'
 import {
   ADDABLE_HOST_LANGUAGE_IDS,
@@ -82,13 +82,13 @@ export interface HostLegendColumn {
   visible: boolean
   /** Drawn on the keycap. */
   shown: boolean
-  /** Profile and AltGr columns. A collapsed language is only the eye and flag. */
+  /** Include the language in the composed legend, retaining the base as a reference. */
   wide: boolean
   altGr: boolean
   altGrShift: boolean
 }
 
-/** Base column, then the other languages in table order. */
+/** Base column, then the other languages in view order. */
 export function hostLegendColumns(view: HostLegendView): HostLegendColumn[] {
   const onKeycap = new Set(shownKeycap(view))
   return view.columns.map((column, index): HostLegendColumn => {
@@ -232,6 +232,16 @@ export function assignHostLanguageLayout(
   const next = cloneHostColumns(current)
   columnOf(next, language)!.layoutId = layoutId
   return next
+}
+
+/** Only offer substitutions for known system profiles with a macOS equivalent. */
+export function macOsBuiltinReplacements(view: HostLegendView) {
+  return view.columns.flatMap(({ language, layoutId }) => {
+    const builtins = catalogLayoutsForLanguage(language)
+    if (!builtins.some(choice => choice.id === layoutId)) return []
+    const mac = builtins.find(choice => choice.osTag === 'macos')
+    return mac && mac.id !== layoutId ? [mac] : []
+  })
 }
 
 /** Column choices and the languages drawn on the key. Layout tables are not compared. */

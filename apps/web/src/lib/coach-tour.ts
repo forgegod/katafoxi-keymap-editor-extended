@@ -26,7 +26,7 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
   {
     id: 'click-key',
     title: 'Edit a key',
-    body: 'Click the sample key — the same glyphs appear in the layer table above. Change what the firmware sends (ZMK binding).',
+    body: 'Click a row on the highlighted key to edit what the firmware sends on that layer (ZMK binding).',
     selector: '[data-tour="legend-key"]'
   },
   {
@@ -38,7 +38,7 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
   {
     id: 'legend',
     title: 'Layers and languages',
-    body: 'The Layer table shows ZMK layers down the side and computer languages across the top. The sample column matches the key highlighted earlier. After the tour, click Table & rules to open the Layer table and its controls.',
+    body: 'Open Manage layers & rules to change firmware layers and their priority. Choose languages and profiles in Host to see what your computer types.',
     selector: '[data-tour="legend-main"]',
     expandLegend: true
   },
@@ -52,9 +52,8 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
   {
     id: 'language-eye',
     title: 'Show or hide a language',
-    body: 'Use the eye next to a language flag to show or hide that language on the keys. Add another language with + Language.',
-    selector: '[data-tour="language-eye"]',
-    expandLegend: true
+    body: 'Use the eye next to a language flag to show or hide that language on the keys. Add another language with + Lang.',
+    selector: '[data-tour="language-eye"]'
   },
   {
     id: 'bring-own',

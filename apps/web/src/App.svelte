@@ -21,7 +21,6 @@
   import Keyboard from './lib/components/Keyboard/Keyboard.svelte'
   import GitHubLink from './lib/components/GitHubLink.svelte'
   import ThemeToggle from './lib/components/ThemeToggle.svelte'
-  import HostBasicGaps from './lib/components/HostBasicGaps.svelte'
   import HostLegendPicker from './lib/components/HostLegendPicker.svelte'
   import HostLegendView from './lib/components/HostLegendView.svelte'
   import HostPipeline from './lib/components/HostPipeline.svelte'
@@ -494,7 +493,6 @@
           </div>
           <div class="host-legend-wrap">
             <HostLegendPicker forceOpen={tourExpandLegend} />
-            <HostBasicGaps />
           </div>
         </div>
       {/if}
@@ -703,7 +701,7 @@
   }
 
   .chrome-host {
-    flex: 0 1 30rem;
+    flex: 1 1 100%;
   }
 
   .chrome-group {

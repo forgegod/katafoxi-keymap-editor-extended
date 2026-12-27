@@ -1,4 +1,4 @@
-/** Escape the legend's table clip without changing DOM ownership or outside-click/focus handling. */
+/** Escape the header scrollport without changing DOM ownership or outside-click/focus handling. */
 export function legendPopover(node: HTMLElement) {
   const anchor = node.parentElement
   if (!anchor) return
@@ -38,4 +38,25 @@ export function legendPopover(node: HTMLElement) {
       else node.style.removeProperty('--legend-popover-max-height')
     }
   }
+}
+
+/** Language and profile menus share keyboard navigation, including row actions. */
+export function legendMenuKeys(node: HTMLUListElement) {
+  function items() {
+    return [...node.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+  }
+
+  function navigate(event: KeyboardEvent) {
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+    const buttons = items()
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    const index = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+      : (current + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length
+    event.preventDefault()
+    buttons[index]?.focus()
+  }
+
+  items()[0]?.focus({ preventScroll: true })
+  node.addEventListener('keydown', navigate)
+  return { destroy: () => node.removeEventListener('keydown', navigate) }
 }

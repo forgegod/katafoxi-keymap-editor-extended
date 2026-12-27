@@ -445,11 +445,24 @@ export function hostAssemblyRememberBlocked(this: EditorState): boolean {
   return this.hostAssemblies.length >= HOST_ASSEMBLY_LIMIT && !this.hostAssemblySaved()
 }
 
-export async function rememberHostAssembly(this: EditorState): Promise<void> {
-  if (this.hostRecoveryBusy || this.hostAssemblySaved() || this.hostAssemblyRememberBlocked()) return
+export async function rememberHostAssembly(
+  this: EditorState, input: HostAssemblyMetadata = this.hostLegend
+): Promise<void> {
+  const metadata = parseHostAssemblyMetadata(input)
+  if (!metadata || this.hostRecoveryBusy || this.hostAssemblySaved() || this.hostAssemblyRememberBlocked()) return
   const { view } = sanitizeAvailableHostView(this, this.hostLegend)
-  this.hostAssemblies = [...this.hostAssemblies, hostAssemblyFromView(crypto.randomUUID(), view)]
+  const item = hostAssemblyFromView(crypto.randomUUID(), { ...cloneHostColumns(view), ...metadata })
+  const next = hostAssemblyView(item)
+  const existing = this.hostAssemblies.find(entry => sameHostLegendView(hostAssemblyView(entry), next))
+  if (existing) return this.showHostAssembly(existing.id)
+  this.hostAssemblies = [...this.hostAssemblies, item]
+  const generation = this._selectGeneration
+  const changed = !sameHostLegendView(this.hostLegend, next)
+  if (changed) this.hostLegend = next
   await this._persistHostAssemblies()
+  if (changed && !(this.source === 'github' && this.githubMeta?.keymapPath)) {
+    await this._persistHostLegend(undefined, generation)
+  }
 }
 
 /** Only the active view's metadata travels with a GitHub snapshot. */
@@ -514,7 +527,7 @@ export function activeProfileId(this: EditorState, language: HostLanguageId): st
 
 /**
  * Two keycap languages for Differences. Position compares those layouts on
- * every level. Win AltGr marks only when English and `open` are both drawn.
+ * every level. Win AltGr marks require a supported Caps pair on the key.
  */
 export function _alignInputs(this: EditorState): {
   left: HostLayout

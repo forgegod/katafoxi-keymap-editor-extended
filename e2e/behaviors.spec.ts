@@ -31,7 +31,7 @@ async function loadClipboard(page: Page, source: string) {
 }
 
 async function expandLayers(page: Page) {
-  const unfold = page.getByRole('button', { name: 'Expand table & rules' })
+  const unfold = page.getByRole('button', { name: 'Manage layers & rules', expanded: false })
   if (await unfold.isVisible()) await unfold.press('Enter')
   await expect(page.getByRole('table', { name: 'Layer table' })).toBeVisible()
 }

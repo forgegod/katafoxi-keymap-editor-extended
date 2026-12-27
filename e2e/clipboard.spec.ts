@@ -134,7 +134,7 @@ test.describe('Clipboard source', () => {
     await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName(
       'Clipboard keyboard: clipboard (inferred)'
     )
-    await expect(page.getByRole('status')).toContainText(INFERRED_WARNING)
+    await expect(page.getByRole('status').filter({ hasText: INFERRED_WARNING })).toBeVisible()
     const bindingCount = layer0BindingCount(KEYMAP_TEXT)
     await expect
       .poll(() => page.getByRole('button', { name: /, layer 0/ }).count())

@@ -1,12 +1,6 @@
 <script lang="ts">
   import {
-    conditionalLayerHover,
-    getBehaviorCatalog,
-    hostLegendTableRow,
-    isHoldTapBinding,
-    resolveBinding,
-    type HostLegendColumn,
-    type KeyBindingNode
+    conditionalLayerHover
   } from '@keymap-editor/keymap-core'
   import { editor } from '../editor.svelte.js'
   import Button from './Common/Button.svelte'
@@ -16,7 +10,6 @@
     index: number
     name: string
     marked: boolean
-    binding: KeyBindingNode | undefined
     /** Full rule sentence for the layer this rule turns on. */
     whenTitle?: string | null
     /** Partner row while the other side of a conditional layer is hovered. */
@@ -25,8 +18,6 @@
 
   interface Props {
     row: HostLegendLayerRowModel
-    columns: HostLegendColumn[]
-    showAddColumn: boolean
     lastIndex: number
     dropTarget: boolean
     startRename: (index: number, trigger: HTMLButtonElement) => void
@@ -40,38 +31,13 @@
   }
 
   let {
-    row, columns, showAddColumn, lastIndex, dropTarget,
+    row, lastIndex, dropTarget,
     startRename, duplicateLayer, moveLayer, startDelete,
     startDrag, dragOver, dropMove, cancelDrag
   }: Props = $props()
 
   const label = $derived(`${row.name} (${row.index})`)
   const hiddenInStack = $derived(editor.multilangViewOn && row.index > 0)
-  const cells = $derived.by(() => {
-    void editor.hostLayoutRevision
-    const stacked = editor.multilangViewOn
-    return hostLegendTableRow(row.binding, editor.hostLegend, { allWide: stacked })
-  })
-  const sampleReason = $derived.by(() => {
-    const { binding } = row
-    if (!binding) return null
-    if (binding.value === '&trans') return 'Transparent, inherits lower layer'
-
-    // These can send keystrokes without a single tap code to sample.
-    const keymap = editor.draftKeymap
-    const dynamicKey = binding.params.length === 0 && (
-      binding.value === '&gresc' || binding.value === '&key_repeat' ||
-      keymap?.macros?.some(macro => macro.code === binding.value && macro.arity === 0) ||
-      keymap?.behaviorDefinitions?.some(def => def.code === binding.value &&
-        def.compatible === 'zmk,behavior-mod-morph' && def.arity === 0)
-    )
-    // resolveBinding also returns the first argument of firmware commands.
-    const sendsKey = getBehaviorCatalog().byCode[binding.value]?.params?.[0] === 'code' ||
-      isHoldTapBinding(binding)
-    if (!dynamicKey && (!sendsKey || !resolveBinding(binding).tap)) return 'Not OS-mapped'
-    if (cells.some(cell => cell.pair || cell.altGr || cell.altGrShift)) return null
-    return 'No sample glyph for this key'
-  })
   const layer0Raw = $derived(editor.layerView.layer0Raw)
 
   function hoverLayer() {
@@ -84,14 +50,6 @@
     editor.setLegendHover(null)
   }
 </script>
-
-{#snippet sample(glyph: string | undefined, enabled = true)}
-  {#if sampleReason && enabled}
-    <span role="img" aria-label={sampleReason} title={sampleReason}>—</span>
-  {:else}
-    {glyph ?? ''}
-  {/if}
-{/snippet}
 
 <tr
   data-layer={row.index}
@@ -113,28 +71,6 @@
     <strong class="layer-index">L{row.index}</strong>
     <span class="layer-name" title={row.whenTitle ?? undefined}>{row.name}</span>
   </th>
-  {#each columns as column, index (column.language)}
-    {@const cell = cells.find(item => item.language === column.language)}
-    <td
-      class:second={column.language !== 'en'}
-      class:off={!column.shown}
-      class:lang-start={index > 0}
-      class:dead={cell?.pairDead}
-    >
-      {@render sample(cell?.pair)}
-    </td>
-    {#if column.wide}
-      <td class="alt" class:off={!column.altGr} class:dead={cell?.altGrDead}>
-        {@render sample(cell?.altGr, column.altGr)}
-      </td>
-      <td class="alt" class:off={!column.altGrShift} class:dead={cell?.altGrShiftDead}>
-        {@render sample(cell?.altGrShift, column.altGrShift)}
-      </td>
-    {/if}
-  {/each}
-  {#if showAddColumn}
-    <td class="lang-start"></td>
-  {/if}
   <td class="action-cell">
     <div class="row-actions">
       <Button
@@ -237,24 +173,9 @@
     font-weight: 400;
   }
 
-  .second {
-    color: var(--accent-strong);
-  }
-
-  td.lang-start {
-    border-left: 2px solid color-mix(in srgb, var(--shade) 28%, transparent);
-  }
-
-  td.off,
-  tr:is(.off, .raw) :is(th, td:not(.action-cell)) {
+  tr:is(.off, .raw) th {
     color: color-mix(in srgb, var(--text-muted) 80%, var(--text));
     font-style: italic;
-  }
-
-  td.dead {
-    color: var(--warn-ink);
-    background: var(--warn-wash);
-    box-shadow: inset 0 0 0 1px var(--warn-border);
   }
 
   tr.drop-target {

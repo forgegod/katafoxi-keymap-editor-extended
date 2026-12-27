@@ -196,8 +196,8 @@ export class EditorState {
    */
   multilangView = $state(false)
   /**
-   * Session toggle. Soft wash tint per firmware layer on the keycap and in the
-   * legend table. Off by default; not stored with the legend view.
+   * Session toggle. Tint layer pills, keycaps, table rows, tabs and encoder rows.
+   * Off by default and independent of the host legend view.
    */
   layerTonesOn = $state(false)
   /** Full matrix + layout row/col rails on the board. Session-only; not stored. */
@@ -212,6 +212,9 @@ export class EditorState {
   /** Short hint while editing combos (key count or a shared chord). */
   comboNotice = $state<string | null>(null)
 
+  /** A partially parsed block must stay owned by the original firmware source. */
+  conditionalLayersUnparsed = $state(false)
+
   /** Which firmware layers are drawn on the keycap. */
   layerView = $state<LayerView>(standardLayerView())
   userLayouts = $state<UserHostLayout[]>([])
@@ -223,7 +226,7 @@ export class EditorState {
     return this.hostDeliverableLayoutIds.some(id => this._failedHostLayoutIds.has(id))
   }
   legendHover = $state<LegendHover | null>(null)
-  /** Sample key for the host-legend table; scanned once per draft, not per key. */
+  /** Board spotlight for the coach tour. */
   legendAnchorIndex = $derived(hostLegendAnchorIndex(this.draftKeymap))
   /** Persistent host-symbol catalog (docked, not per-cell popover). */
   hostSymbolCatalogOpen = $state(false)
@@ -397,6 +400,7 @@ export class EditorState {
     this.layout = null
     this.baselineLayout = null
     this.baselineKeymap = null
+    this.conditionalLayersUnparsed = false
     this.draftKeymap = null
     this.clearHistory()
     this.saving = false

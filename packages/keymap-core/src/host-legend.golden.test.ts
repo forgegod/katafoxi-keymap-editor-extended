@@ -9,7 +9,6 @@ import {
   composeKey,
   composeLegendDecode,
   HOST_KEY_IDS,
-  hostLegendTableRow,
   keycapFace,
   parseKeyBinding,
   setHostColumnAlt,
@@ -73,7 +72,6 @@ interface GoldenRecord {
   keycap: KeycapFace | null
   hold: string | null
   decode: LegendDecodeCard
-  table: ReturnType<typeof hostLegendTableRow>
 }
 
 interface GoldenSnapshot {
@@ -102,8 +100,7 @@ function captureSnapshot(): GoldenSnapshot {
           binding: bindingCode,
           keycap: legend ? keycapFace(legend) : null,
           hold: legend?.hold ?? null,
-          decode: composeLegendDecode(binding, view),
-          table: hostLegendTableRow(binding, view)
+          decode: composeLegendDecode(binding, view)
         })
       }
     }
@@ -131,7 +128,7 @@ describe('host legend golden', () => {
     expect(snapshot.records).toHaveLength(snapshot.views.length * snapshot.keys.length * snapshot.bindings.length)
   })
 
-  it('matches the stored keycap, table, and decode snapshot', context => {
+  it('matches the stored keycap and decode snapshot', context => {
     const actual = toJson(snapshot)
     if (UPDATE_GOLDEN) writeGolden(snapshot)
     if (!existsSync(GOLDEN_PATH)) {

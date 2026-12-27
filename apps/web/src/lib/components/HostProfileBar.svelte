@@ -22,13 +22,8 @@
   import Button from './Common/Button.svelte'
   import Modal from './Common/Modal.svelte'
 
-  let { showLayoutCue = true }: { showLayoutCue?: boolean } = $props()
-
   const hasCustomLayout = $derived(editor.hostLegend.columns.some(column => isUserHostLayoutId(column.layoutId)))
-  const showCue = $derived(showLayoutCue && (
-    editor.hostEditSession !== null ||
-    (hasCustomLayout && (editor.hostProfileNote !== null || editor.displayedHostLayoutSaveFailed))
-  ))
+  const showCue = $derived(editor.hostEditSession !== null || hasCustomLayout)
   const layoutCue = $derived(
     hasCustomLayout
       ? customLayoutCue()
@@ -150,13 +145,11 @@
 
 <style>
   .profile-note {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    z-index: 6;
-    width: min(280px, 70vw);
+    box-sizing: border-box;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     margin: 0;
-    padding: 8px 10px;
+    padding: 3px 6px;
     background: var(--surface);
     color: var(--text);
     border: 1px solid var(--border-soft);
@@ -172,6 +165,8 @@
   }
 
   .profile-dialog {
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
     width: min(360px, 86vw);
     padding: 16px 18px 14px;
     background: var(--surface);
@@ -197,7 +192,8 @@
     width: 100%;
     margin: 0 0 8px;
     padding: 6px 8px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
+    min-height: 24px;
     border-radius: 4px;
     font: inherit;
   }

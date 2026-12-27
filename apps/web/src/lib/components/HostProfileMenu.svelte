@@ -10,12 +10,11 @@
   import { editor } from '../editor.svelte.js'
   import { isUserHostLayoutId } from '../host-layout-store.js'
   import { clickOutside } from '../actions/click-outside'
-  import { legendPopover } from '../actions/legend-popover'
+  import { legendMenuKeys, legendPopover } from '../actions/legend-popover'
   import { pushEscapeHandler } from '../escape-stack'
   import { customLayoutCanBeSharedOnGitHub } from './HostProfileBar.svelte'
   import ProfileImportLayout from './ProfileImportLayout.svelte'
   import ProfileImportXkb from './ProfileImportXkb.svelte'
-  import { downloadFileName, downloadText } from '../download'
 
   interface Props {
     language: HostLanguageId
@@ -162,6 +161,7 @@
     }
     importKind = null
     onClose()
+    trigger?.focus({ preventScroll: true })
   }
 
   async function onLayoutFile(event: Event) {
@@ -203,6 +203,7 @@
   function selectLayout(id: string) {
     void editor.selectLanguageProfile(language, id)
     onClose()
+    trigger?.focus({ preventScroll: true })
   }
 
   function copyLayout(choice: HostLayoutChoice, event: MouseEvent) {
@@ -227,24 +228,6 @@
     event.stopPropagation()
     onClose()
     editor.beginDeleteHostProfile(language, id)
-  }
-
-  function exportLayout(id: string) {
-    const exported = editor.exportUserHostLayoutXkb(id)
-    if (!exported) return
-    downloadText(exported.text, downloadFileName(exported.name, 'xkb', 'layout'))
-    onClose()
-  }
-
-  function exportCustom(id: string, event: MouseEvent) {
-    event.stopPropagation()
-    exportLayout(id)
-  }
-
-  function exportActive(event: MouseEvent) {
-    event.stopPropagation()
-    if (!isUserHostLayoutId(activeId)) return
-    exportLayout(activeId)
   }
 
 </script>
@@ -304,12 +287,10 @@
         {#if customActive}
           <p><strong>{fullLabel} — {profileKind}</strong></p>
         {/if}
-        <p>Match your PC's active OS layout, or Alt+click a key to create a custom layout to export (Linux .xkb / Windows .klc / macOS .keylayout).</p>
-        {#if customActive}
-          <p>Open <strong>Host → Export</strong> for the Linux (.xkb), Windows (.klc) and macOS (.keylayout) install guides.</p>
-        {/if}
+        <p>Match your PC's active OS layout, or Alt+click a key to create a custom layout.</p>
+        <p>Select the profile first, then use <strong>Host → Export</strong> for Linux (.xkb), Windows (.klc) or macOS (.keylayout).</p>
       </div>
-      <ul class="profile-list" role="menu" aria-label="Profile {languageName}" aria-describedby={orientationId}>
+      <ul class="profile-list" use:legendMenuKeys role="menu" aria-label="Profile {languageName}" aria-describedby={orientationId}>
         {#each customs as profile (profile.id)}
           <li class="profile-row" role="none">
             <button
@@ -321,20 +302,6 @@
               onclick={() => selectLayout(profile.id)}
             >
               {profile.layoutName}
-            </button>
-            <button
-              type="button"
-              class="profile-icon"
-              role="menuitem"
-              title="Export xkb"
-              aria-label="Export {profile.layoutName}"
-              onclick={event => exportCustom(profile.id, event)}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 3v12" />
-                <path d="M8 11l4 4 4-4" />
-                <path d="M5 19h14" />
-              </svg>
             </button>
             <button
               type="button"
@@ -436,13 +403,6 @@
           </li>
         {/each}
         <li class="profile-sep" role="separator"></li>
-        {#if customActive}
-          <li class="profile-row" role="none">
-            <button type="button" class="profile-action" role="menuitem" onclick={exportActive}>
-              Export xkb
-            </button>
-          </li>
-        {/if}
         <li class="profile-row" role="none">
           <button
             type="button"
@@ -476,6 +436,8 @@
 
 <style>
   .profile-menu {
+    min-width: 24px;
+    max-width: 7rem;
     position: relative;
   }
 
@@ -538,6 +500,16 @@
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
   }
 
+  .profile-item, .profile-action {
+    min-height: 24px;
+    overflow-wrap: anywhere;
+  }
+
+  .profile-menu button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
   .profile-list {
     margin: 0;
     padding: 0;
@@ -545,6 +517,7 @@
   }
 
   .profile-orientation {
+    overflow-wrap: anywhere;
     padding: 4px 8px;
     border-bottom: 1px solid var(--border-soft);
     font-size: var(--font-xs);

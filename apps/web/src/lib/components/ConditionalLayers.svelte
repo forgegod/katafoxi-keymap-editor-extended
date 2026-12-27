@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import {
-    CONDITIONAL_LAYER_MIN_IF,
+    availableConditionalPairs,
     conditionalLayerCoverWarning,
     conditionalLayerSentence,
     conditionalLayersMatch,
@@ -13,9 +13,10 @@
   interface Props {
     /** True while the add form is open, so the legend strip stays expanded. */
     editing?: boolean
+    focusAddLayer: () => void
   }
 
-  let { editing = $bindable(false) }: Props = $props()
+  let { editing = $bindable(false), focusAddLayer }: Props = $props()
 
   const addButtonId = $props.id()
   let rulesEl = $state<HTMLDivElement>()
@@ -23,21 +24,21 @@
   let drafting = $state(false)
   let held = $state<number[]>([])
   let shown = $state<number | null>(null)
-  let notice = $state<string | null>(null)
-
   const names = $derived(editor.hostLegendLayerNames)
   const rules = $derived(editor.draftKeymap?.conditionalLayers ?? [])
-  const canAdd = $derived(names.length >= CONDITIONAL_LAYER_MIN_IF + 1)
-  const showChoices = $derived(names.map((_, index) => index).filter(index => !held.includes(index)))
-  const coverWarning = $derived(
-    shown == null ? null : conditionalLayerCoverWarning({ ifLayers: held, thenLayer: shown })
-  )
-  const addTitle = $derived.by(() => {
-    if (held.length < CONDITIONAL_LAYER_MIN_IF) return 'Hold at least two layers.'
-    if (shown == null) return 'Choose the layer that appears.'
-    return coverWarning ?? 'Add this rule'
-  })
-  const canCommit = $derived(held.length >= CONDITIONAL_LAYER_MIN_IF && shown != null)
+  const available = $derived(availableConditionalPairs(names.length, rules))
+  const canAdd = $derived(!editor.conditionalLayersUnparsed && available.length > 0)
+  const notice = $derived(editor.conditionalLayersUnparsed
+    ? 'Unparsed conditional rules are preserved in the source.'
+    : canAdd ? '' : 'No conditional pairs available. Add a layer to create more choices.')
+  const matching = $derived(available.filter(pair => held.every(index => pair.ifLayers.includes(index))))
+  const holds = $derived(new Set(matching
+    .filter(pair => shown === null || pair.thenLayer === shown)
+    .flatMap(pair => pair.ifLayers)))
+  const targets = $derived(new Set(matching.map(pair => pair.thenLayer)))
+  const selected = $derived(available.find(pair =>
+    shown !== null && conditionalLayersMatch(pair, { ifLayers: held, thenLayer: shown })
+  ))
 
   $effect(() => {
     if (editing) return
@@ -49,55 +50,48 @@
     event.stopPropagation()
     held = []
     shown = null
-    notice = null
     drafting = true
     editing = true
     await tick()
-    draftEl?.querySelector<HTMLButtonElement>('.when-chip')?.focus()
+    draftEl?.querySelector<HTMLButtonElement>('.when-chip:not(:disabled)')?.focus()
   }
 
-  async function closeDraft() {
+  async function closeDraft(committed = false) {
     drafting = false
-    notice = null
     editing = false
     await tick()
-    document.getElementById(addButtonId)?.focus()
+    const focus = committed
+      ? rulesEl?.querySelectorAll<HTMLButtonElement>('.when-remove')[rules.length - 1]
+      : document.getElementById(addButtonId)
+    if (focus) focus.focus()
+    else focusAddLayer()
   }
 
   function toggleHeld(index: number) {
-    notice = null
     if (held.includes(index)) held = held.filter(layer => layer !== index)
     else held = [...held, index].sort((a, b) => a - b)
-    if (shown != null && held.includes(shown)) shown = null
   }
 
   function pickShown(index: number) {
-    notice = null
     shown = shown === index ? null : index
   }
 
   function commit() {
-    if (shown == null || held.length < CONDITIONAL_LAYER_MIN_IF) return
-    const draft = { ifLayers: held, thenLayer: shown }
-    if (rules.some(rule => conditionalLayersMatch(rule, draft))) {
-      notice = 'That rule already exists.'
-      return
-    }
+    if (!canAdd || !selected) return
     const id = nextConditionalLayerId(held, names, rules)
-    editor.updateConditionalLayers([
-      ...rules,
-      { id, ifLayers: [...held], thenLayer: shown }
-    ])
-    void closeDraft()
+    editor.updateConditionalLayers([...rules, { id, ...selected }])
+    void closeDraft(true)
   }
 
   async function remove(index: number) {
+    if (editor.conditionalLayersUnparsed) return
     editor.updateConditionalLayers(rules.filter((_, i) => i !== index))
     await tick()
     const buttons = rulesEl?.querySelectorAll<HTMLButtonElement>('.when-remove')
     const next = buttons?.[index] ?? buttons?.[index - 1] ??
-      document.getElementById(addButtonId) ?? draftEl?.querySelector<HTMLButtonElement>('.when-chip')
-    next?.focus()
+      document.getElementById(addButtonId) ?? draftEl?.querySelector<HTMLButtonElement>('.when-chip:not(:disabled)')
+    if (next) next.focus()
+    else focusAddLayer()
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -113,10 +107,11 @@
     id={addButtonId}
     class="add-when"
     variant="accentOutline"
-    title="Hold two or more layers, then choose the layer that appears."
+    title="Hold two layers, then choose a higher layer."
     onclick={start}
   >Add conditional layer</Button>
 {/if}
+<span class="when-note" role="status">{notice}</span>
 {#if rules.length > 0 || drafting}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape bubbles from the rule controls.) -->
   <div class="when-block" bind:this={rulesEl} role="group" aria-label="Conditional layers" onkeydown={onKeydown}>
@@ -128,6 +123,7 @@
         <button
           type="button"
           class="when-remove"
+          disabled={editor.conditionalLayersUnparsed}
           aria-label={`Remove ${sentence}`}
           title={warning ?? 'Remove this rule'}
           onclick={() => remove(index)}
@@ -139,14 +135,16 @@
 
     {#if drafting}
       <p class="when-hint">
-        Hold two or more layers. The one marked Show appears while they are all held.
+        Hold two layers. Choose a higher layer to show while both are held.
       </p>
       <div class="when-draft" bind:this={draftEl}>
         <span class="when-kicker">Hold</span>
-        {#each names as name, index (index)}
+        {#each names.slice(1) as name, offset (offset)}
+          {@const index = offset + 1}
           <button
             type="button"
             class="when-chip"
+            disabled={!holds.has(index) && !held.includes(index)}
             class:on={held.includes(index)}
             aria-pressed={held.includes(index)}
             aria-label={`Hold ${name}`}
@@ -156,12 +154,13 @@
           </button>
         {/each}
         <span class="when-kicker">→ shows</span>
-        {#each names as name, index (index)}
+        {#each names.slice(1) as name, offset (offset)}
+          {@const index = offset + 1}
           <button
             type="button"
             class="when-chip then"
             class:on={shown === index}
-            disabled={held.includes(index)}
+            disabled={!targets.has(index)}
             aria-pressed={shown === index}
             aria-label={`Show ${name}`}
             onclick={() => pickShown(index)}
@@ -172,8 +171,8 @@
         <button
           type="button"
           class="when-commit"
-          disabled={!canCommit}
-          title={addTitle}
+          disabled={!selected || !canAdd}
+          title="Add this rule"
           onclick={commit}
         >
           Add
@@ -181,19 +180,11 @@
         <button
           type="button"
           class="when-cancel"
-          onclick={closeDraft}
+          onclick={() => void closeDraft()}
         >
           Cancel
         </button>
       </div>
-      {#if showChoices.length === 0}
-        <p class="when-note">Leave a layer out of the hold set. That layer is the one that appears.</p>
-      {:else if coverWarning}
-        <p class="when-note">{coverWarning}</p>
-      {/if}
-      {#if notice}
-        <p class="when-note" role="status">{notice}</p>
-      {/if}
     {/if}
   </div>
 {/if}
@@ -319,10 +310,12 @@
     outline-offset: 1px;
   }
 
+  .when-note:empty { position: absolute; }
+
   .when-note {
     margin: 0;
-    max-width: 36em;
-    color: var(--warn-ink);
+    max-width: min(36em, 100%);
+    color: var(--text-muted);
     font-size: var(--font-xs);
   }
 </style>

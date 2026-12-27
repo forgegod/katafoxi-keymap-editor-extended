@@ -90,6 +90,9 @@ describe('CoachTour', () => {
 
     for (let i = 0; i < titles.length; i++) {
       expect(dialog()?.textContent).toContain(titles[i])
+      if (i === 0) expect(dialog()?.textContent).toContain('ZMK binding')
+      if (i === 2) expect(dialog()?.textContent).toContain('Manage layers & rules')
+      if (i === 4) expect(dialog()?.textContent).toContain('+ Lang')
       if (i === titles.length - 1) break
       const next = [...document.querySelectorAll('button')].find(btn =>
         btn.textContent?.trim() === 'Next'

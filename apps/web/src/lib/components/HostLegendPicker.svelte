@@ -4,39 +4,23 @@
     conditionalLayerHover,
     conditionalLayerRowPeer,
     conditionalLayerWhenTitle,
-    encodeKeyBinding,
-    hostLanguagesAvailable,
-    hostLegendColumns,
     toggleShownLayer,
-    type HostLanguageId,
     type ParsedKeymap
   } from '@keymap-editor/keymap-core'
   import { editor } from '../editor.svelte.js'
-  import { isUserHostLayoutId } from '../host-layout-store.js'
   import { clickOutside } from '../actions/click-outside'
-  import HostAssemblyBar from './HostAssemblyBar.svelte'
-  import HostLegendLanguageHead from './HostLegendLanguageHead.svelte'
-  import HostSymbolCatalog from './HostSymbolCatalog.svelte'
+  import PressToggle from './Common/PressToggle.svelte'
   import HostLegendLayerRow, {
     type HostLegendLayerRowModel
   } from './HostLegendLayerRow.svelte'
   import ConditionalLayers from './ConditionalLayers.svelte'
   import Button from './Common/Button.svelte'
   import { layerToneStyle } from '../layer-tone'
-  import HostProfileBar, { customLayoutCue } from './HostProfileBar.svelte'
 
-  const view = $derived(editor.hostLegend)
   const layers = $derived(editor.layerView)
   const multilang = $derived(editor.multilangViewOn)
-  const columns = $derived(
-    multilang
-      ? hostLegendColumns(view).map(column => ({ ...column, wide: true, shown: true }))
-      : hostLegendColumns(view)
-  )
-  const addable = $derived(hostLanguagesAvailable(view))
   const markedLayers = $derived(layers.shown)
   const layerNames = $derived(editor.hostLegendLayerNames)
-  const anchorIndex = $derived(editor.legendAnchorIndex)
 
   interface Props {
     /** Keep the layer table expanded (coach tour). */
@@ -47,9 +31,6 @@
 
   let unfolded = $state(false)
   let detailsEl: HTMLDivElement | undefined
-  let openProfile = $state<HostLanguageId | null>(null)
-  let pickingNew = $state(false)
-  let pickingFor = $state<HostLanguageId | null>(null)
   // Capture the draft identity alongside the index for staged layer actions.
   type LayerDraft = { index: number; document: ParsedKeymap }
   let pendingRename = $state.raw<LayerDraft | null>(null)
@@ -78,32 +59,10 @@
         index,
         name,
         marked: markedLayers.includes(index),
-        binding: editor.draftKeymap?.layers[index]?.[anchorIndex],
         whenTitle: conditionalLayerWhenTitle(conditionalRules, index, layerNames),
         peer: conditionalLayerRowPeer(index, editor.legendHover, conditionalRules)
       })
     )
-  )
-  const sampleKey = $derived.by(() => {
-    const binding = allRows[0]?.binding
-    if (!binding) return '—'
-    return binding.value === '&kp' && binding.params.length === 1 && binding.params[0].params.length === 0
-      ? binding.params[0].value
-      : encodeKeyBinding(binding)
-  })
-  const showAddColumn = $derived(pickingNew || addable.length > 0)
-  const addColumnWidth = $derived(view.columns.length < 2 ? 7.5 : 4.5)
-  const hostColumnCount = $derived(
-    columns.reduce((count, column) => count + (column.wide ? 3 : 1), Number(showAddColumn))
-  )
-  const tableWidth = $derived(
-    columns.reduce((width, column) => width + (column.wide ? 10.5 : 4), 7.5) +
-      (showAddColumn ? addColumnWidth : 0)
-  )
-  const layoutCue = $derived(
-    view.columns.some(column => isUserHostLayoutId(column.layoutId))
-      ? customLayoutCue()
-      : 'Select the same language in your OS keyboard settings. Alt+click a character key to customize.'
   )
 
   function toggleLayer(index: number) {
@@ -284,12 +243,6 @@
       event.stopPropagation()
       return
     }
-    if (pickingNew || pickingFor) {
-      pickingNew = false
-      pickingFor = null
-      event.stopPropagation()
-      return
-    }
     if (renamingIndex != null) {
       cancelRename()
       event.stopPropagation()
@@ -322,9 +275,6 @@
     dismissStripChrome()
     cancelRename(false)
     cancelDrag()
-    pickingNew = false
-    pickingFor = null
-    openProfile = null
   }
 </script>
 
@@ -341,14 +291,18 @@
     <div class="layer-pills">
       <span class="lane-label">Layer</span>
       {#each allRows as row (row.index)}
-        {@const on = row.index === 0 ? !layers.layer0Raw : row.marked}
+        {@const suppressed = multilang && row.index > 0}
+        {@const on = !suppressed && (row.index === 0 ? !layers.layer0Raw : row.marked)}
         <button
           type="button"
           class="layer-switch"
           data-tour="layer-eye"
           aria-pressed={on}
-          aria-label={row.index === 0 ? `Show host legend L0 ${row.name}` : `Show L${row.index} ${row.name}`}
-          style={layerToneStyle(row.index)}
+          class:toned={editor.layerTonesOn && on}
+          disabled={suppressed}
+          title={suppressed ? 'Hidden while Stack is on' : undefined}
+          aria-label={suppressed ? `L${row.index} ${row.name}, hidden while Stack is on` : row.index === 0 ? `Show host legend L0 ${row.name}` : `Show L${row.index} ${row.name}`}
+          style={editor.layerTonesOn && on ? layerToneStyle(row.index) : undefined}
           onclick={() => toggleLayer(row.index)}
           onmouseenter={() => editor.setLegendHover(conditionalLayerHover(row.index, conditionalRules))}
           onmouseleave={() => editor.setLegendHover(null)}
@@ -362,16 +316,32 @@
           <span class="switch-name">{row.name}</span>
         </button>
       {/each}
+      <span class="stack-note" role="status">{multilang && allRows.length > 1 ? 'L1+ hidden while Stack is active' : ''}</span>
     </div>
+    <PressToggle
+      class="view-toggle"
+      density="bar"
+      pressed={editor.layerTonesOn}
+      aria-label="Layer colors"
+      title="Tint each firmware layer on the key with a soft wash."
+      onclick={() => (editor.layerTonesOn = !editor.layerTonesOn)}
+    >
+      <svg class="layer-tones-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <rect x="0" y="1" width="16" height="3" rx="0.5" opacity="0.4" />
+        <rect x="0" y="5" width="16" height="3" rx="0.5" opacity="0.58" />
+        <rect x="0" y="9" width="16" height="3" rx="0.5" opacity="0.76" />
+        <rect x="0" y="13" width="16" height="3" rx="0.5" opacity="0.94" />
+      </svg>
+      <span class="view-label">Colors</span>
+    </PressToggle>
     <Button
       class="fold-details"
-      aria-label={open ? 'Collapse table & rules' : 'Expand table & rules'}
       aria-expanded={open}
       aria-controls="layer-details-area"
       disabled={forceOpen}
       onclick={toggleDetails}
     >
-      Table &amp; rules
+      Manage layers &amp; rules
       <svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
         <path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" />
       </svg>
@@ -384,54 +354,18 @@
         <div class="layer-details">
           <div class="legend-table">
             <div class="legend-scroll">
-              <table aria-label="Layer table" style:width={`calc(${tableWidth}rem + var(--actions-width))`}>
-                <colgroup><col style:width="7.5rem" /></colgroup>
-                <colgroup>
-                  {#each columns as column (column.language)}
-                    <col style:width={column.wide ? '6.5rem' : '4rem'} />
-                    {#if column.wide}<col span="2" style:width="2rem" />{/if}
-                  {/each}
-                  {#if showAddColumn}<col style:width={`${addColumnWidth}rem`} />{/if}
-                </colgroup>
-                <colgroup><col style:width="var(--actions-width)" /></colgroup>
+              <table aria-label="Layer table">
+                <colgroup><col /><col style:width="var(--actions-width)" /></colgroup>
                 <thead>
-                  <tr class="boundary-head">
-                    <th scope="colgroup">
-                      <span>Firmware (.keymap)</span>
-                      <span class="boundary-meta">HID keycodes</span>
-                    </th>
-                    <th scope="colgroup" colspan={hostColumnCount}>
-                      <span>OS keyboard layout</span> · <span>Sample key: {sampleKey}</span>
-                      <span class="boundary-meta">Preview &amp; edit · .keymap and OS settings unchanged</span>
-                    </th>
-                    <th scope="colgroup">
-                      Layer priority
-                      <span class="boundary-meta">L0 fixed. References preserved.</span>
-                    </th>
-                  </tr>
                   <tr>
                     <th scope="col">Layer</th>
-                    {#each columns as column, index (column.language)}
-                      <HostLegendLanguageHead
-                        {column}
-                        interactive
-                        groupStart={index > 0}
-                        languagesStacked={multilang}
-                        bind:pickingFor
-                        bind:pickingNew
-                        bind:openProfile
-                      />
-                    {/each}
-                    {#if showAddColumn}
-                      <HostLegendLanguageHead interactive bind:pickingFor bind:pickingNew bind:openProfile />
-                    {/if}
-                    <th scope="col">Actions</th>
+                    <th scope="col">Priority &amp; actions</th>
                   </tr>
                 </thead>
                 <tbody id="host-legend-layers">
                   {#each allRows as row (row.index)}
                     <HostLegendLayerRow
-                      {row} {columns} {showAddColumn}
+                      {row}
                       lastIndex={allRows.length - 1}
                       dropTarget={dropTarget === row.index}
                       {startRename} {duplicateLayer} {moveLayer} {startDelete}
@@ -439,7 +373,7 @@
                     />
                     {#if renamingIndex === row.index}
                       <tr class="rename-row">
-                        <td colspan={hostColumnCount + 2}>
+                        <td colspan="2">
                           <div class="action-form">
                             <label>
                               Layer name
@@ -466,18 +400,17 @@
           </div>
           <div class="layer-action-footer">
             <Button class="add-layer" variant="accentOutline" onclick={() => editor.addLayer()}>Add Layer</Button>
-            <ConditionalLayers bind:editing={editingWhen} />
-            <HostAssemblyBar />
+            <ConditionalLayers
+              bind:editing={editingWhen}
+              focusAddLayer={() => panelEl?.querySelector<HTMLButtonElement>('.add-layer')?.focus()}
+            />
           </div>
           <div class="operation-feedback" role="status" aria-live="polite" aria-atomic="true">{operationMessage}</div>
-          <p class="layout-cue" aria-live="polite">{layoutCue}</p>
         </div>
       </div>
     {/if}
   </div>
 
-  <HostSymbolCatalog />
-  <HostProfileBar showLayoutCue={!open} />
   {#if pendingDelete}
     <div class="delete-confirm" role="alertdialog" aria-modal="true" aria-label="Delete layer" aria-describedby="layer-delete-message">
       <p id="layer-delete-message">Delete layer {pendingDelete.label}?</p>
@@ -503,11 +436,15 @@
 
   .layer-strip {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
+    justify-content: flex-end;
   }
 
   .layer-pills {
+    margin-inline-end: auto;
+    max-width: 100%;
     display: flex;
     flex-wrap: wrap;
     min-width: 0;
@@ -532,7 +469,17 @@
   }
 
   .layer-switch[aria-pressed='true'] {
-    border-style: solid;
+    border: 1.5px solid var(--accent);
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .layer-switch:disabled {
+    cursor: default;
+    font-style: italic;
+  }
+
+  .layer-switch.toned {
     border-color: color-mix(in srgb, var(--layer-tone) 45%, var(--text));
     background: color-mix(in srgb, var(--layer-tone) 16%, var(--surface));
     color: var(--text);
@@ -547,7 +494,7 @@
     stroke-linejoin: round;
   }
 
-  .layer-switch[aria-pressed='true'] svg {
+  .layer-switch.toned svg {
     color: color-mix(in srgb, var(--layer-tone) 45%, var(--text));
   }
 
@@ -567,9 +514,23 @@
 
   .layer-strip :global(.fold-details) {
     flex: none;
-    margin-inline-start: auto;
     border-color: var(--text-muted);
   }
+
+  .layer-strip :global(.view-toggle) {
+    margin: 0;
+    height: var(--chrome-h);
+    border-color: var(--border-strong);
+  }
+
+  .layer-strip :global(.view-toggle.on) {
+    border-color: var(--accent);
+    box-shadow: inset 0 -2px var(--accent);
+  }
+
+  .stack-note { font-size: var(--font-xs); }
+  .stack-note:empty { position: absolute; }
+  .layer-tones-icon { fill: currentColor; }
 
   .chevron {
     flex: none;
@@ -597,29 +558,14 @@
     padding-block: 4px;
   }
 
-  .layer-action-footer :global(.assemblies) {
-    box-sizing: border-box;
-    min-width: 0;
-    max-width: 100%;
-    margin-block: -3px;
-  }
-
   .legend-scroll {
     /* Six 28px controls, five gaps and room for cell padding and focus rings. */
     --actions-width: 204px;
-    overflow-x: auto;
-    scroll-padding-inline: 4px;
-  }
-
-  .layout-cue {
-    margin: 0;
-    padding-block: 1px;
-    font-size: var(--font-xs);
-    line-height: 1.35;
-    color: var(--text-muted);
+    max-width: 27rem;
   }
 
   table {
+    width: 100%;
     table-layout: fixed;
     border-collapse: collapse;
     border: 1px solid var(--border-soft);
@@ -634,36 +580,11 @@
     font-weight: 700;
   }
 
-  .boundary-head th {
-    overflow-wrap: anywhere;
-    padding-block: 1px;
-    vertical-align: top;
-    background: var(--surface-sunken);
-    color: var(--text);
-    line-height: 1.25;
-  }
-
-  .boundary-head th + th {
-    border-inline-start-color: var(--border-strong);
-  }
-
-  .boundary-meta {
-    display: block;
-    max-width: min(100%, calc(100vw - 9.5rem));
-    color: var(--text-muted);
-    font-weight: 400;
-    line-height: 1.25;
-  }
-
   .legend-scroll :global(button),
   .layer-action-footer > :global(.ui-btn) {
     min-width: 24px;
     min-height: 24px;
     font-size: var(--font-xs);
-  }
-
-  .legend-scroll :global(.lang-list) {
-    max-height: min(20rem, 70vh, var(--legend-popover-max-height, 70vh));
   }
 
   .rename-row td {
@@ -672,10 +593,8 @@
 
   .action-form {
     display: flex;
-    position: sticky;
-    inset-inline-start: 4px;
     width: fit-content;
-    max-width: calc(100vw - 4rem);
+    max-width: 100%;
     flex-wrap: wrap;
     align-items: flex-end;
     gap: 4px;
@@ -716,15 +635,6 @@
   .host-legend-strip :global(.legend-scroll :is(button, input, select):focus-visible) {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
-  }
-
-  .host-legend-strip :global(.profile-note) {
-    position: static;
-    box-sizing: border-box;
-    width: fit-content;
-    max-width: 100%;
-    margin-top: 4px;
-    overflow-wrap: anywhere;
   }
 
   .delete-confirm {

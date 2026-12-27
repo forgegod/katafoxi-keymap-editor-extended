@@ -1,11 +1,11 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import {
     hostLevelLabels,
     addHostLanguage,
     hostLanguageName,
     hostLanguagesAvailable,
     hostLayoutChoice,
-    hostLayoutChoiceLabel,
     isAddableHostLanguage,
     removeHostLanguage,
     replaceHostLanguage,
@@ -20,16 +20,14 @@
   import EyeToggle from './EyeToggle.svelte'
   import PressToggle from './Common/PressToggle.svelte'
   import HostProfileMenu from './HostProfileMenu.svelte'
-  import { legendPopover } from '../actions/legend-popover'
+  import { legendMenuKeys, legendPopover } from '../actions/legend-popover'
   import LangFlag from './LangFlag.svelte'
 
+  const levelFields = ['altGr', 'altGrShift'] as const
   const REMOVE_LANGUAGE = '__remove__'
 
   interface Props {
     column?: HostLegendColumn
-    interactive: boolean
-    /** First column of a language after the base — stronger left edge between languages. */
-    groupStart?: boolean
     /** Multilang face shows every column; the eye waits until that face is off. */
     languagesStacked?: boolean
     pickingFor?: HostLanguageId | null
@@ -39,8 +37,6 @@
 
   let {
     column,
-    interactive,
-    groupStart = false,
     languagesStacked = false,
     pickingFor = $bindable(null),
     pickingNew = $bindable(false),
@@ -52,7 +48,7 @@
   const modifier = $derived(choice?.osTag === 'macos' ? 'Option' : 'AltGr')
   const language = $derived(column?.language)
   const extra = $derived(language != null && isAddableHostLanguage(language))
-  const needsHostLanguage = $derived(editor.hostLegend.columns.length < 2)
+  let trigger: HTMLButtonElement
   const languageName = $derived(choice?.languageName ?? language ?? '')
   const choosing = $derived(language != null && pickingFor === language)
   const addable = $derived(hostLanguagesAvailable(editor.hostLegend))
@@ -61,33 +57,14 @@
     const open = column ? choosing : pickingNew
     if (!open) return
     return pushEscapeHandler(() => {
-      if (column) pickingFor = null
-      else pickingNew = false
+      closeLangMenu()
+      trigger?.focus()
     })
   })
-
-  /** Keep the document outside-close listener from seeing presses on menu items. */
-  function holdLangMenu(event: Event) {
-    event.stopPropagation()
-  }
 
   function closeLangMenu() {
     if (column) pickingFor = null
     else pickingNew = false
-  }
-
-  function activeProfileLabel(): string {
-    if (!language) return ''
-    const id = editor.activeProfileId(language)
-    const user = editor.profilesForLanguage(language).find(profile => profile.id === id)
-    const full = user
-      ? user.name
-      : (() => {
-          const selected = hostLayoutChoice(id)
-          return selected ? hostLayoutChoiceLabel(selected) : ''
-        })()
-    const paren = full.match(/\(([^)]+)\)\s*$/)
-    return paren ? paren[1] : full
   }
 
   function toggleLanguage() {
@@ -102,16 +79,26 @@
     openProfile = null
   }
 
+  // Replacing a keyed column removes its trigger. Focus the new column or + Lang.
+  async function focusLanguage(value?: string) {
+    const lane = trigger.closest('.host-pipeline')
+    await tick()
+    const changed = value && lane?.querySelector<HTMLButtonElement>(`[data-language="${value}"] .lang-flag`)
+    const fallback = lane?.querySelector<HTMLButtonElement>('.add-language')
+    if (changed) changed.focus()
+    else fallback?.focus()
+  }
+
   function pickNewLanguage(value: string) {
     if (!isAddableHostLanguage(value)) return
     pickingNew = false
     pickingFor = null
     void editor.commitHostMap(addHostLanguage(editor.hostLegend, value))
+    void focusLanguage(value)
   }
 
   function toggleLanguagePicker() {
     if (!column || !language || !extra) return
-    if (!column.wide) void editor.commitHostMap(toggleHostLanguage(editor.hostLegend, language))
     pickingNew = false
     pickingFor = pickingFor === language ? null : language
     openProfile = null
@@ -123,6 +110,7 @@
       pickingNew = false
       pickingFor = null
       void editor.commitHostMap(removeHostLanguage(editor.hostLegend, language))
+      void focusLanguage()
       return
     }
     if (!isAddableHostLanguage(value) || value === language) {
@@ -132,6 +120,7 @@
     pickingNew = false
     pickingFor = null
     void editor.commitHostMap(replaceHostLanguage(editor.hostLegend, language, value))
+    void focusLanguage(value)
   }
 
   function toggleAlt(field: 'altGr' | 'altGrShift', on: boolean) {
@@ -151,341 +140,164 @@
     editor.setLegendHover(null)
   }
 
-  function focusLangList(node: HTMLUListElement) {
-    const first = node.querySelector('button.lang-item:not(:disabled)')
-    if (first instanceof HTMLButtonElement) first.focus()
-  }
 </script>
 
-{#if !column}
-  <th scope="col" class="add-language-cell lang-start" class:prompt={needsHostLanguage}>
-    <div class="lang-head" class:host-prompt={needsHostLanguage}>
-      {#if needsHostLanguage}
-        <span class="prompt-label">Computer language</span>
-      {/if}
-      <div
-        class="lang-menu"
-        use:clickOutside={{
-          enabled: pickingNew,
-          closestSelector: '.lang-menu',
-          handler: closeLangMenu
-        }}
-      >
-        <button
-          type="button"
-          class="add-language"
-          aria-label={needsHostLanguage ? 'Computer language' : 'Add language'}
-          title={needsHostLanguage ? 'Computer language' : 'Add language'}
-          aria-haspopup="listbox"
-          aria-expanded={pickingNew}
-          disabled={addable.length === 0}
-          onclick={toggleAddLanguage}
-        >
-          {#if needsHostLanguage}
-            <span class="add-label">Choose</span>
-          {:else}
-            <span class="add-mark" aria-hidden="true">+</span>
-            <span class="add-label">Lang</span>
-          {/if}
-          <span class="caret" aria-hidden="true"></span>
-        </button>
-        {#if pickingNew}
-          <ul
-            class="lang-list"
-            role="listbox"
-            aria-label="Language"
-            use:legendPopover
-            use:focusLangList
-            onpointerdown={holdLangMenu}
-          >
-            {#each addable as option (option)}
-              <li role="none">
-                <button
-                  type="button"
-                  class="lang-item"
-                  role="option"
-                  aria-selected="false"
-                  onclick={() => pickNewLanguage(option)}
-                >
-                  <LangFlag language={option} />
-                  <span>{hostLanguageName(option)}</span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
-    </div>
-  </th>
-{:else}
-  <th scope="col" class:narrow={!column.wide} class:lang-start={groupStart}>
-    <div class="lang-head" class:narrow={!column.wide}>
-      {#if interactive}
-        <div class="lang-row">
-          <EyeToggle
-            on={languagesStacked || column.shown}
-            disabled={languagesStacked}
-            label={
-              languagesStacked
-                ? `${choice?.languageName ?? language} stays on the key while languages are stacked`
-                : column.shown
-                  ? `Hide ${choice?.languageName ?? language}`
-                  : `Show ${choice?.languageName ?? language}`
-            }
-            dataTour="language-eye"
-            onclick={toggleLanguage}
-          />
-          {#if extra && language}
-            <div
-              class="lang-menu"
-              use:clickOutside={{
-                enabled: choosing,
-                closestSelector: '.lang-menu',
-                handler: closeLangMenu
-              }}
-            >
-              <button
-                type="button"
-                class="lang-flag"
-                title={choice?.languageName ?? language}
-                aria-label={`Language ${choice?.languageName ?? language}`}
-                aria-haspopup="listbox"
-                aria-expanded={choosing}
-                onclick={toggleLanguagePicker}
-              >
-                <LangFlag {language} />
-                <span class="caret" aria-hidden="true"></span>
-              </button>
-              {#if choosing}
-                <ul
-                  class="lang-list"
-                  role="listbox"
-                  aria-label="Language"
-                  use:legendPopover
-                  use:focusLangList
-                  onpointerdown={holdLangMenu}
-                >
-                  <li role="none">
-                    <button
-                      type="button"
-                      class="lang-item selected"
-                      role="option"
-                      aria-selected="true"
-                      disabled
-                    >
-                      <LangFlag {language} />
-                      <span>{hostLanguageName(language)}</span>
-                    </button>
-                  </li>
-                  {#each addable as option (option)}
-                    <li role="none">
-                      <button
-                        type="button"
-                        class="lang-item"
-                        role="option"
-                        aria-selected="false"
-                        onclick={() => changeLanguage(option)}
-                      >
-                        <LangFlag language={option} />
-                        <span>{hostLanguageName(option)}</span>
-                      </button>
-                    </li>
-                  {/each}
-                  <li class="lang-sep" aria-hidden="true"></li>
-                  <li role="none">
-                    <button
-                      type="button"
-                      class="lang-item danger"
-                      role="option"
-                      aria-selected="false"
-                      onclick={() => changeLanguage(REMOVE_LANGUAGE)}
-                    >
-                      Remove language
-                    </button>
-                  </li>
-                </ul>
-              {/if}
-            </div>
-          {:else}
-            <span class="lang-flag" title={languageName}>
-              {#if language}<LangFlag {language} alt={languageName} />{/if}
-            </span>
-          {/if}
-        </div>
-        <div class="lang-tools" hidden={!column.wide}>
-          {#if column.wide}
-            <HostProfileMenu
-              language={column.language}
-              languageName={choice?.languageName ?? column.language}
-              open={openProfile === column.language}
-              onToggle={() => {
-                pickingFor = null
-                openProfile = openProfile === column.language ? null : column.language
-              }}
-              onClose={() => {
-                if (openProfile === column.language) openProfile = null
-              }}
-            />
-          {/if}
-        </div>
+{#snippet languageMenu()}
+  <div class="lang-menu" use:clickOutside={{ enabled: column ? choosing : pickingNew, handler: closeLangMenu }}>
+    <button
+      bind:this={trigger}
+      type="button"
+      class={column ? 'lang-flag' : 'add-language'}
+      aria-label={column ? `Language ${languageName}` : 'Add language'}
+      title={column ? languageName : 'Add language'}
+      aria-haspopup="listbox"
+      aria-expanded={column ? choosing : pickingNew}
+      onclick={column ? toggleLanguagePicker : toggleAddLanguage}
+    >
+      {#if column}
+        <LangFlag language={column.language} />
+        {column.language.toUpperCase()}
       {:else}
-        <div class="lang-row">
-          <span class="eye-spacer"></span>
-          <span class="lang-flag" title={languageName}>
-            {#if language}<LangFlag {language} alt={languageName} />{/if}
-          </span>
-        </div>
-        {#if column.wide}
-          <span class="profile-name">{activeProfileLabel()}</span>
-        {/if}
+        <span class="add-mark" aria-hidden="true">+</span>
+        <span class="add-label">Lang</span>
       {/if}
-    </div>
-  </th>
-  {#if column.wide}
-    <th
-      scope="col"
-      class="alt-head"
-      onmouseenter={interactive ? () => hoverAlt('altGr') : undefined}
-      onmouseleave={interactive ? clearHover : undefined}
-    >
-      <div class="alt-turn">
-        {#if interactive}
-          <PressToggle
-            class="col-toggle"
-            density="pill"
-            pressed={column.altGr}
-            aria-label={modifier}
-            title={modifier}
-            onclick={() => toggleAlt('altGr', column.altGr)}
-          >
-            {labels[2]}
-          </PressToggle>
-        {:else}
-          <span class="alt-label">{labels[2]}</span>
+      <span class="caret" aria-hidden="true"></span>
+    </button>
+    {#if column ? choosing : pickingNew}
+      <ul class="lang-list" role="listbox" aria-label="Language"
+        use:legendPopover use:legendMenuKeys>
+        {#if column}
+          <li role="none">
+            <button type="button" class="lang-item selected" role="option" aria-selected="true" disabled>
+              <LangFlag language={column.language} />
+              <span>{hostLanguageName(column.language)}</span>
+            </button>
+          </li>
         {/if}
-      </div>
-    </th>
-    <th
-      scope="col"
-      class="alt-head"
-      onmouseenter={interactive ? () => hoverAlt('altGrShift') : undefined}
-      onmouseleave={interactive ? clearHover : undefined}
-    >
-      <div class="alt-turn">
-        {#if interactive}
-          <PressToggle
-            class="col-toggle"
-            density="pill"
-            pressed={column.altGrShift}
-            aria-label="{modifier}+Shift"
-            title="{modifier}+Shift"
-            onclick={() => toggleAlt('altGrShift', column.altGrShift)}
-          >
-            {labels[3]}
-          </PressToggle>
-        {:else}
-          <span class="alt-label">{labels[3]}</span>
+        {#each addable as option (option)}
+          <li role="none">
+            <button type="button" class="lang-item" role="option" aria-selected="false"
+              onclick={() => {
+                trigger?.focus()
+                if (column) changeLanguage(option)
+                else pickNewLanguage(option)
+              }}>
+              <LangFlag language={option} />
+              <span>{hostLanguageName(option)}</span>
+            </button>
+          </li>
+        {/each}
+        {#if column}
+          <li class="lang-sep" aria-hidden="true"></li>
+          <li role="none">
+            <button type="button" class="lang-item danger" role="option" aria-selected="false"
+              onclick={() => changeLanguage(REMOVE_LANGUAGE)}>Remove language</button>
+          </li>
         {/if}
-      </div>
-    </th>
-  {/if}
+      </ul>
+    {/if}
+  </div>
+{/snippet}
+
+{#if column}
+  <div class="lang-head" data-language={column.language} role="group" aria-label={languageName}>
+    <EyeToggle
+      on={languagesStacked || column.shown}
+      disabled={languagesStacked}
+      label={languagesStacked ? `${languageName} stays on the key while languages are stacked`
+        : column.shown ? `Hide ${languageName}` : `Show ${languageName}`}
+      dataTour="language-eye"
+      onclick={toggleLanguage}
+    />
+    {#if extra}
+      {@render languageMenu()}
+    {:else}
+      <span class="lang-flag" title={languageName}>
+        <LangFlag language={column.language} /> {column.language.toUpperCase()}
+      </span>
+    {/if}
+    <HostProfileMenu
+      language={column.language}
+      {languageName}
+      open={openProfile === column.language}
+      onToggle={() => {
+        pickingFor = null
+        pickingNew = false
+        openProfile = openProfile === column.language ? null : column.language
+      }}
+      onClose={() => {
+        if (openProfile === column.language) openProfile = null
+      }}
+    />
+    {#each levelFields as kind, index}
+      {@const name = index ? `${modifier}+Shift` : modifier}
+      {@const pressed = column[kind]}
+      <PressToggle
+        class="col-toggle"
+        density="pill"
+        {pressed}
+        aria-label={`Show ${languageName} ${name}`}
+        title={name}
+        onmouseenter={() => hoverAlt(kind)}
+        onmouseleave={clearHover}
+        onfocus={() => hoverAlt(kind)}
+        onblur={clearHover}
+        onclick={() => toggleAlt(kind, pressed)}
+      >{labels[index + 2]}</PressToggle>
+    {/each}
+  </div>
+{:else}
+  {@render languageMenu()}
 {/if}
 
 <style>
-  th {
-    padding: 2px 5px;
-    text-align: left;
-    font-weight: 500;
-    white-space: nowrap;
-    border: 1px solid color-mix(in srgb, var(--shade) 8%, transparent);
-    font-size: var(--font-sm);
-    color: var(--text-muted);
-  }
-
-  th.narrow {
-    min-width: 0;
-    width: 1%;
-  }
-
-  th.lang-start {
-    border-left: 2px solid color-mix(in srgb, var(--shade) 28%, transparent);
-  }
-
-  th.alt-head {
-    width: 1%;
-    padding: 2px 3px;
-    vertical-align: middle;
-    text-align: center;
-  }
-
-  /*
-   * Rotate the whole chip −90° so glyph relative orientation stays (⎇ stays upright
-   * vs R/⇧). writing-mode reorients each codepoint and misdraws ⎇.
-   */
-  .alt-turn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.55rem;
-    height: max(3rem, 4em);
-    margin: 0 auto;
-  }
-
-  .alt-turn :global(.col-toggle),
-  .alt-turn .alt-label {
-    flex: none;
-    transform: rotate(-90deg);
-    white-space: nowrap;
-  }
-
-  .alt-turn :global(.col-toggle:not(.on, :hover, :disabled)) {
-    border-color: var(--border-strong);
-  }
-
-  .alt-turn .alt-label {
-    display: inline-block;
-    padding: 1px 6px;
-  }
-
   .lang-head {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .lang-head.narrow {
-    min-width: 0;
-    width: 1%;
-  }
-
-  .lang-row {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 4px;
-    min-width: 0;
+    flex-wrap: wrap;
+    max-width: 100%;
+    box-sizing: border-box;
+    gap: 3px;
+    padding: 2px 4px;
+    border-radius: 7px;
+    border: 1px solid var(--border-soft);
+    background: var(--surface-sunken);
+    color: var(--text);
+    font-size: var(--font-sm);
   }
 
-  .lang-tools {
-    display: flex;
-    align-items: stretch;
-    min-width: 0;
-    width: 100%;
+  .lang-head :global(.eye),
+  .lang-head :global(.col-toggle),
+  .lang-flag,
+  .lang-item {
+    min-height: 24px;
+    min-width: 24px;
+    box-sizing: border-box;
+    font: inherit;
   }
 
-  .lang-tools :global(.profile-menu) {
-    display: flex;
-    width: 100%;
-    min-width: 0;
+  .lang-head :global(.eye) {
+    justify-content: center;
+    opacity: 1;
   }
 
-  .lang-tools :global(.profile-trigger) {
-    width: 100%;
+  .lang-head :global(.eye:focus-visible),
+  .lang-item:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
-  .lang-tools[hidden] {
-    display: none;
+  .lang-head :global(.col-toggle) {
+    font-family: var(--glyph-font);
+  }
+
+  .lang-head :global(.col-toggle:not(.on)) {
+    border-color: var(--text-muted);
+    border-style: dashed;
+  }
+
+  .lang-head :global(.col-toggle.on) {
+    box-shadow: inset 0 -2px var(--accent);
   }
 
   .lang-menu {
@@ -496,15 +308,15 @@
     position: absolute;
     top: calc(100% + 2px);
     left: 0;
-    z-index: 9;
+    z-index: var(--z-popover);
     min-width: 10rem;
-    max-height: min(20rem, 70vh);
+    max-height: min(20rem, 70vh, var(--legend-popover-max-height, 70vh));
     margin: 0;
     padding: 4px 0;
     overflow: auto;
     list-style: none;
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
   }
@@ -537,17 +349,15 @@
 
   .lang-item:disabled {
     cursor: default;
-    opacity: 0.85;
   }
 
   .lang-item:hover:not(:disabled),
   .lang-item:focus-visible {
     background: color-mix(in srgb, var(--accent) 8%, transparent);
-    outline: none;
   }
 
   .lang-item.danger {
-    color: var(--danger, #b42318);
+    color: var(--danger-ink);
   }
 
   .lang-sep {
@@ -555,10 +365,6 @@
     margin: 4px 8px;
     padding: 0;
     background: var(--border);
-  }
-
-  .add-language-cell {
-    width: 1%;
   }
 
   .add-language {
@@ -614,22 +420,11 @@
     transform: rotate(180deg);
   }
 
-  .host-prompt {
-    gap: 6px;
-  }
-
-  .prompt-label {
-    font-size: var(--font-xs);
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    line-height: 1.2;
-    color: var(--accent);
-  }
-
   .lang-flag {
     display: inline-flex;
     align-items: center;
-    line-height: 0;
+    gap: 3px;
+    font-weight: 700;
   }
 
   button.lang-flag {
@@ -639,7 +434,7 @@
     border: 1px solid var(--border-strong);
     border-radius: 4px;
     background: var(--surface);
-    color: var(--paper-ink);
+    color: var(--text);
     cursor: pointer;
   }
 
@@ -665,23 +460,5 @@
 
   button.lang-flag[aria-expanded='true'] .caret {
     transform: rotate(180deg);
-  }
-
-  .profile-name {
-    display: block;
-    width: 100%;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: var(--font-sm);
-    color: var(--text-muted);
-  }
-
-  .eye-spacer {
-    display: inline-block;
-    width: 16px;
-    height: 16px;
-    padding: 1px;
   }
 </style>

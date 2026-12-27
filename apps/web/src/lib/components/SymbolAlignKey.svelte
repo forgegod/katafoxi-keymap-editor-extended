@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { symbolAlignPairFromView } from '@keymap-editor/keymap-core'
   import { editor } from '../editor.svelte.js'
   import Button from './Common/Button.svelte'
 
@@ -6,11 +7,13 @@
   let expanded = $state(false)
   const detailsId = $props.id()
   const marksOn = $derived(editor.canAlignHostSymbols && editor.symbolAlignOn)
+  const pair = $derived(symbolAlignPairFromView(editor.hostLegend))
   const showWin = $derived(editor.symbolAlignShowsWinAltGr)
 </script>
 
-{#if marksOn}
+{#if marksOn && pair}
   <section class="align-key" class:expanded aria-label="Symbol difference marks" bind:this={element}>
+    <span class="compared">{pair.leftLanguage.toUpperCase()} ↔ {pair.rightLanguage.toUpperCase()}</span>
     <Button
       class="mark-details"
       aria-expanded={expanded}
@@ -51,10 +54,10 @@
 <style>
   .align-key {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto auto minmax(0, 1fr);
     flex: none;
     align-self: flex-start;
-    align-items: start;
+    align-items: center;
     gap: 4px 10px;
     width: 100%;
     text-align: left;
@@ -64,10 +67,22 @@
     line-height: 1.35;
   }
 
+  .compared {
+    color: var(--text);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
   @media (max-width: 40rem) {
     .align-key {
-      grid-template-columns: minmax(0, 1fr);
+      position: sticky;
+      left: 8px;
+      width: min(100%, calc(100vw - 32px));
+      grid-template-columns: auto 1fr;
     }
+
+    .align-key:not(.expanded) .samples { display: none; }
+    .align-key .samples { grid-column: 1 / -1; }
   }
 
   .samples {
@@ -132,7 +147,7 @@
     min-width: 24px;
     min-height: 24px;
     height: auto;
-    margin-top: 2px;
+    border-color: var(--border-strong);
     font-size: var(--font-xs);
   }
 </style>

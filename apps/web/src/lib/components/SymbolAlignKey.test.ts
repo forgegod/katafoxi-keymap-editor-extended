@@ -90,6 +90,14 @@ describe('SymbolAlignKey', () => {
     expect(captions()).toEqual(compactCopy)
   })
 
+  it('names the compared pair and omits Windows pairing marks for dense Latin layouts', () => {
+    editor.hostLegend = addHostLanguage(editor.hostLegend, 'de')
+    mountKey()
+    expect(target.querySelector('.compared')?.textContent).toBe('EN ↔ DE')
+    expect(target.querySelector('.win')).toBeNull()
+    expect(editor.symbolAlignIndex?.conflictByZmk.size).toBe(0)
+  })
+
   it('hides Win AltGr when the keycap pair is two national languages', () => {
     let legend = addHostLanguage(addHostLanguage(editor.hostLegend, 'ru'), 'fr')
     legend = toggleHostLanguage(legend, 'en')

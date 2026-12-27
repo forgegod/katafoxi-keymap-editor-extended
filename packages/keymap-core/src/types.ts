@@ -278,7 +278,7 @@ export interface HostColumn {
  * glyphs are hidden. `open` is the national language paired with that base for
  * the combined Windows file. Highlight symbol differences compares the two
  * languages on `keycap` (position marks); Win AltGr marks only when English
- * and `open` are both drawn. `keycap` is oldest first, at most two.
+ * and a Caps-compatible `open` language are both drawn. `keycap` is oldest first, at most two.
  * Omitted on older saves: the visible base, plus `open` when that column is visible.
  */
 export interface HostLegendView extends HostAssemblyMetadata {

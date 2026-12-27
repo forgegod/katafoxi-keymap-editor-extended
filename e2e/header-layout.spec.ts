@@ -32,7 +32,15 @@ for (const viewport of viewports) {
         await expect(host.locator('.host-pipeline')).toBeVisible()
         await expect(host.getByRole('button', { name: /^Install host layout on / })).toHaveCount(3)
         await expect(host.locator('.legend-view')).toHaveCount(0)
-        await expect(header.locator('.chrome-lane .legend-view')).toBeVisible()
+        await expect(header.locator('.chrome-lane .legend-view button')).toHaveCount(2)
+        await expect(host.getByRole('button', { name: 'Add language' })).toBeVisible()
+        await expect(host.getByRole('button', { name: 'Highlight symbol differences' })).toBeDisabled()
+        await expect(host.getByRole('button', { name: 'Stack languages' })).toHaveCount(0)
+        await expect(host.getByRole('button', { name: /^Pairs:/ })).toBeVisible()
+        const layer = tools.getByRole('region', { name: 'Layer', exact: true })
+        await expect(layer.getByRole('button', { name: 'Layer colors' })).toBeVisible()
+        await expect(layer.getByRole('button', { name: 'Manage layers & rules' })).toHaveAttribute('aria-expanded', 'false')
+        expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
 
         const discardDraft = header.getByRole('button', { name: 'Discard draft', exact: true })
         if (draft === 'dirty') {

@@ -187,6 +187,21 @@ function sortedIf(layers: readonly number[]): number[] {
   return [...layers].sort((a, b) => a - b)
 }
 
+/** New pair rules use exactly two distinct non-base layers below the target.
+ * Enumerate candidates first so odd imported rules never consume a slot. */
+export function availableConditionalPairs(count: number, rules: readonly ZmkConditionalLayer[]) {
+  const available: Pick<ZmkConditionalLayer, 'ifLayers' | 'thenLayer'>[] = []
+  for (let thenLayer = 3; thenLayer < count; thenLayer++) {
+    for (let first = 1; first < thenLayer - 1; first++) {
+      for (let second = first + 1; second < thenLayer; second++) {
+        const pair = { ifLayers: [first, second], thenLayer }
+        if (!rules.some(rule => conditionalLayersMatch(rule, pair))) available.push(pair)
+      }
+    }
+  }
+  return available
+}
+
 /** Same held set and same shown layer. Order of if-layers does not matter. */
 export function conditionalLayersMatch(
   a: { ifLayers: readonly number[]; thenLayer: number },

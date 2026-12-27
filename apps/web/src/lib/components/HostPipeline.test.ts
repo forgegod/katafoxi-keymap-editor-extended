@@ -45,6 +45,108 @@ describe('HostPipeline', () => {
     flushSync()
   }
 
+  function click(selector: string) {
+    target.querySelector<HTMLButtonElement>(selector)!.click()
+    flushSync()
+  }
+
+  it('controls column levels, Differences and Stack directly in Host', async () => {
+    mountPipeline()
+    const stack = '[aria-label="Stack languages"]'
+    const differences = '[aria-label="Highlight symbol differences"]'
+    expect(target.querySelector(differences)).toHaveProperty('disabled', true)
+    expect(target.querySelector(stack)).toBeNull()
+    await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
+    await editor.selectLanguageProfile('de', 'system-macos-de')
+    flushSync()
+    expect([...target.querySelectorAll('.lang-flag')].map(el => el.textContent?.trim())).toEqual(['EN', 'DE'])
+    expect([...target.querySelectorAll('.col-toggle')].map(el => el.textContent)).toEqual(['R⌥', '⇧R⌥', '⌥', '⇧⌥'])
+    click('[aria-label="Show German Option"]')
+    expect(editor.hostLegend.columns[1].altGr).toBe(false)
+    expect(editor.hostLegend.columns[0].altGr).toBe(true)
+    expect(target.querySelector(stack)).toBeNull()
+    click(differences)
+    expect(editor.symbolAlignOn).toBe(false)
+    await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'ru'))
+    flushSync()
+    click(stack)
+    expect(editor.multilangViewOn).toBe(true)
+    expect(target.querySelectorAll('.eye:disabled')).toHaveLength(3)
+  })
+
+  it('suggests a tag only on save and never changes a legacy untagged pair on load', async () => {
+    await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
+    mountPipeline()
+    click('.pairs-trigger')
+    const tag = () => target.querySelector<HTMLSelectElement>('.tag select')!
+    expect(tag().value).toBe('')
+    expect(target.querySelector('.use-builtins')?.textContent?.trim()).toBe('Use macOS built-in layouts (EN, DE)')
+    click('.use-builtins')
+    expect(tag().value).toBe('macos')
+    expect(editor.hostLegend.osTag).toBeUndefined()
+    expect(target.querySelector('.use-builtins')).toBeNull()
+    click('.remember')
+    await vi.waitFor(() => expect(editor.hostAssemblies[0].osTag).toBe('macos'))
+    expect(editor.hostLegend.osTag).toBe('macos')
+    const legacy = { id: 'legacy', view: editor.hostAssemblies[0].view }
+    editor.hostAssemblies = [legacy]
+    await editor.showHostAssembly(legacy.id)
+    expect(editor.hostLegend.osTag).toBeUndefined()
+    expect(editor.hostAssemblies[0].osTag).toBeUndefined()
+    expect(tag().value).toBe('')
+  })
+
+  it('leaves custom profiles intact and does not suggest macOS for mixed columns', async () => {
+    await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
+    await editor.setHostKeyLevel('en', 'A', 0, 'Ω')
+    const custom = editor.activeProfileId('en')
+    mountPipeline()
+    click('.pairs-trigger')
+    expect(target.querySelector('.use-builtins')?.textContent).toContain('(DE)')
+    click('.use-builtins')
+    expect(editor.activeProfileId('en')).toBe(custom)
+    expect(editor.activeProfileId('de')).toBe('system-macos-de')
+    expect(target.querySelector('.tag select')).toHaveProperty('value', '')
+    expect(editor.hostLegend.osTag).toBeUndefined()
+  })
+
+  it('keeps focus in Pairs after saving and forgetting the focused pair', async () => {
+    mountPipeline()
+    click('.pairs-trigger')
+    const save = target.querySelector<HTMLButtonElement>('.remember')!
+    save.focus()
+    click('.remember')
+    expect(save.disabled).toBe(true)
+    await vi.waitFor(() => expect(document.activeElement).toBe(target.querySelector('.show[aria-pressed="true"]')))
+    await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
+    flushSync()
+    save.focus()
+    click('.remember')
+    await vi.waitFor(() => expect(document.activeElement).toBe(target.querySelectorAll('.show')[1]))
+    const forget = target.querySelectorAll<HTMLButtonElement>('.forget')
+    forget[0].focus()
+    forget[0].click()
+    await vi.waitFor(() => expect(document.activeElement).toBe(forget[1]))
+    forget[1].click()
+    await vi.waitFor(() => expect(document.activeElement).toBe(target.querySelector('.tag select')))
+    expect(save.disabled).toBe(false)
+  })
+
+  it('supports keyboard navigation and Escape in the two Host menus', () => {
+    mountPipeline()
+    for (const [trigger, items] of [['.profile-trigger', '.profile-list button'], ['.add-language', '.lang-list button']]) {
+      click(trigger)
+      const choices = target.querySelectorAll(items)
+      expect(document.activeElement).toBe(choices[0])
+      choices[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+      expect(document.activeElement).toBe(choices[choices.length - 1])
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      flushSync()
+      expect(document.activeElement).toBe(target.querySelector(trigger))
+      expect(target.querySelector(items)).toBeNull()
+    }
+  })
+
   it('keeps OS install buttons available with only system layouts', () => {
     mountPipeline()
     const root = target.querySelector('.host-pipeline')

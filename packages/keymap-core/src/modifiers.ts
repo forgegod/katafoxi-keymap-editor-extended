@@ -115,7 +115,7 @@ export function isShiftKeyCode(value: string | number | undefined | null): boole
 }
 
 /** AltGr column: this keyboard's AltGr is right Alt. */
-export const ALT_GR_COLUMN_LABEL = `R${MODIFIER_ROLE_GLYPH.alt}`
+export const ALT_GR_COLUMN_LABEL = 'R⌥'
 
 /** AltGr+Shift column: either Shift, then right Alt. */
 export const ALT_GR_SHIFT_COLUMN_LABEL = `⇧${ALT_GR_COLUMN_LABEL}`

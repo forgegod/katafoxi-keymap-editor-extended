@@ -28,9 +28,11 @@ describe('coach-tour', () => {
     ])
     expect(COACH_TOUR_STEPS.filter(step => step.expandLegend).map(s => s.id)).toEqual([
       'legend',
-      'layer-eye',
-      'language-eye'
+      'layer-eye'
     ])
+    expect(COACH_TOUR_STEPS[4].selector).toBe('[data-tour="language-eye"]')
+    expect(COACH_TOUR_STEPS[0].body).not.toMatch(/sample|table/)
+    expect(COACH_TOUR_STEPS[2].body).toContain('Manage layers & rules')
     expect(COACH_TOUR_STEPS.at(-1)?.finish).toBe(true)
   })
 

@@ -17,6 +17,10 @@ A coordinated bilingual key looks like shared basics beside different letters, e
 
 Misaligned stock layouts (e.g. `.,` on different keys in en vs ru, or basics only on national AltGr of a letter key) are what the mode should make obvious.
 
+## Where to compare
+
+Choose two languages with the eyes in **Host**, then use **Differences** beside the language controls. The keyboard stage names the pair and shows the mark key on one line at desktop width. On a narrow screen, **Full explanations** reveals the samples. The Layer drawer only manages firmware. Changing the comparison leaves the ZMK bindings untouched.
+
 ## Compared pair
 
 | Rule | Detail |
@@ -25,11 +29,11 @@ Misaligned stock layouts (e.g. `.,` on different keys in en vs ru, or basics onl
 | Not the pair | `open` alone, or “English × whatever is open” when the key shows two nationals. |
 | Enable | Differences applies when two keycap languages are shown. |
 | Levels | All four host levels (tap / Shift / AltGr / AltGr+Shift). Column AltGr toggles do **not** hide marks. |
-| `open` | Still the install counterpart for the combined Windows file; Win AltGr marks use English × `open` only when both are on the keycap. |
+| `open` | Still the install counterpart for the combined Windows file; Win AltGr marks use English × `open` only when both are on the keycap and `windowsCapsPairingRecommended(open)` is true. |
 
 ## Marks
 
-Neither mark is stored in the legend view.
+Marks are computed from the current layouts.
 
 ### Position (mild)
 
@@ -56,10 +60,10 @@ Typewriter punctuation in `BASIC_ALIGN_GLYPHS` / `isBasicAlignGlyph` (punct half
 
 ### Win AltGr (merge)
 
-Only when English and `open` share the keycap. Both AltGr (or AltGr+Shift) cells non-empty and different → combined Caps file keeps the open language and drops English there.
+Only when English and a Caps-compatible `open` language (Russian, Ukrainian or Bulgarian) share the keycap. Both AltGr (or AltGr+Shift) cells non-empty and different → combined Caps file keeps the open language and drops English there.
 
 - Board: red outline (`altgr-conflict`)
-- Stage sample: `Win AltGr` (hidden for national–national keycaps)
+- Stage sample: `Win AltGr` (hidden for national–national pairs and separate layouts such as EN–DE)
 - Not a “copy AltGr” command; two Win+Space layouts each keep their own AltGr.
 
 ## Desires (product)

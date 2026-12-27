@@ -19,6 +19,7 @@
   import fuzzysort from 'fuzzysort'
   import { getContext, onMount, tick, untrack } from 'svelte'
   import { createKeyEditSession } from '../../key-edit-session.svelte'
+  import { editor } from '../../editor.svelte.js'
   import { layerToneStyle } from '../../layer-tone'
   import {
     behaviorFirmwareNote,
@@ -812,7 +813,7 @@
           aria-selected={active}
           aria-label={tab.ariaLabel}
           tabindex={active ? 0 : -1}
-          style={layerToneStyle(index)}
+          style={editor.layerTonesOn ? layerToneStyle(index) : undefined}
           onclick={() => switchLayer(index)}
         >
           <span class="key-editor-layer-name">

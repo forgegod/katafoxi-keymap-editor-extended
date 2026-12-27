@@ -1367,6 +1367,14 @@ describe('KeyEditor board session', () => {
     click(`.key-editor-choice[title^="${code} —"]`)
   }
 
+  it('only tints layer tabs while Colors is on', () => {
+    open()
+    expect(tabs()[1].style.getPropertyValue('--layer-tone')).toBe('')
+    board.layerTonesOn = true
+    flushSync()
+    expect(tabs()[1].style.getPropertyValue('--layer-tone')).toBe('var(--layer-tone-1)')
+  })
+
   it.each([true, false])('uses visible staggered rows for position (row metadata %s)', withRows => {
     prepareBoard()
     board.initCatalogs()

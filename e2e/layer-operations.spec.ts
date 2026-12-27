@@ -51,7 +51,7 @@ async function loadClipboard(page: Page, source = SOURCE) {
 }
 
 async function expandLayers(page: Page) {
-  const unfold = page.getByRole('button', { name: 'Expand table & rules' })
+  const unfold = page.getByRole('button', { name: 'Manage layers & rules', expanded: false })
   if (await unfold.isVisible()) await unfold.press('Enter')
   await expect(page.getByRole('table', { name: 'Layer table' })).toBeVisible()
 }
@@ -101,7 +101,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 
             await expect(page.getByRole('img', { name: 'Drag layer Lower (2)' })).toBeFocused()
           }
           await expect(page.locator('#host-legend-layers .layer-name')).toHaveText(['Base', 'Raise', 'Lower', 'Adjust', 'Lower copy'])
-          await expect(page.getByRole('region', { name: 'Layer', exact: true }).getByRole('status')).toContainText('Layer priority changed')
+          await expect(page.getByRole('region', { name: 'Layer', exact: true }).locator('.operation-feedback')).toContainText('Layer priority changed')
           await expect(page.getByRole('button', { name: '&mo 1, layer 0', exact: true })).toBeVisible()
           await page.screenshot({ path: testInfo.outputPath(`layer-${method}-moved.png`) })
 
@@ -166,7 +166,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
         await page.mouse.down()
         await page.mouse.move(box.x + box.width / 2 + 15, box.y + box.height / 2 + 10, { steps: 5 })
-        await expect(page.getByRole('region', { name: 'Layer', exact: true }).getByRole('status')).toContainText('Moving Lower')
+        await expect(page.getByRole('region', { name: 'Layer', exact: true }).locator('.operation-feedback')).toContainText('Moving Lower')
         await page.keyboard.press('Escape')
         await page.mouse.up()
         await expect(move).toBeFocused()
@@ -180,7 +180,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 
         const source = SOURCE.replace('#include <behaviors.dtsi>', '#include "external.dtsi"')
         await loadClipboard(page, source)
         await expandLayers(page)
-        const status = page.getByRole('region', { name: 'Layer', exact: true }).getByRole('status')
+        const status = page.getByRole('region', { name: 'Layer', exact: true }).locator('.operation-feedback')
         await page.getByRole('button', { name: 'Duplicate layer Lower (1)', exact: true }).click()
         await expect(status).toContainText('Review the source or definition externally')
         await page.getByRole('button', { name: 'Move down layer Lower (1)', exact: true }).click()
@@ -233,7 +233,7 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 
         await expect(tableName).toBeVisible()
         await page.getByRole('button', { name: 'Redo', exact: true }).click()
         await expect(renamed).toBeVisible()
-        await expect(layer.getByRole('button', { name: 'Collapse table & rules' })).toHaveAttribute('aria-expanded', 'true')
+        await expect(layer.getByRole('button', { name: 'Manage layers & rules', expanded: true })).toHaveAttribute('aria-expanded', 'true')
       })
     })
   }

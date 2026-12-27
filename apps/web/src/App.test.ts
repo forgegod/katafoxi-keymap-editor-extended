@@ -412,7 +412,8 @@ describe('App chrome', () => {
     const marks = target.querySelector('[aria-label="Symbol difference marks"]')
     expect(marks?.parentElement?.classList.contains('keyboard-stage')).toBe(true)
     expect(marks?.previousElementSibling?.classList.contains('keyboard-fit')).toBe(true)
-    expect(target.querySelector('.host-pipeline .languages')?.textContent).toBe('EN + DE')
+    expect([...target.querySelectorAll('.host-pipeline .lang-flag')].map(el => el.textContent?.trim())).toEqual(['EN', 'DE'])
+    expect(marks?.querySelector('.compared')?.textContent).toBe('EN ↔ DE')
 
     await loadKeyboard(localSelection())
     expect(intro.querySelector('.demo-status')).toBeNull()

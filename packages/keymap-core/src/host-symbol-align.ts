@@ -1,7 +1,7 @@
 import { isBasicAlignGlyph } from './host-basic-glyphs.js'
 import { hostLevelDisplay, type HostKeyLevels, type HostLayout } from './host-layout.js'
 import { hostKeycapLanguages } from './host-legend-view.js'
-import type { HostLanguageId } from './host-languages.js'
+import { windowsCapsPairingRecommended, type HostLanguageId } from './host-languages.js'
 import type { HostLegendView } from './types.js'
 
 /** One glyph on one physical key and shift level. */
@@ -72,7 +72,7 @@ export interface SymbolAlignOptions {
 
 /**
  * Two keycap languages to compare for Highlight symbol differences.
- * Win AltGr merge marks apply only when English and `open` are both drawn.
+ * Win AltGr merge marks require English and a Caps-compatible `open` language.
  */
 export interface SymbolAlignViewPair {
   leftLanguage: HostLanguageId
@@ -101,6 +101,7 @@ export function symbolAlignPairFromView(view: HostLegendView): SymbolAlignViewPa
   const winMerge =
     baseCol &&
     openCol &&
+    windowsCapsPairingRecommended(openCol.language) &&
     keycap.includes(baseCol.language) &&
     keycap.includes(openCol.language)
       ? { baseLayoutId: baseCol.layoutId, extraLayoutId: openCol.layoutId }
@@ -138,7 +139,7 @@ function levelGlyph(row: HostKeyLevels | undefined, level: number): string {
 }
 
 /**
- * Glyph Differences compares: same spacing mark the face / decode / table show.
+ * Glyph Differences compares: same spacing mark the keycap and decode card show.
  * Stored `glyphs` stay empty for `dead_*` (composition), so align must not use them.
  */
 function levelAlignGlyph(row: HostKeyLevels | undefined, level: number): string {

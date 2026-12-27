@@ -51,6 +51,78 @@ async function fixture(options: { edit?: boolean } = {}) {
 
 afterEach(async () => { await editor._draftWrites; editor.resetForTests(); vi.restoreAllMocks() })
 
+describe('filesystem conditional layer ownership', () => {
+  const block = `conditional_layers {
+    compatible = "zmk,conditional-layers";
+    tri { if-layers = <LOWER RAISE>; then-layer = <3>; };
+  };`
+  const rules = [{ id: 'new', ifLayers: [1, 2], thenLayer: 3 }]
+
+  function baseline(unparsed: boolean): FilesystemBaseline {
+    const source = `/ {
+      keymap {
+        compatible = "zmk,keymap";
+        base { bindings = <&kp A>; };
+        lower { bindings = <&kp B>; };
+        raise { bindings = <&kp C>; };
+        adjust { bindings = <&kp D>; };
+      };
+      ${unparsed ? block : ''}
+    };`
+    return { source, bytes: bytes(source), layout, keymap: parseKeymap(parseDtsKeymap(source)), route: { kind: 'file' } }
+  }
+
+  async function select(unparsed: boolean, documentId = `fs:1:${crypto.randomUUID()}`) {
+    await editor.selectKeyboard({ source: 'filesystem', filesystem: { documentId, baseline: baseline(unparsed) } })
+    return documentId
+  }
+
+  function expectLocked() {
+    expect(editor.conditionalLayersUnparsed).toBe(true)
+    expect(editor.saveNotice?.messages).toContainEqual(expect.stringContaining('keeps the original rules'))
+    editor.updateConditionalLayers(rules)
+    expect(editor.draftKeymap?.conditionalLayers).toBeUndefined()
+    expect(editor.isDirty).toBe(false)
+    const draft = baseline(true).keymap
+    draft.layers[0][0] = parseKeyBinding('&kp E')
+    editor.updateKeymap(draft)
+    const { code } = editor.captureFilesystemSave()
+    expect(code).toContain('&kp E')
+    expect(code).toContain(block)
+    editor.undo()
+  }
+
+  function expectEditable() {
+    expect(editor.conditionalLayersUnparsed).toBe(false)
+    editor.updateConditionalLayers(rules)
+    expect(editor.draftKeymap?.conditionalLayers).toEqual(rules)
+  }
+
+  it('locks from raw source without picker warnings and unlocks on a clean selection', async () => {
+    await select(true)
+    expectLocked()
+    await select(false)
+    expectEditable()
+  })
+
+  it('derives the lock from the recovered baseline after reset, even if the picked file differs', async () => {
+    const id = await select(true)
+    expect(editor.conditionalLayersUnparsed).toBe(true)
+    editor.reset()
+    expect(editor.conditionalLayersUnparsed).toBe(false)
+    await select(false, id)
+    expectLocked()
+  })
+
+  it('locks on reload of an unparsed rule and unlocks on clean reload', async () => {
+    await select(false)
+    expect(await editor.reloadFilesystemKeyboard(baseline(true), editor.captureFilesystemReload())).toBe(true)
+    expectLocked()
+    expect(await editor.reloadFilesystemKeyboard(baseline(false), editor.captureFilesystemReload())).toBe(true)
+    expectEditable()
+  })
+})
+
 describe('filesystem guarded reload/adoption', () => {
   it('adopts changed geometry even when firmware bytes are unchanged', async () => {
     const f = await fixture({ edit: false })
