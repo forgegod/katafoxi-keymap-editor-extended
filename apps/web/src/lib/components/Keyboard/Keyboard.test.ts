@@ -1,8 +1,9 @@
 import { flushSync, mount, unmount } from 'svelte'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   addHostLanguage,
   effectiveShownLayers,
+  parseKeyBinding,
   primarySystemLayoutId,
   type ParsedKeymap
 } from '@keymap-editor/keymap-core'
@@ -12,6 +13,7 @@ import { editor } from '../../editor.svelte.js'
 import { clearHostLayoutStore } from '../../host-layout-store'
 import EditorHarness from './EditorKeyboardHarness.svelte'
 import Harness from './KeyboardHarness.svelte'
+import KeyHarness from './Keys/KeyHarness.svelte'
 
 // happy-dom comment nodes are not `instanceof Comment`. Svelte skips empty
 // comment anchors with that check; without it, Keyboard's wrapper style is
@@ -300,6 +302,89 @@ describe('Keyboard layers', () => {
     return view
   }
 
+  function openWithEncoders(activation: string) {
+    editor.layerView = { shown: [0, 1], layer0Raw: false }
+    const turns = ['&inc_dec_kp UP DOWN', '&inc_dec_kp LEFT RIGHT'].map(parseKeyBinding)
+    open({
+      layer_names: ['Base', 'Raise'],
+      layers: [
+        ['&kp A', '&kp C'].map(parseKeyBinding),
+        ['&kp B', '&trans'].map(parseKeyBinding)
+      ],
+      sensorBindings: [turns, turns]
+    })
+    // KeyboardHarness omits the app's reactive legendHover prop. KeyHarness forwards it.
+    const activator = mount(KeyHarness, {
+      target,
+      props: { layerBindings: [parseKeyBinding(activation)] }
+    })
+    onTestFinished(() => unmount(activator))
+    flushSync()
+    return layerSlot(target, 2)
+  }
+
+  it.each(['base', 'raise', 'multilang'])('keeps %s key hover and focus out of both encoder cards', face => {
+    if (face === 'multilang') {
+      editor.hostLegend = addHostLanguage(addHostLanguage(editor.hostLegend, 'ru'), 'uk')
+      editor.multilangView = true
+    }
+    const layer = face === 'raise' ? 1 : 0
+    const activator = openWithEncoders(layer === 1 ? '&mo 1' : '&to 0')
+    const slot = layerSlot(target, 0, layer)
+    expect(slot.classList.contains('multilang-face')).toBe(face === 'multilang')
+    expect(target.querySelectorAll(`.sensor-row[data-layer="${layer}"]`)).toHaveLength(2)
+    const checkKeyHover = () => {
+      expect(editor.legendHover).toEqual({ kind: 'layer', layer, origin: 'key' })
+      expect(target.querySelector('.sensor-row.highlighted')).toBeNull()
+      expect(activator.querySelector('.legend-hit')).not.toBeNull()
+    }
+    flushSync(() => slot.dispatchEvent(new MouseEvent('mouseenter')))
+    checkKeyHover()
+    flushSync(() => slot.dispatchEvent(new MouseEvent('mouseleave')))
+    expect(editor.legendHover).toBeNull()
+
+    vi.spyOn(slot, 'matches').mockImplementation(selector => selector === ':focus-visible')
+    flushSync(() => slot.focus())
+    checkKeyHover()
+    flushSync(() => slot.blur())
+    expect(editor.legendHover).toBeNull()
+  })
+
+  it('switches L1 highlights between a key, legend controls and both encoder cards', () => {
+    const activator = openWithEncoders('&mo 1')
+    unfoldLayerDetails(target)
+    const slot = layerSlot(target, 0, 1)
+    const pill = target.querySelector('button[aria-label="Show L1 Raise"]')!
+    const row = target.querySelector('.sensor-row[data-layer="1"]')!
+    const expectRaiseHighlight = (showSensors: boolean) => {
+      flushSync()
+      expect(activator.querySelector('.legend-hit')).not.toBeNull()
+      const highlighted = target.querySelectorAll<HTMLElement>('.sensor-row.highlighted')
+      expect([...highlighted].map(el => el.dataset.layer)).toEqual(showSensors ? ['1', '1'] : [])
+    }
+
+    slot.dispatchEvent(new MouseEvent('mouseenter'))
+    expectRaiseHighlight(false)
+    pill.dispatchEvent(new MouseEvent('mouseenter'))
+    expectRaiseHighlight(true)
+    slot.dispatchEvent(new MouseEvent('mouseenter'))
+    expectRaiseHighlight(false)
+    row.dispatchEvent(new MouseEvent('mouseenter'))
+    expectRaiseHighlight(true)
+    row.dispatchEvent(new MouseEvent('mouseleave'))
+    expect(editor.legendHover).toBeNull()
+    const turns = row.querySelectorAll('button')
+    expect(turns).toHaveLength(2)
+    for (const turn of turns) {
+      turn.focus()
+      expectRaiseHighlight(true)
+      turn.blur()
+      expect(editor.legendHover).toBeNull()
+    }
+    layerItem(target, 1).dispatchEvent(new MouseEvent('mouseenter'))
+    expectRaiseHighlight(true)
+  })
+
   it('keeps the sensor dock stacked while syncing layer highlights with the legend', () => {
     editor.layerView = { ...editor.layerView, shown: [1] }
     const harness = open({
@@ -376,7 +461,7 @@ describe('Keyboard layers', () => {
 
     raiseTurn.focus()
     flushSync()
-    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 1 })
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 1, origin: 'encoder' })
     expect(highlightedLayers()).toEqual([1])
     expectStableDock()
 

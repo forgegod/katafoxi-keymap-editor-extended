@@ -694,7 +694,7 @@ describe('Key click editor', () => {
     const row = stackRows()[0]
     row.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
     flushSync()
-    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 0 })
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 0, origin: 'key' })
     expect(row.getAttribute('aria-label')).toContain('&kp A, layer 0')
     expect(document.querySelector('.legend-decode')).toBeNull()
     row.dispatchEvent(new MouseEvent('click', { altKey: true, bubbles: true }))
@@ -804,13 +804,42 @@ describe('Key click editor', () => {
 
     layer1?.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
     flushSync()
-    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 1 })
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 1, origin: 'key' })
     expect(layer0?.querySelector('.zmk-row')?.classList.contains('legend-hit')).toBe(true)
 
     layer1?.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }))
     flushSync()
     expect(editor.legendHover).toBeNull()
     expect(layer0?.querySelector('.zmk-row')?.classList.contains('legend-hit')).toBe(false)
+  })
+
+  it('keeps a newer hover on the same layer when the key loses hover or focus', () => {
+    open()
+    const row = stackRows()[0]
+    row.dispatchEvent(new MouseEvent('mouseenter'))
+    editor.setLegendHover({ kind: 'layer', layer: 0 })
+    row.dispatchEvent(new MouseEvent('mouseleave'))
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 0 })
+
+    vi.spyOn(row, 'matches').mockImplementation(selector => selector === ':focus-visible')
+    row.focus()
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 0, origin: 'key' })
+    editor.setLegendHover({ kind: 'layer', layer: 0, origin: 'encoder' })
+    row.blur()
+    expect(editor.legendHover).toEqual({ kind: 'layer', layer: 0, origin: 'encoder' })
+  })
+
+  it('highlights a layer-tap hold while a stacked row has visible keyboard focus', () => {
+    open({
+      layerBindings: ['&lt 1 A', '&kp B'].map(parseKeyBinding),
+      layerView: { shown: [0, 1], layer0Raw: false }
+    })
+    const [base, raise] = stackRows()
+    vi.spyOn(raise, 'matches').mockImplementation(selector => selector === ':focus-visible')
+    flushSync(() => raise.focus())
+    expect(base.querySelector('.hold.legend-hit')).not.toBeNull()
+    flushSync(() => raise.blur())
+    expect(base.querySelector('.hold.legend-hit')).toBeNull()
   })
 
   it('strikes the then-layer row on a key that holds the conditional layer', () => {

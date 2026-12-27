@@ -49,7 +49,7 @@ export function hostLegendAnchorIndex(keymap: ParsedKeymap | null | undefined): 
   return letterAt >= 0 ? letterAt : 0
 }
 
-/** True when assigning `next` would not change kind or layer (or layers/source). */
+/** The same layer can highlight different surfaces depending on its origin. */
 export function legendHoversEqual(
   current: LegendHover | null,
   next: LegendHover | null
@@ -58,10 +58,10 @@ export function legendHoversEqual(
   if (!current || !next) return false
   if (current.kind !== next.kind) return false
   if (current.kind === 'layer' && next.kind === 'layer') {
-    return current.layer === next.layer
+    return current.layer === next.layer && current.origin === next.origin
   }
   if (current.kind === 'layers' && next.kind === 'layers') {
-    if (current.source !== next.source) return false
+    if (current.source !== next.source || current.origin !== next.origin) return false
     if (current.layers.length !== next.layers.length) return false
     return current.layers.every((layer, i) => layer === next.layers[i])
   }

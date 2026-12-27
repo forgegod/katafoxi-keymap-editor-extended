@@ -86,18 +86,21 @@
 
   function isHighlighted(layer: number): boolean {
     const hover = editor.legendHover
-    return hover?.kind === 'layer' ? hover.layer === layer
-      : hover?.kind === 'layers' && (hover.source === layer || hover.layers.includes(layer))
+    if (hover?.kind !== 'layer' && hover?.kind !== 'layers') return false
+    if (hover.origin === 'key') return false
+    return hover.kind === 'layer' ? hover.layer === layer
+      : hover.source === layer || hover.layers.includes(layer)
   }
 
   function highlightLayer(layer: number) {
-    editor.setLegendHover({ kind: 'layer', layer })
+    editor.setLegendHover({ kind: 'layer', layer, origin: 'encoder' })
   }
 
   function restoreLayer(layer: number, fallback: number | null) {
-    if (editor.legendHover?.kind === 'layer' && editor.legendHover.layer === layer) {
-      editor.setLegendHover(fallback === null ? null : { kind: 'layer', layer: fallback })
-    }
+    const hover = editor.legendHover
+    if (hover?.kind !== 'layer' || hover.origin !== 'encoder' || hover.layer !== layer) return
+    if (fallback === null) editor.setLegendHover(null)
+    else highlightLayer(fallback)
   }
 
   const encoderContext = $derived.by(() => {

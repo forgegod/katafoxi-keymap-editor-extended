@@ -137,11 +137,14 @@
   )
 
   function highlightLayer(layer: number) {
-    editor.setLegendHover({ kind: 'layer', layer })
+    editor.setLegendHover({ kind: 'layer', layer, origin: 'key' })
   }
 
   function clearLayerHover() {
-    if (editor.legendHover?.kind === 'layer') editor.setLegendHover(null)
+    const hover = editor.legendHover
+    if ((hover?.kind === 'layer' || hover?.kind === 'layers') && hover.origin === 'key') {
+      editor.setLegendHover(null)
+    }
   }
 
   function handleRowClick(event: MouseEvent, fromLayer: number) {

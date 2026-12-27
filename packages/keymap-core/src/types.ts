@@ -301,11 +301,14 @@ export interface ComposeKeyInput {
   hostView?: HostLegendView
 }
 
-/** Hover target on the host legend strip. Preview only. */
+type LayerHoverOrigin = 'key' | 'legend' | 'encoder'
+
+/** Preview only. Layer strip and table hovers may omit the origin. */
 export type LegendHover =
-  | { kind: 'layer'; layer: number }
+  | { kind: 'layer'; layer: number; origin?: LayerHoverOrigin }
   | {
       kind: 'layers'
+      origin?: LayerHoverOrigin
       /** Held layers whose activator keys should light up. */
       layers: number[]
       /** Then-layer under the pointer. Its own bindings light up too. */
