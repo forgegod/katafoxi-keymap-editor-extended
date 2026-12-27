@@ -88,12 +88,15 @@ export class EditorState {
   usbSelection = $state.raw<import('./types').UsbKeyboardSelection | null>(null)
   usbStatus = $state<import('../usb-studio').UsbStudioStatus | null>(null)
   githubMeta = $state<GithubMeta | null>(null)
+  hasStaleGithubBaseline = $state(false)
   displayConfig = $state.raw<DisplayConfigReport | null>(null)
   stagedDisplayConfig = $state.raw<StagedDisplayConfig | null>(null)
   private displayState = $derived(deriveDisplayStateFromReport(this.displayConfig, getSharpMipDisplayCatalog()))
   declaredDisplay = $derived(this.displayState.declared)
   displayUnavailableReason = $derived(this.source === 'github' && !this.displayConfig
-    ? 'The display capability report is unavailable for this revision.'
+    ? this.hasStaleGithubBaseline
+      ? 'Display capabilities are unavailable for this older GitHub revision. Reload the latest version to check display capabilities.'
+      : 'The display capability report is unavailable for this revision.'
     : this.displayState.unavailableReason)
   displaySlots = $derived(this.displayState.slots)
   displayConfLines = $derived(this.displayState.currentKconfigLines)
@@ -364,6 +367,7 @@ export class EditorState {
     this._handledDraftIdentityKey = null
     this._githubDraftRecoveryDecisions.clear()
     this.hasPendingFirmwareRecovery = false
+    this.hasStaleGithubBaseline = false
     this._firmwareRecoveryLoading = false
     this.legendHover = null
     this.source = null

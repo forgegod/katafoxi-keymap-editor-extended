@@ -32,7 +32,7 @@ export function firmwareEditBlocker(this: EditorState): string | null {
   if (this.source === 'filesystem' && this.hasPendingFirmwareRecovery) return this.filesystemRecovery?.attempt
     ? 'Firmware editing is blocked by an unresolved save attempt. Reconcile save requires fresh file identity and byte checks. Restore only restores the draft; it does not resolve the attempt.'
     : 'Firmware editing is blocked while stored recovery is pending. Restore it explicitly or keep it stored.'
-  if (this.source !== 'github' || !this.githubMeta?.keymapPath) return null
+  if (this.source !== 'github') return null
   if (this._firmwareRecoveryLoading) return 'Firmware editing is blocked while recovery is being checked. Wait for loading to finish.'
   return this.hasPendingFirmwareRecovery
     ? 'Firmware editing is blocked while stored firmware recovery is pending. The stored draft was kept unchanged.'
@@ -71,6 +71,8 @@ export function changes(this: EditorState): KeymapChange[] {
   return this._changes
 }
 
+const STALE_GITHUB_BASE_NOTICE = 'This keymap is based on an older GitHub revision. Reload the latest version from GitHub.'
+
 export function statusText(this: EditorState): string {
   if (!this.draftKeymap) return ''
   if (this.source === 'usb') return this.usbStatus?.message || 'USB snapshot — board read-only; use USB source controls to write keyboard settings, not .keymap, host files, GitHub or Clipboard.'
@@ -80,24 +82,24 @@ export function statusText(this: EditorState): string {
       : this.filesystemVerifiedSave ? 'Firmware saved' : 'Firmware loaded'
     const recovery = this.filesystemRecovery?.attempt
       ? ' Reconcile save checks fresh file identity and bytes without rewriting. Restore only restores the draft; it does not resolve the attempt.'
-      : this.hasPendingFirmwareRecovery ? ' Restore the stored draft explicitly or keep it stored.' : ''
+      : this.hasPendingFirmwareRecovery ? ' Choose Restore draft or Discard changes.' : ''
     return `${status}; host files not written. Raw .keymap only; sidecars are not synchronized. Host edits remain browser-local.${recovery}`
   }
-  const firmwareRecovery = this.hasPendingFirmwareRecovery
+  const firmwareNotice = this.hasPendingFirmwareRecovery
     ? this.isDirty
       ? 'Live firmware differs from stored recovery and is not saved in this browser. Do not reload or close this page; both revisions were kept separate and switching is blocked.'
-      : 'Unpublished firmware recovery is retained in this browser. Reopen to restore it before committing.'
-    : ''
+      : 'Unpublished firmware recovery is retained in this browser. Choose Restore draft or Discard changes.'
+    : this.source === 'github' && this.hasStaleGithubBaseline ? STALE_GITHUB_BASE_NOTICE : ''
   if (this.source === 'github' && this._omitHostKeymapSnapshotOnCommit) {
     const hostStatus = this.hasLocalHostRecovery
       ? this.isDirty && !this.hasPendingFirmwareRecovery
         ? 'Commit can save firmware only. Host edits remain browser-local and unpublishable to GitHub.'
         : 'Host edits are browser-local and unpublishable to GitHub. Commit cannot save them.'
       : 'Host snapshot and install-file writes are disabled. Remote host files remain unchanged.'
-    const firmwareStatus = firmwareRecovery || (this.isDirty && !this.hasLocalHostRecovery ? 'Commit can save firmware only.' : '')
+    const firmwareStatus = firmwareNotice || (this.isDirty && !this.hasLocalHostRecovery ? 'Commit can save firmware only.' : '')
     return [firmwareStatus, hostStatus].filter(Boolean).join(' ')
   }
-  if (firmwareRecovery) return firmwareRecovery
+  if (firmwareNotice) return firmwareNotice
   if (this.isDirty) return 'Draft'
   if (this.isHostRepoDirty) {
     return 'Host layout changed — commit to save with the keymap'
@@ -470,20 +472,79 @@ export function redo(this: EditorState) {
 export async function discardDraft(this: EditorState): Promise<boolean> {
   if (this.source === 'usb') return false
   if (this.source === 'filesystem') return this.discardFilesystemDraft()
-  if (!this.baselineKeymap || !this.draftKeymap || !this.isDirty) return false
+  if (!this.baselineKeymap || !this.draftKeymap || (!this.isDirty && !this.hasPendingFirmwareRecovery)) return false
+  const resetFirmware = this.isFirmwareDirty()
+  const guarded = this.hasPendingFirmwareRecovery || (resetFirmware && !!this.githubMeta?.keymapPath)
+  if (guarded && !await this.discardGithubFirmwareDraft()) return false
   this.stagedDisplayConfig = null
-  if (!this.isFirmwareDirty()) return true
-  restoreLayerSnapshot.call(this, {
-    ...initialLayerSnapshot(this.baselineKeymap, this._baselineClipboardSource),
-    ids: [...this._baselineLayerIds]
-  })
-  this.draftKeymap = cloneParsedKeymap(this.baselineKeymap)
-  this.layout = cloneLayout(this.baselineLayout)
-  this.layerView = clipShownLayers(this.layerView, this.draftKeymap.layers.length)
-  this.clearHistory()
-  this.saveNotice = null
-  await this.clearPersistedDraft()
+  if (resetFirmware) {
+    restoreLayerSnapshot.call(this, {
+      ...initialLayerSnapshot(this.baselineKeymap, this._baselineClipboardSource),
+      ids: [...this._baselineLayerIds]
+    })
+    this.draftKeymap = cloneParsedKeymap(this.baselineKeymap)
+    this.layout = cloneLayout(this.baselineLayout)
+    this.layerView = clipShownLayers(this.layerView, this.draftKeymap.layers.length)
+    this.clearHistory()
+  }
+  if (this.source === 'github' && this.hasStaleGithubBaseline) {
+    this.saveNotice = { kind: 'warning', recovery: 'stale-github-base', messages: [STALE_GITHUB_BASE_NOTICE] }
+  } else if (resetFirmware || guarded) {
+    this.saveNotice = null
+  }
+  if (resetFirmware && !guarded) await this.clearPersistedDraft()
   return true
+}
+
+export async function discardChanges(this: EditorState): Promise<boolean> {
+  if (!this.draftKeymap || this.source === 'usb' || this.saving || this.hostRecoveryBusy || this._firmwareRecoveryLoading) return false
+  const firmware = this.isDirty
+  const pending = this.hasPendingFirmwareRecovery
+  const localHost = this._omitHostKeymapSnapshotOnCommit && this.hasLocalHostRecovery
+  const host = this.isHostRepoDirty || this.hasLocalHostRecovery
+  if (!firmware && !pending && !host) return false
+
+  const meta = this.githubMeta
+  const changes = []
+  if (firmware) changes.push('Unpublished firmware changes will revert to the loaded baseline.')
+  if (pending) changes.push('The stored browser firmware draft will be discarded.')
+  if (localHost) changes.push('Browser-local host edits, including private layouts and remembered assemblies for this keymap, will be discarded. The host view will reset to system English.')
+  else if (host) changes.push('Unpublished host changes will revert to the repository baseline, or system English if no host layout is saved.')
+  if (this.source === 'filesystem' && this.filesystemRecovery?.attempt) {
+    changes.push('This does not resolve the pending filesystem save attempt. Use Reconcile save to check the file.')
+  }
+  const subject = meta?.keymapPath ? ` for ${meta.repository} · ${meta.branch} · ${meta.keymapPath}` : ''
+  if (!window.confirm(`Discard changes${subject}?\n\n${changes.join('\n')}\n\nThis only affects browser state and cannot be undone.`)) return false
+
+  const session = this._selectGeneration
+  const hostSnapshot = host ? this._encodeLiveHostSnapshot() : null
+  const assemblies = this.hostAssemblies
+  if (firmware || pending) {
+    const discarded = this.source === 'filesystem' && !firmware
+      ? await this.discardUnrestoredFilesystemDraft()
+      : await this.discardDraft()
+    if (!discarded) return false
+  }
+  if (session !== this._selectGeneration) return false
+  if (!host) return true
+  const firmwareNotice = this.saveNotice
+  let hostDiscarded = false
+  if (hostSnapshot !== this._encodeLiveHostSnapshot() || assemblies !== this.hostAssemblies) {
+    this.saveNotice = { kind: 'warning', messages: ['Host edits changed during discard and were kept. Review them before discarding again.'] }
+  } else {
+    hostDiscarded = localHost
+      ? await this.discardLocalHostEdits({ confirmed: true })
+      : await this.discardHostRepoChanges()
+  }
+  if (!hostDiscarded && (firmware || pending) && session === this._selectGeneration) {
+    const hostNotice = this.saveNotice === firmwareNotice ? null : this.saveNotice
+    this.saveNotice = {
+      ...hostNotice,
+      kind: hostNotice?.kind ?? 'warning',
+      messages: ['Firmware changes were discarded. Host changes were kept.', ...(hostNotice?.messages ?? [])]
+    }
+  }
+  return hostDiscarded
 }
 
 function restoreLayerSnapshot(this: EditorState, snapshot: LayerOperationSnapshot) {

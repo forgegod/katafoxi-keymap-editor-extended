@@ -71,7 +71,7 @@ function refuseHostRecoveryTransition(state: EditorState): boolean {
   if (state.source !== 'github' || !state.githubMeta?.keymapPath) return false
   if (state.hostRecoveryBusy) return true
   if (!state._omitHostKeymapSnapshotOnCommit || !state.hasLocalHostRecovery) return false
-  state.saveNotice = { kind: 'warning', messages: ['Host edits are browser-local and unpublishable to GitHub. Commit cannot save them. Use Discard local host edits to resolve host recovery before switching; firmware is protected separately. Reload preserves your work.'] }
+  state.saveNotice = { kind: 'warning', messages: ['Host edits are browser-local and unpublishable to GitHub. Commit cannot save them. Use Discard changes to discard unpublished firmware and host changes together before switching. Reload preserves your work.'] }
   return true
 }
 
@@ -259,7 +259,11 @@ export async function selectKeyboard(this: EditorState, event: KeyboardSelection
     return
   }
   if (event.source === 'usb' && !event.usb.isCurrent()) return
-  this.hasPendingFirmwareRecovery = false
+  // Hold the firmware revision independently of host hydration. If host
+  // loading throws, the loaded document still knows whether recovery exists.
+  this.hasPendingFirmwareRecovery = !!preparedDraft?.stored
+  if (preparedDraft && upcomingKey) this._githubDraftRows.set(upcomingKey, preparedDraft.stored)
+  this.hasStaleGithubBaseline = false
   this.source = event.source
   this.loadDisplayConfig(event.source === 'github' ? event.displayConfig : displayConfigFromInfo(event.info))
   this.usbSelection = event.source === 'usb' ? event : null
@@ -399,6 +403,7 @@ export async function _preserveGithubSession(this: EditorState,
   const previousIdentity = this.currentDraftIdentity()
   this.source = 'github'
   this.githubMeta = github
+  this.hasStaleGithubBaseline = false
   this.saveNotice = loadBranchDisplayConfig(this, event.displayConfig)
   this._dropUnavailableHostLayouts()
   if (event.layout) {
@@ -494,6 +499,7 @@ async function preserveSelectedGithubSession(this: EditorState, event: GithubKey
     if (!current()) return fail('Work changed while preparing branch carry; retry with the current revision.')
   } catch (error) { return fail(error instanceof Error ? error.message : 'Could not retain branch recovery') }
   this.githubMeta = event.github
+  this.hasStaleGithubBaseline = false
   this.saveNotice = loadBranchDisplayConfig(this, event.displayConfig)
   this._dropUnavailableHostLayouts()
   this.baselineKeymap = cloneParsedKeymap(event.keymap)

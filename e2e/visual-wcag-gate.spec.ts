@@ -198,7 +198,7 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
         checkUI(contrast(painted(el, transparent), painted(el, transparent, true)), `Selected tab ${describe(el)}`)
       }
 
-      if (el.matches('.os-characters button, .key-editor-modes button')) {
+      if (el.matches('.os-characters button, .key-editor-modes button, .chrome-draft .restore-draft, .chrome-draft .discard-changes')) {
         const edge = color(style.borderTopColor)
         checkUI(contrast(painted(el, edge), painted(el, transparent, true)), 'Control edge ' + describe(el))
         if (!el.getAttribute('aria-label') && !el.textContent?.trim()) violations.aria.add(describe(el))
@@ -620,6 +620,25 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(reverse).toBeFocused()
 
       const launcher = toolbar.getByRole('button', { name: 'Displays', exact: true })
+      const editorModule = '/src/lib/editor.svelte.ts'
+      await page.evaluate(async editorModule => {
+        const { editor } = await import(editorModule)
+        editor.hasPendingFirmwareRecovery = true
+      }, editorModule)
+      const recovery = toolbar.locator('.chrome-draft')
+      const restore = recovery.getByRole('button', { name: 'Restore draft', exact: true })
+      const discard = recovery.getByRole('button', { name: 'Discard changes', exact: true })
+      await expect(restore).toBeEnabled()
+      await expect(discard).toBeEnabled()
+      await expect(toolbar.getByRole('button', { name: 'Commit', exact: true })).toBeDisabled()
+      await focusWithKeyboard(page, restore)
+      await audit(recovery, 'ZMKee recovery', info)
+      await noPageOverflow(page, 'ZMKee recovery')
+      await capture(page, directory, '05b-firmware-recovery')
+      await page.evaluate(async editorModule => {
+        const { editor } = await import(editorModule)
+        editor.hasPendingFirmwareRecovery = false
+      }, editorModule)
       await launcher.press('Enter')
       const panel = page.getByRole('dialog', { name: 'Display combinations' })
       const footer = panel.locator('.display-footer')
@@ -642,7 +661,6 @@ for (const theme of ['light', 'dark'] as const) {
 
       // The public staging action delegates to a synchronous editor callback.
       // Inject one failure there and let the application render its real feedback.
-      const editorModule = '/src/lib/editor.svelte.ts'
       const stageError = 'Synthetic companion config could not be staged.'
       await page.evaluate(async ({ editorModule, stageError }) => {
         const { editor } = await import(editorModule)

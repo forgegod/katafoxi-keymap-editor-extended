@@ -17,6 +17,120 @@ beforeEach(async () => { editor.resetForTests(); await clearHostLayoutStore(); v
 afterEach(async () => { const id = editor.currentDraftIdentity(); editor.resetForTests(); if (id) await deleteStoredDraft(id); vi.restoreAllMocks() })
 
 describe('selected GitHub editor identity', () => {
+  it('discards both a kept firmware draft and a publishable GitHub host edit in one confirmation', async () => {
+    const selection = board()
+    await editor.selectKeyboard(selection)
+    const hostBaseline = editor._encodeLiveHostSnapshot()
+    editor.updateKeymap(km('Z'))
+    await editor.flushPendingPersist()
+    const identity = editor.currentDraftIdentity()!
+    const confirm = vi.mocked(window.confirm)
+    editor.resetForTests()
+    confirm.mockReturnValue(false)
+    await editor.selectKeyboard(selection)
+    await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
+    expect(editor.isHostRepoDirty).toBe(true)
+    expect(editor.isPublishDirty).toBe(false)
+    expect(editor.hasPendingFirmwareRecovery).toBe(true)
+
+    confirm.mockClear().mockReturnValue(true)
+    expect(await editor.discardChanges()).toBe(true)
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(confirm.mock.lastCall?.[0]).toMatch(/stored browser firmware draft.*unpublished host/is)
+    expect(editor.hasPendingFirmwareRecovery).toBe(false)
+    expect(editor.hasLocalHostRecovery).toBe(false)
+    expect(editor.isHostRepoDirty).toBe(false)
+    expect(editor._encodeLiveHostSnapshot()).toBe(hostBaseline)
+    expect(editor.draftKeymap).toEqual(km('A'))
+    expect(await loadStoredDraft(identity)).toBeNull()
+    expect((await loadGithubHostCache(draftStorage.draftIdentityKey(identity)))?.workingEncoded).toBe(hostBaseline)
+  })
+
+  it('keeps recovery pending if another tab replaced the stored firmware draft', async () => {
+    await editor.selectKeyboard(board())
+    editor.updateKeymap(km('Z'))
+    await editor.flushPendingPersist()
+    const identity = editor.currentDraftIdentity()!
+    const stored = (await loadStoredDraft(identity))!
+    const confirm = vi.mocked(window.confirm)
+    editor.resetForTests()
+    confirm.mockReturnValue(false)
+    await editor.selectKeyboard(board())
+    await draftStorage.saveStoredDraft(identity, km('Y'), undefined, stored.githubBaseline)
+
+    expect(await editor.restorePendingFirmwareDraft()).toBe(false)
+    expect(editor.hasPendingFirmwareRecovery).toBe(true)
+    expect(editor.isPublishDirty).toBe(false)
+    expect(editor.saveNotice?.messages.join(' ')).toContain('Reload to review the latest stored draft.')
+    confirm.mockReturnValue(true)
+    expect(await editor.discardChanges()).toBe(false)
+    expect(editor.hasPendingFirmwareRecovery).toBe(true)
+    expect(editor.draftKeymap).toEqual(km('A'))
+    expect(editor.saveNotice?.messages.join(' ')).toContain('Reload to review the latest stored draft.')
+    expect((await loadStoredDraft(identity))?.draftKeymap).toEqual(km('Y'))
+  })
+
+  it('reports firmware discard and keeps publishable host changes when their browser reset fails', async () => {
+    await editor.selectKeyboard(board())
+    await editor.setHostKeyLevel('en', 'A', 0, 'Ω')
+    editor.updateKeymap(km('Z'))
+    await editor.flushPendingPersist()
+    const identity = editor.currentDraftIdentity()!
+    const key = draftStorage.draftIdentityKey(identity)
+    const before = await loadGithubHostCache(key)
+    const fail = vi.spyOn(hostStorage, 'saveGithubHostCache').mockRejectedValueOnce(new Error('quota'))
+    expect(await editor.discardChanges()).toBe(false)
+    expect(editor.draftKeymap).toEqual(km('A'))
+    expect(await loadStoredDraft(identity)).toBeNull()
+    expect(editor.saveNotice?.messages).toContain('Firmware changes were discarded. Host changes were kept.')
+    expect(editor.hostRecoveryBusy).toBe(false)
+    expect(editor.isHostRepoDirty).toBe(true)
+    expect(editor._encodeLiveHostSnapshot()).toBe(before?.workingEncoded)
+    expect(await loadGithubHostCache(key)).toEqual(before)
+    fail.mockRestore()
+    expect(await editor.discardChanges()).toBe(true)
+    expect(editor.isHostRepoDirty).toBe(false)
+  })
+
+  it('reports partial discard if host changes while firmware deletion is in flight', async () => {
+    await editor.selectKeyboard(board())
+    await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
+    editor.updateKeymap(km('Z'))
+    await editor.flushPendingPersist()
+    const remove = draftStorage.deleteStoredDraft
+    const newerHost = addHostLanguage(editor.hostLegend, 'fr')
+    vi.spyOn(draftStorage, 'deleteStoredDraft').mockImplementationOnce(async (...args) => {
+      await editor.commitHostMap(newerHost)
+      return remove(...args)
+    })
+    expect(await editor.discardChanges()).toBe(false)
+    expect(editor.draftKeymap).toEqual(km('A'))
+    expect(editor.hostLegend).toEqual(newerHost)
+    expect(editor.saveNotice?.messages).toContain('Firmware changes were discarded. Host changes were kept.')
+    expect(editor.saveNotice?.messages.join(' ')).toMatch(/Host edits changed during discard/)
+  })
+
+  it('retires a failed profile deletion after restoring the GitHub host baseline', async () => {
+    await editor.selectKeyboard(board())
+    await editor.setHostKeyLevel('en', 'A', 0, 'Ω')
+    editor.acceptHostRepoBaseline()
+    await editor._hostCacheWrites
+    const profile = editor.activeProfileId('en')
+    const key = draftStorage.draftIdentityKey(editor.currentDraftIdentity()!)
+    vi.spyOn(hostStorage, 'saveGithubHostCache').mockRejectedValueOnce(new Error('quota'))
+    editor.beginDeleteHostProfile('en', profile)
+    await editor.deleteActiveHostProfile()
+    expect(editor._pendingHostLayoutDeletes.get(key)?.has(profile)).toBe(true)
+    const revision = editor.hostLayoutRevision
+
+    expect(await editor.discardChanges()).toBe(true)
+    expect(editor.hostLayoutRevision).toBeGreaterThan(revision)
+    expect(editor._pendingHostLayoutDeletes.get(key)?.size ?? 0).toBe(0)
+    await editor._persistGithubHostCache()
+    expect(editor.activeProfileId('en')).toBe(profile)
+    expect((await hostStorage.loadUserHostLayouts()).some(record => record.id === profile)).toBe(true)
+  })
+
   it('saves staged OS levels as one private transaction and leaves no fork on cache failure', async () => {
     await editor.selectKeyboard(board())
     await editor._hostCacheWrites
@@ -290,6 +404,10 @@ describe('selected GitHub editor identity', () => {
     editor.updateKeymap(km('Z'))
     expect(editor.draftKeymap).toEqual(km('Z'))
     expect(editor.isDirty).toBe(true)
+    const identity = editor.currentDraftIdentity()!
+    expect(await editor.discardChanges()).toBe(true)
+    expect(editor.draftKeymap).toEqual(km('A'))
+    expect(await loadStoredDraft(identity)).toBeNull()
   })
 
   it('clears firmware recovery loading when a hydration select is superseded by a refused selection', async () => {
@@ -367,7 +485,9 @@ describe('selected GitHub editor identity', () => {
     release()
     await selecting
     expect(JSON.stringify({ draft: editor.draftKeymap, meta: editor.githubMeta, baseline: editor.baselineKeymap, layout: editor.baselineLayout, layer: editor.layerOperationSnapshot, view: editor.layerView, host: editor._encodeLiveHostSnapshot(), origin: editor._hostLocalOriginEncoded, assemblies: editor.hostAssemblies, history: editor.undoStack })).toBe(expected)
-    expect(editor.saveNotice?.messages.join(' ')).toMatch(changed === 'host' || changed === 'host origin' ? /Discard local host edits/ : /Work changed.*retained/)
+    expect(editor.saveNotice?.messages.join(' ')).toMatch(changed === 'host' || changed === 'host origin'
+      ? /Use Discard changes to discard unpublished firmware and host changes together before switching\. Reload preserves your work\./
+      : /Work changed.*retained/)
     expect(await load(identity)).toEqual(retained)
     await deleteStoredDraft(identity)
   })
@@ -394,7 +514,7 @@ describe('selected GitHub editor identity', () => {
     expect(editor.hasPendingFirmwareRecovery).toBe(true)
     await editor.flushPendingPersist()
     expect(await loadStoredDraft(identity)).toEqual(stored)
-    expect(editor.statusText).not.toMatch(/Reopen to restore/)
+    expect(editor.statusText).not.toMatch(/Choose Restore draft/)
     expect(editor.statusText).toMatch(/not saved.*Do not reload/)
     expect(editor.saveNotice?.messages.join(' ')).toMatch(/not saved.*Do not reload/)
     expect(await editor.retainWorkForTransition()).toBe(false)

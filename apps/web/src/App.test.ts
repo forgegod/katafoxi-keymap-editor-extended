@@ -289,7 +289,7 @@ describe('App chrome', () => {
     await deleteStoredDraft(editor.currentDraftIdentity()!)
   })
 
-  it('shows omitted-host recovery status and a standalone host-only discard action', async () => {
+  it('uses one top-bar action for browser-local host and firmware changes', async () => {
     await renderApp()
     await loadKeyboard({ source: 'github', github: { repository: 'owner/recovery', branch: 'main', keymapPath: 'config/only.keymap', headSha: 's' },
       layout: oneKeyLayout, keymap: km('A', 'recovery'), hostSnapshotError: 'invalid' })
@@ -300,22 +300,31 @@ describe('App chrome', () => {
     expect(target.textContent).toContain('Host edits are browser-local and unpublishable to GitHub. Commit cannot save them.')
     expect(target.querySelector('.publish-status')?.textContent).toContain('Browser-local')
     expect(dispatchBeforeUnload().defaultPrevented).toBe(true)
-    const discard = buttonMatching(target, /^Discard local host edits$/)
+    const discard = buttonMatching(target, /^Discard changes$/)
     expect(discard).toBeInstanceOf(HTMLButtonElement)
+    expect(discard?.disabled).toBe(false)
+    expect(discard?.closest('.chrome-draft')).not.toBeNull()
+    expect(target.querySelector('.chrome-host')?.textContent).not.toContain('Discard')
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     discard!.click()
     await vi.waitFor(() => expect(confirm).toHaveBeenCalled())
     expect(editor.hasLocalHostRecovery).toBe(true)
     editor.updateKeymap(km('Z', 'recovery'))
+    await editor.flushPendingPersist()
+    const identity = editor.currentDraftIdentity()!
     flushSync()
     expect(target.textContent).toContain('Commit can save firmware only.')
     confirm.mockReturnValue(true)
     discard!.click()
     await vi.waitFor(() => expect(editor.hasLocalHostRecovery).toBe(false))
-    expect(editor.draftKeymap?.layers[0][0].params[0].value).toBe('Z')
-    expect(editor.isDirty).toBe(true)
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(confirm.mock.lastCall?.[0]).toMatch(/unpublished firmware.*browser-local host/is)
+    expect(editor.draftKeymap).toEqual(km('A', 'recovery'))
+    expect(editor.isDirty).toBe(false)
+    expect(await draftStorage.loadStoredDraft(identity)).toBeNull()
     flushSync()
-    expect(target.querySelector('[aria-label="Host publication status"]')?.textContent).toContain('Commit can save firmware only.')
+    expect(discard?.disabled).toBe(true)
+    expect(github.commitChanges).not.toHaveBeenCalled()
     expect(target.querySelector('[aria-label="Host publication status"]')?.textContent).not.toMatch(/Host (edits|changes) (are|remain)/)
   })
 
@@ -326,7 +335,7 @@ describe('App chrome', () => {
     await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
     flushSync()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    buttonMatching(target, /^Discard local host edits$/)!.click()
+    buttonMatching(target, /^Discard changes$/)!.click()
     await vi.waitFor(() => expect(editor.hasLocalHostRecovery).toBe(false))
     expect(confirm).toHaveBeenCalledOnce()
     flushSync()
@@ -334,8 +343,105 @@ describe('App chrome', () => {
     const notice = target.querySelector('.save-notice:not([aria-label])')
     expect(notice).not.toBeNull()
     expect(notice?.textContent).not.toMatch(/Host (edits|changes) (are|remain)/i)
-    expect(notice?.textContent).toContain('Local host edits discarded. System English is active; firmware and remote host files are unchanged.')
+    expect(notice?.textContent).toContain('Local host edits discarded. System English is active.')
     expect(notice?.textContent).toContain('Host snapshot and install-file writes are disabled.')
+  })
+
+  it.each(['Restore draft', 'Discard changes'])('resolves kept firmware recovery with %s in the top bar', async action => {
+    await renderApp()
+    const selection: KeyboardSelection = {
+      source: 'github', github: { repository: 'owner/top-recovery', branch: 'main', keymapPath: 'config/a.keymap', headSha: 's' },
+      layout: oneKeyLayout, keymap: km('A')
+    }
+    await loadKeyboard(selection)
+    editor.updateKeymap(km('Z'))
+    await editor.flushPendingPersist()
+    const identity = editor.currentDraftIdentity()!
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    try {
+      editor.resetForTests()
+      await loadKeyboard(selection)
+      const topBar = target.querySelector('.chrome-draft')!
+      expect(topBar.querySelector('.publish-status')?.textContent?.trim()).toBe('Recovery')
+      expect(editor.isDirty).toBe(false)
+      expect(buttonMatching(target, /^\s*Commit\s*$/)?.disabled).toBe(true)
+      for (const label of ['Restore draft', 'Discard changes']) {
+        const button = buttonMatching(target, new RegExp(`^${label}$`))!
+        expect(topBar.contains(button)).toBe(true)
+        expect(button.disabled).toBe(false)
+      }
+
+      confirm.mockClear().mockReturnValue(true)
+      const active = buttonMatching(target, new RegExp(`^${action}$`))!
+      active.focus()
+      expect(document.activeElement).toBe(active)
+      active.click()
+      await vi.waitFor(() => expect(editor.hasPendingFirmwareRecovery).toBe(false))
+      flushSync()
+      await vi.waitFor(() => expect(document.activeElement).toBe(target.querySelector('.chrome-source .source-trigger')))
+      const restore = action === 'Restore draft'
+      expect(topBar.querySelector('.publish-status')?.textContent?.trim()).toBe(restore ? 'Changed' : 'Saved')
+      expect(buttonMatching(target, /^Restore draft$/)).toBeUndefined()
+      expect(editor.draftKeymap).toEqual(km(restore ? 'Z' : 'A'))
+      expect(editor.isDirty).toBe(restore)
+      expect(confirm).toHaveBeenCalledTimes(restore ? 0 : 1)
+      if (restore) expect((await draftStorage.loadStoredDraft(identity))?.draftKeymap).toEqual(km('Z'))
+      else expect(await draftStorage.loadStoredDraft(identity)).toBeNull()
+      expect(github.commitChanges).not.toHaveBeenCalled()
+    } finally {
+      await deleteStoredDraft(identity)
+    }
+  })
+
+  it.each(['keep stored', 'restore at load', 'restore from toolbar'])('requires a reload after discarding recovery based on an older GitHub head (%s)', async mode => {
+    await renderApp()
+    const selection = displaySelection()
+    selection.github.repository = 'owner/stale-discard'
+    await loadKeyboard(selection)
+    editor.updateKeymap(km('Z'))
+    await editor.flushPendingPersist()
+    const identity = editor.currentDraftIdentity()!
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(mode === 'restore at load')
+    try {
+      editor.resetForTests()
+      await loadKeyboard({
+        ...selection, github: { ...selection.github, headSha: 'newer' }, keymap: km('B')
+      })
+      expect(editor.hasStaleGithubBaseline).toBe(true)
+      expect(editor.githubMeta?.headSha).toBe(selection.github.headSha)
+      if (mode === 'restore from toolbar') {
+        buttonMatching(target, /^Restore draft$/)!.click()
+        await vi.waitFor(() => expect(editor.hasPendingFirmwareRecovery).toBe(false))
+        expect(editor.saveNotice?.recovery).toBe('stale-github-base')
+      }
+
+      confirm.mockClear().mockReturnValue(true)
+      buttonMatching(target, /^Discard changes$/)!.click()
+      await vi.waitFor(() => expect(target.querySelector('.publish-status')?.textContent?.trim()).toBe('Older revision'))
+      expect(editor.hasPendingFirmwareRecovery).toBe(false)
+      expect(editor.isDirty).toBe(false)
+      expect(editor.saveNotice?.recovery).toBe('stale-github-base')
+      expect(editor.statusText).toMatch(/older GitHub revision.*Reload/)
+      expect(editor.displayUnavailableReason).toMatch(/older GitHub revision/)
+      expect(editor.displayUnavailableReason).not.toMatch(/draft/)
+      expect(await draftStorage.loadStoredDraft(identity)).toBeNull()
+
+      vi.mocked(github.fetchLayoutAndKeymap).mockResolvedValueOnce({
+        headSha: 'newer', keymapPath: selection.github.keymapPath, keymap: km('B'),
+        layout: oneKeyLayout, hostSnapshot: null, warnings: [], displayConfig: selection.displayConfig
+      })
+      buttonMatching(target, /^Reload latest$/)!.click()
+      await vi.waitFor(() => expect(target.querySelector('.publish-status')?.textContent?.trim()).toBe('Saved'))
+      expect(editor.hasStaleGithubBaseline).toBe(false)
+      expect(editor.githubMeta?.headSha).toBe('newer')
+      expect(editor.draftKeymap).toEqual(km('B'))
+      expect(editor.displayConfig).toEqual(selection.displayConfig)
+      expect(buttonMatching(target, /^Reload latest$/)).toBeUndefined()
+      expect(confirm).toHaveBeenCalledOnce()
+      expect(github.commitChanges).not.toHaveBeenCalled()
+    } finally {
+      await deleteStoredDraft(identity)
+    }
   })
 
   it('does not move source chrome or persisted source while omitted host recovery blocks a switch', async () => {
@@ -392,7 +498,7 @@ describe('App chrome', () => {
     expect(target.querySelector('.publish-status')?.textContent?.trim()).toBe('USB settings')
     expect(target.querySelector('.publish-status')?.getAttribute('title')).toContain('not .keymap, host files, GitHub or Clipboard')
     expect(buttonMatching(target, /^(Write|Commit|Copy \.keymap)$/)).toBeUndefined()
-    expect(target.querySelector('.discard-draft')).toBeNull()
+    expect(target.querySelector('.discard-changes')).toBeNull()
   })
 
   it('keeps the Demo status in the site intro and symbol marks below the keys', async () => {
@@ -443,10 +549,10 @@ describe('App chrome', () => {
     expect(target.querySelector(`.app-top ${layer}`)).not.toBeNull()
     expect(target.querySelector(`.board-stack ${layer}`)).toBeNull()
     expect(target.querySelector(`${layer} button[aria-expanded]`)?.getAttribute('aria-expanded')).toBe('false')
-    expect(target.querySelector('.actions-publish .discard-draft')).toBeNull()
+    expect(target.querySelector('.actions-publish .discard-changes')).toBeNull()
 
     const status = () => target.querySelector('.publish-status')
-    const discard = () => target.querySelector('.discard-draft') as HTMLButtonElement | null
+    const discard = () => target.querySelector('.discard-changes') as HTMLButtonElement | null
     expect(status()?.textContent?.trim()).toBe('Saved')
     expect(status()?.getAttribute('title')).toMatch(/Up to date/)
     expect(discard()).toBeInstanceOf(HTMLButtonElement)
@@ -458,9 +564,9 @@ describe('App chrome', () => {
 
     expect(status()?.textContent?.trim()).toBe('Changed')
     expect(status()?.classList.contains('dirty')).toBe(true)
-    expect(target.querySelector('.chrome-draft .discard-draft')).toBeInstanceOf(HTMLButtonElement)
+    expect(target.querySelector('.chrome-draft .discard-changes')).toBeInstanceOf(HTMLButtonElement)
     expect(discard()?.disabled).toBe(false)
-    expect(target.querySelector('.actions-publish .discard-draft')).toBeNull()
+    expect(target.querySelector('.actions-publish .discard-changes')).toBeNull()
     expect(target.querySelector('.layer-slot.unpublished')?.getAttribute('title')).toBe('Was &kp A')
   })
 
@@ -471,7 +577,7 @@ describe('App chrome', () => {
     flushSync()
 
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    ;(target.querySelector('.discard-draft') as HTMLButtonElement).click()
+    ;(target.querySelector('.discard-changes') as HTMLButtonElement).click()
     flushSync()
     await tick()
     flushSync()
@@ -481,7 +587,7 @@ describe('App chrome', () => {
     expect(target.querySelector('.layer-slot.unpublished')).toBeInstanceOf(HTMLElement)
 
     confirm.mockReturnValue(true)
-    ;(target.querySelector('.discard-draft') as HTMLButtonElement).click()
+    ;(target.querySelector('.discard-changes') as HTMLButtonElement).click()
     flushSync()
     await tick()
     flushSync()
@@ -490,8 +596,8 @@ describe('App chrome', () => {
     expect(editor.isDirty).toBe(false)
     expect(target.querySelector('.publish-status')?.textContent?.trim()).toBe('Saved')
     expect(target.querySelector('.publish-status')?.getAttribute('title')).toMatch(/Up to date/)
-    expect(target.querySelector('.discard-draft')).toBeInstanceOf(HTMLButtonElement)
-    expect((target.querySelector('.discard-draft') as HTMLButtonElement).disabled).toBe(true)
+    expect(target.querySelector('.discard-changes')).toBeInstanceOf(HTMLButtonElement)
+    expect((target.querySelector('.discard-changes') as HTMLButtonElement).disabled).toBe(true)
     expect(target.querySelector('.layer-slot.unpublished')).toBeNull()
   })
 
@@ -619,7 +725,7 @@ describe('App chrome', () => {
     await loadKeyboard({ ...selection, github: { ...selection.github, headSha: 'newer' } })
     click(/Displays/)
     const alert = target.querySelector('[aria-label="Display presets unavailable"]')
-    expect(alert?.textContent).toMatch(/older GitHub commit/)
+    expect(alert?.textContent).toMatch(/older GitHub revision/)
     expect(alert?.textContent).not.toContain('Missing declared display metadata')
     await draftStorage.deleteStoredDraft(editor.currentDraftIdentity()!)
   })
@@ -746,7 +852,7 @@ describe('App chrome', () => {
     flushSync()
 
     const write = buttonMatching(target, /Write files/)
-    const discard = target.querySelector('.discard-draft')
+    const discard = target.querySelector('.discard-changes')
     expect(write).toBeInstanceOf(HTMLButtonElement)
     expect(write?.textContent).toMatch(/Write files/)
     expect(discard).toBeInstanceOf(HTMLButtonElement)
@@ -764,7 +870,7 @@ describe('App chrome', () => {
     flushSync()
 
     const commit = buttonMatching(target, /^\s*Commit\s*$/)
-    const githubDiscard = target.querySelector('.discard-draft')
+    const githubDiscard = target.querySelector('.discard-changes')
     expect(commit).toBeInstanceOf(HTMLButtonElement)
     expect(commit?.textContent?.trim()).toBe('Commit')
     expect(commit?.getAttribute('title')).toMatch(/GitHub/)
@@ -1058,7 +1164,7 @@ describe('App chrome', () => {
     editor.updateKeymap(km('M'))
     flushSync()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    const discard = target.querySelector('.discard-draft') as HTMLButtonElement
+    const discard = target.querySelector('.discard-changes') as HTMLButtonElement
     discard.click()
     flushSync()
     await tick()
@@ -1074,6 +1180,25 @@ describe('App chrome', () => {
     })
     flushSync()
     expect(dispatchBeforeUnload().defaultPrevented).toBe(false)
+  })
+
+  it('finishes deleting the discarded local draft even when another document opens first', async () => {
+    await loadKeyboard(localSelection())
+    const identity = editor.currentDraftIdentity()!
+    editor.updateKeymap(km('M'))
+    await editor.flushPendingPersist()
+    expect(await draftStorage.loadStoredDraft(identity)).not.toBeNull()
+    const olderWrite = deferred<void>()
+    editor._draftWrites = olderWrite.promise
+    const discard = editor.discardDraft()
+    try {
+      await loadKeyboard(localSelection('Z', 'other'))
+      expect(editor.draftKeymap).toEqual(km('Z', 'other'))
+    } finally {
+      olderWrite.resolve()
+      await discard
+    }
+    expect(await draftStorage.loadStoredDraft(identity)).toBeNull()
   })
 
   it('drops the guard after Write files reloads and keeps it when write or reload fails', async () => {

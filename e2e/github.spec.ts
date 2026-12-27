@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
-import { editKey, openSource, pickHostCatalogGlyph, readDraftCount } from './helpers'
+import { editKey, openSource, pickHostCatalogGlyph, readDraftCount, reloadAndResolveUnpublishedDraft } from './helpers'
 import {
   ARTIFACT_ID,
   BRANCH_FEATURE,
@@ -75,6 +75,37 @@ async function applyEToF13(page: Page) {
 }
 
 test.describe('GitHub source (mocked API)', () => {
+  for (const restore of [true, false]) {
+    test(`kept firmware recovery can be ${restore ? 'restored' : 'discarded'} from ZMKee`, async ({ page }) => {
+      const github = await installGithubMocks(page)
+      const remote = new Map(github.remoteFiles)
+      await skipCoachAndGoto(page)
+      await applyEToF13(page)
+      await expect.poll(() => readDraftCount(page)).toBe(1)
+      await reloadAndResolveUnpublishedDraft(page, false)
+
+      const toolbar = page.getByRole('group', { name: 'ZMK editor controls' })
+      const status = toolbar.locator('.publish-status')
+      const restoreButton = toolbar.getByRole('button', { name: 'Restore draft', exact: true })
+      const discard = toolbar.getByRole('button', { name: 'Discard changes', exact: true })
+      await expect(status).toHaveText('Recovery')
+      await expect(restoreButton).toBeEnabled()
+      await expect(discard).toBeEnabled()
+      await expect(toolbar.getByRole('button', { name: 'Commit', exact: true })).toBeDisabled()
+      if (restore) await restoreButton.click()
+      else {
+        page.once('dialog', dialog => dialog.accept())
+        await discard.click()
+      }
+      await expect(status).toHaveText(restore ? 'Changed' : 'Saved')
+      await expect(restoreButton).toBeHidden()
+      await expect(page.locator(LARK_E).getByRole('button', { name: `&kp ${restore ? 'F13' : 'E'}, layer 0` })).toBeVisible()
+      await expect.poll(() => readDraftCount(page)).toBe(restore ? 1 : 0)
+      expect(github.commits).toEqual([])
+      expect(github.remoteFiles).toEqual(remote)
+    })
+  }
+
   test('two-file selection retains A recovery and commits only the explicitly selected B', async ({ page }) => {
     const github = await installGithubMocks(page, { paths: ['config/a.keymap', 'config/b.keymap'] })
     const before = new Map(github.remoteFiles)
@@ -133,7 +164,7 @@ test.describe('GitHub source (mocked API)', () => {
 
   for (const hostError of ['invalid', 'unsupported_version'] as const) {
     for (const mixed of [false, true]) {
-      test(`${hostError}: Reload and host-only discard protect ${mixed ? 'mixed' : 'host-only'} recovery`, async ({ page }) => {
+      test(`${hostError}: Reload and unified discard handle ${mixed ? 'mixed' : 'host-only'} recovery`, async ({ page }) => {
         const github = await installGithubMocks(page, { hostError })
         const remote = new Map(github.remoteFiles)
         await skipCoachAndGoto(page)
@@ -150,10 +181,11 @@ test.describe('GitHub source (mocked API)', () => {
         await expect(page.getByRole('radio', { name: /^GitHub / })).toHaveAttribute('aria-checked', 'true')
         await page.getByTestId('source-menu-trigger').click()
         const beforeCancel = await readRecovery(page)
-        const discard = page.getByRole('button', { name: 'Discard local host edits', exact: true })
+        const discard = page.getByRole('button', { name: 'Discard changes', exact: true })
         const cancel = page.waitForEvent('dialog').then(async dialog => {
           expect(dialog.message()).toContain(`${REPO_FULL_NAME} · ${BRANCH_FEATURE} · config/lark.keymap`)
-          expect(dialog.message()).toContain('Firmware drafts, history and remote files are unchanged')
+          expect(dialog.message()).toContain('Browser-local host edits')
+          if (mixed) expect(dialog.message()).toContain('Unpublished firmware changes')
           await dialog.dismiss()
         })
         await discard.click()
@@ -162,24 +194,22 @@ test.describe('GitHub source (mocked API)', () => {
         const confirm = page.waitForEvent('dialog').then(dialog => dialog.accept())
         await discard.click()
         await confirm
-        await expect(discard).toBeHidden()
+        await expect(discard).toBeDisabled()
         const reset = await readRecovery(page)
-        expect(reset[draftsKey]).toEqual(beforeCancel[draftsKey])
+        expect(reset[draftsKey]).toEqual(mixed ? beforeCancel[draftsKey].filter(row => !row.id.includes('config/lark.keymap')) : beforeCancel[draftsKey])
         const selectedHost = hostRows(reset).find(row => row.id.includes(`\u0000${BRANCH_FEATURE}\u0000`))!
         expect(selectedHost.workingEncoded).toBe(selectedHost.originEncoded)
         expect(hostRows(reset).filter(row => row.id !== selectedHost.id)).toEqual(hostRows(beforeCancel).filter(row => row.id !== selectedHost.id))
         expect(JSON.stringify(hostRows(reset))).not.toContain('α')
         expect(github.remoteFiles).toEqual(remote)
         expect(github.commits).toEqual([])
-        if (mixed) await expect(page.locator(LARK_E).getByRole('button', { name: '&kp F13, layer 0' })).toBeVisible()
+        await expect(page.locator(LARK_E).getByRole('button', { name: '&kp E, layer 0' })).toBeVisible()
         await showSourceMenu(page)
         await page.getByRole('radio', { name: /^Start / }).click()
         await expect(page.getByRole('radio', { name: /^Start / })).toHaveAttribute('aria-checked', 'true')
-        const restore = mixed ? page.waitForEvent('dialog').then(dialog => dialog.accept()) : Promise.resolve()
         await page.getByRole('radio', { name: /^GitHub / }).click()
-        await restore
-        await expect(page.locator(LARK_E).getByRole('button', { name: `&kp ${mixed ? 'F13' : 'E'}, layer 0` })).toBeVisible()
-        await expect(discard).toBeHidden()
+        await expect(page.locator(LARK_E).getByRole('button', { name: '&kp E, layer 0' })).toBeVisible()
+        await expect(discard).toBeDisabled()
         expect(JSON.stringify(hostRows(await readRecovery(page)))).not.toContain('α')
         expect(github.remoteFiles).toEqual(remote)
       })
@@ -202,7 +232,7 @@ test.describe('GitHub source (mocked API)', () => {
     expect(github.remoteFiles.get('config/lark.keymap')).toContain('F13')
     const leave = page.waitForEvent('dialog').then(async dialog => { expect(dialog.type()).toBe('beforeunload'); await dialog.accept() })
     await Promise.all([page.reload(), leave])
-    await expect(page.getByRole('button', { name: 'Discard local host edits', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Discard changes', exact: true })).toBeEnabled()
     await expect(page.locator(LARK_E).getByRole('button', { name: '&kp F13, layer 0' })).toBeVisible()
     expect(JSON.stringify(hostRows(await readRecovery(page)))).toContain('α')
     await showSourceMenu(page)

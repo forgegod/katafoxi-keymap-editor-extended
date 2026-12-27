@@ -1,6 +1,6 @@
 <script lang="ts">
   import { getSharpMipDisplayCatalog } from '@keymap-editor/keymap-core'
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import * as config from './lib/config'
   import { setDefinitionsContext } from './lib/context'
   import { editor } from './lib/editor.svelte.js'
@@ -51,7 +51,18 @@
   let tourRestartKey = $state(0)
   let clipboardExport = $state<ClipboardCopySheet | null>(null)
   let sourceBusy = $state(false)
+  let restoringFilesystemDraft = $state(false)
+  let sourceControls: HTMLDivElement
   const zmkBusy = $derived(sourceBusy || editor.saving || editor.hostRecoveryBusy)
+  const canDiscard = $derived(editor.isDirty || editor.isHostRepoDirty || editor.hasLocalHostRecovery || editor.hasPendingFirmwareRecovery)
+  const draftControlsBusy = $derived(restoringFilesystemDraft || editor.saving || editor.hostRecoveryBusy || editor._firmwareRecoveryLoading)
+  const discardTitle = $derived(editor.source === 'github'
+    ? 'Discard unpublished firmware and host changes, including any stored browser firmware draft.'
+    : editor.source === 'filesystem'
+      ? 'Revert firmware to the verified browser baseline. This does not resolve a pending save attempt or change host edits or disk files.'
+      : 'Discard browser firmware changes and return to the loaded firmware baseline.')
+  const showGithubReload = $derived(editor.source === 'github' && (editor.saveNotice?.recovery === 'stale-github-base' ||
+    (editor.hasStaleGithubBaseline && !editor.hasPendingFirmwareRecovery)))
 
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -92,6 +103,30 @@
   async function initialize() {
     editor.initCatalogs()
     await editor.restoreHostProfiles()
+  }
+
+  async function handleDraftAction(event: MouseEvent, action: 'restore' | 'discard') {
+    const button = event.currentTarget as HTMLButtonElement
+    const startedFocused = document.activeElement === button
+    const session = editor._selectGeneration
+    const notice = editor.saveNotice
+    restoringFilesystemDraft = action === 'restore' && editor.source === 'filesystem'
+    try {
+      if (action === 'restore') await editor.restorePendingFirmwareDraft()
+      else await editor.discardChanges()
+    } catch {
+      if (session === editor._selectGeneration && editor.saveNotice === notice) {
+        editor.saveNotice = { kind: 'error', messages: ['Could not read the firmware draft from browser storage.'] }
+      }
+    } finally {
+      restoringFilesystemDraft = false
+      await tick()
+      if (startedFocused && session === editor._selectGeneration &&
+          (document.activeElement === button || document.activeElement === document.body)) {
+        if (button.isConnected && !button.disabled) button.focus()
+        else sourceControls?.querySelector<HTMLButtonElement>('.source-trigger')?.focus()
+      }
+    }
   }
 
   async function handleWriteFiles() {
@@ -139,7 +174,10 @@
       },
       reload: () => github.fetchLayoutAndKeymap(gh.repository, gh.branch, ...(gh.keymapPath ? [{ keymapPath: gh.keymapPath, expectedMode: gh.ownershipMode }] : []))
     })
-    if (ok) buildRefresh += 1
+    if (ok) {
+      editor.hasStaleGithubBaseline = false
+      buildRefresh += 1
+    }
   }
 
   async function handleCopyClipboard() {
@@ -175,18 +213,28 @@
 
   async function handleDiscardAndReloadGithub() {
     const gh = editor.githubMeta
-    if (!gh) return
-    const ok = window.confirm(
-      'Discard the restored browser draft and reload the latest version from GitHub?\n\nCopy .keymap first if you want a backup. This cannot be undone with Undo.'
-    )
-    if (!ok) return
-    const discarded = await editor.discardDraft()
-    if (!discarded) return
+    if (!gh || draftControlsBusy) return
+    const session = editor._selectGeneration
+    if (editor.isHostRepoDirty || editor.hasLocalHostRecovery) {
+      editor.saveNotice = {
+        kind: 'warning', recovery: 'stale-github-base',
+        messages: ['Use Discard changes to clear unpublished host changes before reloading the latest GitHub revision.']
+      }
+      return
+    }
+    if (editor.isDirty || editor.hasPendingFirmwareRecovery) {
+      const ok = window.confirm(
+        'Discard the browser firmware draft and reload the latest version from GitHub?\n\nCopy .keymap first if you want a backup. This cannot be undone with Undo.'
+      )
+      if (!ok || !await editor.discardDraft()) return
+    }
+    if (session !== editor._selectGeneration) return
     try {
       const selection = gh.keymapPath
         ? [{ keymapPath: gh.keymapPath, ...(gh.ownershipMode ? { expectedMode: gh.ownershipMode } : {}) }]
         : []
       const response = await github.fetchLayoutAndKeymap(gh.repository, gh.branch, ...selection)
+      if (session !== editor._selectGeneration || editor.source !== 'github') return
       await editor.selectKeyboard({
         source: 'github',
         github: {
@@ -201,11 +249,11 @@
         ...response
       })
     } catch (err) {
-      editor.applySaveFailure(
-        (err as { response?: { data?: unknown } })?.response?.data ?? {
-          errors: [err instanceof Error ? err.message : 'Failed to reload latest commit from GitHub']
-        }
-      )
+      if (session !== editor._selectGeneration) return
+      editor.saveNotice = {
+        kind: 'error', recovery: 'stale-github-base',
+        messages: [err instanceof Error ? err.message : 'Failed to reload the latest commit from GitHub.']
+      }
     }
   }
 </script>
@@ -248,51 +296,52 @@
               title="What the firmware sends — source, edit history, and publish"
             >ZMKee</span>
 
-            {#if editor.draftKeymap && (editor.isPublishDirty || editor.source !== 'demo')}
+            {#if editor.draftKeymap && (canDiscard || editor.source !== 'demo')}
               <div class="chrome-group chrome-draft">
                 <ChromeStatus
-                  class="publish-status{editor.source === 'filesystem' ? ' filesystem' : ''}{!editor.isDirty && editor.isHostRepoDirty
+                  class="publish-status{editor.source === 'filesystem' ? ' filesystem' : ''}{!editor.hasPendingFirmwareRecovery && !editor.isDirty && editor.isHostRepoDirty
                     ? ' stacked'
                     : ''}"
-                  dirty={editor.isPublishDirty || editor.hasLocalHostRecovery || editor.hasPendingFirmwareRecovery || (editor.source === 'usb' && !!editor.usbStatus?.dirty)}
-                  label={editor.source === 'usb' ? editor.usbStatus?.state === 'disconnected' ? 'USB disconnected' : editor.usbStatus?.dirty ? 'USB unsaved' : 'USB settings' : editor.source === 'filesystem' ? editor.statusText.split(';')[0] : editor._omitHostKeymapSnapshotOnCommit && editor.hasLocalHostRecovery ? 'Browser-local' : editor.hasPendingFirmwareRecovery ? 'Recovery' : editor.isPublishDirty
+                  dirty={editor.isPublishDirty || editor.hasLocalHostRecovery || editor.hasPendingFirmwareRecovery || (editor.source === 'github' && editor.hasStaleGithubBaseline) || (editor.source === 'usb' && !!editor.usbStatus?.dirty)}
+                  label={editor.source === 'usb' ? editor.usbStatus?.state === 'disconnected' ? 'USB disconnected' : editor.usbStatus?.dirty ? 'USB unsaved' : 'USB settings' : editor.source === 'filesystem' ? editor.statusText.split(';')[0] : editor.hasPendingFirmwareRecovery ? 'Recovery' : editor._omitHostKeymapSnapshotOnCommit && editor.hasLocalHostRecovery ? 'Browser-local' : editor.isPublishDirty
                     ? editor.isDirty
                       ? 'Changed'
                       : 'Host\nchanged'
+                    : editor.source === 'github' && editor.hasStaleGithubBaseline
+                      ? 'Older revision'
                     : editor.source === 'clipboard'
                       ? 'Ready'
                       : 'Saved'}
                   title={editor.statusText}
                 />
                 {#if editor.source !== 'usb'}
-                <Button
-                  variant="danger"
-                  class="discard-draft"
-                  title={editor.source === 'filesystem'
-                    ? 'Revert firmware to the verified browser baseline; does not resolve a pending save attempt or change disk or host files'
-                    : editor.isDirty
-                    ? 'Revert all unpublished edits to the last loaded keymap'
-                    : editor.source === 'github' && editor.isHostRepoDirty
-                    ? 'No unpublished firmware edits to discard — only the host layout differs from the repo (use Discard host changes in the Host controls)'
-                    : 'No unpublished edits to discard'}
-                  disabled={!editor.isDirty || editor.saving}
-                  onclick={() => {
-                    const ok = window.confirm(
-                      editor.source === 'filesystem'
-                        ? 'Discard the mutable firmware draft and restore its verified browser baseline? This does not resolve a pending save attempt, read or change disk files, or discard host edits.\n\nThis cannot be undone with Undo.'
-                        : 'Discard all unpublished edits and restore the last loaded keymap?\n\nThis cannot be undone with Undo.'
-                    )
-                    if (!ok) return
-                    void editor.discardDraft()
-                  }}
-                >
-                  {editor.source === 'filesystem' ? 'Discard firmware draft' : 'Discard draft'}
-                </Button>
+                  {#if editor.hasPendingFirmwareRecovery}
+                    <Button
+                      variant="accentOutline"
+                      class="restore-draft"
+                      title={editor.source === 'filesystem' && editor.filesystemRecovery?.attempt
+                        ? 'Restore the browser draft for review. Use Reconcile save to check the file.'
+                        : 'Restore the stored browser draft to the editor'}
+                      disabled={draftControlsBusy || editor.isDirty}
+                      onclick={event => void handleDraftAction(event, 'restore')}
+                    >
+                      Restore draft
+                    </Button>
+                  {/if}
+                  <Button
+                    variant="danger"
+                    class="discard-changes"
+                    title={discardTitle}
+                    disabled={!canDiscard || draftControlsBusy}
+                    onclick={event => void handleDraftAction(event, 'discard')}
+                  >
+                    Discard changes
+                  </Button>
                 {/if}
               </div>
             {/if}
 
-            <div class="chrome-group chrome-source">
+            <div class="chrome-group chrome-source" bind:this={sourceControls}>
               <KeyboardPicker
                 openSource={openSourceRequest}
                 onOpenSourceConsumed={() => (openSourceRequest = null)}
@@ -406,7 +455,7 @@
                         ? 'Commit firmware only; host edits cannot be saved to GitHub'
                         : 'Commit firmware only; host snapshot and install-file writes are disabled'
                       : 'Commit keymap and host layout snapshot to the GitHub repository'}
-                    disabled={!editor.isPublishDirty || editor.saving}
+                    disabled={!editor.isPublishDirty || draftControlsBusy}
                     onclick={handleCommitToGitHub}
                   >
                     {editor.saving ? 'Saving' : 'Commit'}
@@ -435,30 +484,36 @@
         {#if editor.source === 'github' && editor._omitHostKeymapSnapshotOnCommit}
           <div class="save-notice warning" role="status" aria-label="Host publication status">{editor.statusText}</div>
         {/if}
-        {#if editor.saveNotice}
+        {#if editor.saveNotice || showGithubReload}
+          {@const notice = editor.saveNotice}
           <div
             class="save-notice"
-            class:warning={editor.saveNotice.kind === 'warning'}
-            class:error={editor.saveNotice.kind === 'error'}
-            role={editor.saveNotice.kind === 'error' ? 'alert' : 'status'}
+            class:warning={notice?.kind !== 'error'}
+            class:error={notice?.kind === 'error'}
+            role={notice?.kind === 'error' ? 'alert' : 'status'}
           >
-            {#each editor.saveNotice.messages as message}
+            {#each notice?.messages ?? [] as message}
               <p>{message}</p>
             {/each}
-            {#each editor.saveNotice.links ?? [] as link}
+            {#each notice?.links ?? [] as link}
               <p>
                 <a href={link.href} target="_blank" rel="noopener noreferrer"
                   >{link.label}</a
                 >
               </p>
             {/each}
-            {#if editor.saveNotice.recovery === 'stale-github-base' && editor.source === 'github' && editor.draftKeymap && editor.layout}
+            {#if showGithubReload && editor.draftKeymap && editor.layout}
+              {#if notice?.recovery !== 'stale-github-base'}
+                <p>{editor.statusText}</p>
+              {/if}
               <div class="save-notice-actions">
-                <Button variant="outline" onclick={() => void handleBackupDraftCopy()}>
-                  Copy .keymap
-                </Button>
-                <Button variant="danger" onclick={() => void handleDiscardAndReloadGithub()}>
-                  Discard draft &amp; reload latest
+                {#if editor.isDirty}
+                  <Button variant="outline" onclick={() => void handleBackupDraftCopy()}>
+                    Copy .keymap
+                  </Button>
+                {/if}
+                <Button variant={editor.isDirty || editor.hasPendingFirmwareRecovery ? 'danger' : 'outline'} disabled={draftControlsBusy} onclick={() => void handleDiscardAndReloadGithub()}>
+                  {editor.isDirty || editor.hasPendingFirmwareRecovery ? 'Discard draft & reload latest' : 'Reload latest'}
                 </Button>
               </div>
             {/if}
@@ -470,26 +525,6 @@
         <div class="chrome-tools" role="region" aria-label="Legend tools">
           <div class="chrome-group chrome-host" role="group" aria-label="What the OS types">
             <HostPipeline />
-            {#if editor.source === 'github' && editor._omitHostKeymapSnapshotOnCommit && editor.hasLocalHostRecovery}
-              <Button variant="danger" disabled={editor.hostRecoveryBusy || editor.saving} onclick={() => void editor.discardLocalHostEdits()}>
-                Discard local host edits
-              </Button>
-            {:else if editor.source === 'github' && !editor._omitHostKeymapSnapshotOnCommit && editor.isHostRepoDirty}
-              <Button
-                variant="danger"
-                title="Revert the host layout to the GitHub repository baseline (or default system English if none is committed)"
-                disabled={editor.hostRecoveryBusy || editor.saving}
-                onclick={() => {
-                  const ok = window.confirm(
-                    'Discard unpublished host layout changes and revert to the GitHub repository baseline (or default system English if no host snapshot is committed)?\n\nFirmware edits and remote GitHub files are unchanged.'
-                  )
-                  if (!ok) return
-                  void editor.discardHostRepoChanges()
-                }}
-              >
-                Discard host changes
-              </Button>
-            {/if}
           </div>
           <div class="host-legend-wrap">
             <HostLegendPicker forceOpen={tourExpandLegend} />
@@ -686,6 +721,14 @@
     white-space: pre-line;
     line-height: 1.1;
     font-size: var(--font-xs);
+  }
+
+  .chrome-draft :global(.discard-changes:not(:disabled)) {
+    border-color: var(--danger-ink);
+  }
+
+  .chrome-draft :global(.restore-draft) {
+    height: var(--chrome-h);
   }
 
   .chrome-tools {

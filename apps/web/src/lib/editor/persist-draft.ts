@@ -157,11 +157,126 @@ export async function clearPersistedDraft(this: EditorState) {
     await this._flushPersist(this._persistGeneration)
     return
   }
+  const write = this._draftWrites.then(() => deleteStoredDraft(identity))
+  this._draftWrites = write.catch(() => {})
+  await this._draftWrites
+}
+
+/** Discard exactly the GitHub recovery revision this session loaded or wrote. */
+export async function discardGithubFirmwareDraft(this: EditorState): Promise<boolean> {
+  if (this.saving || this.hostRecoveryBusy || this._firmwareRecoveryLoading) return false
+  const identity = this.currentDraftIdentity()
+  if (!identity || (!identity.keymapPath && !this.hasPendingFirmwareRecovery)) return false
+  const key = draftIdentityKey(identity)
+  const session = this._selectGeneration
+  const draft = this.draftKeymap
+  const layout = this.layout
+  const display = this.stagedDisplayConfig
+  const pending = this.hasPendingFirmwareRecovery
+  const currentSession = () => session === this._selectGeneration && this._draftIdentityMatches(key)
+  const current = () => currentSession() && this.draftKeymap === draft && this.layout === layout &&
+    this.stagedDisplayConfig === display && this.hasPendingFirmwareRecovery === pending
+  let discarded = false
+  this._firmwareRecoveryLoading = true
+  this.saving = true
+  this._persistGeneration += 1
+  this._cancelPersistTimer()
   try {
-    await deleteStoredDraft(identity)
+    await this._draftWrites
+    if (!current()) return false
+    if (!this._githubDraftRows.has(key)) throw new Error('Firmware recovery has not been read')
+    await deleteStoredDraft(identity, {
+      expected: this._githubDraftRows.get(key)!,
+      isCurrent: current,
+      accepted: row => { this._githubDraftRows.set(key, row) }
+    })
+    if (!current()) return false
+    this.hasPendingFirmwareRecovery = false
+    this._handledDraftIdentityKey = null
+    this._githubDraftRecoveryDecisions.delete(key)
+    discarded = true
+    return true
   } catch {
-    /* ignore */
+    if (currentSession()) this.saveNotice = { kind: 'error', messages: ['Could not discard the browser draft safely. The stored recovery may have changed in another session. Reload to review the latest stored draft.'] }
+    return false
+  } finally {
+    if (session === this._selectGeneration) {
+      this._firmwareRecoveryLoading = false
+      this.saving = false
+      if (!discarded && this.isFirmwareDirty() && !this.hasPendingFirmwareRecovery) this.schedulePersist()
+    }
   }
+}
+
+/** Reset unopened filesystem working recovery while retaining its verified baseline and save journal. */
+export async function discardUnrestoredFilesystemDraft(this: EditorState): Promise<boolean> {
+  const identity = this.currentDraftIdentity()
+  const recovery = this.filesystemRecovery
+  if (this.source !== 'filesystem' || !identity || !recovery || !this.baselineKeymap || !this._filesystemRow ||
+      this.saving || this.isDirty || !this.hasPendingFirmwareRecovery) return false
+  const session = this._selectGeneration
+  const current = () => session === this._selectGeneration && this.filesystemRecovery === recovery &&
+    this.hasPendingFirmwareRecovery && !this.isDirty
+  this.saving = true
+  this._cancelPersistTimer()
+  try {
+    await this._draftWrites
+    if (!current()) return false
+    await saveStoredDraft(identity, this.baselineKeymap, undefined, undefined, {
+      expected: this._filesystemRow,
+      isCurrent: current,
+      verifyAfterPut: true,
+      accepted: row => { if (session === this._selectGeneration) this._filesystemRow = row }
+    }, recovery)
+    if (!current()) return false
+    this.hasPendingFirmwareRecovery = !!recovery.attempt
+    this.saveNotice = null
+    return true
+  } catch {
+    if (session === this._selectGeneration) this.saveNotice = { kind: 'error', messages: ['Could not discard filesystem draft safely. Browser recovery was retained.'] }
+    return false
+  } finally {
+    if (session === this._selectGeneration) this.saving = false
+  }
+}
+
+export async function restorePendingFirmwareDraft(this: EditorState): Promise<boolean> {
+  if (!this.hasPendingFirmwareRecovery || this.saving || this.hostRecoveryBusy || this._firmwareRecoveryLoading || this.isDirty) return false
+  if (this.source === 'filesystem') return this.restoreFilesystemDraft()
+  const session = this._selectGeneration
+  const transition = this._transitionGeneration
+  const identity = this.currentDraftIdentity()
+  if (!identity) return false
+  const key = draftIdentityKey(identity)
+  const current = () => session === this._selectGeneration && transition === this._transitionGeneration &&
+    this.hasPendingFirmwareRecovery && !this.isDirty && this._draftIdentityMatches(key)
+  this.saving = true
+  try {
+    const expected = this._githubDraftRows.get(key)
+    const stored = await loadStoredDraft(identity)
+    if (!current()) return false
+    if (stored && JSON.stringify(stored) === JSON.stringify(expected) && this.baselineKeymap) {
+      const base = stored.githubBaseline
+      if ((identity.keymapPath && (!base?.headSha || base.headSha !== this.githubMeta?.headSha || !Array.isArray(base.layout) ||
+          !draftMatchesLayout(base.layout, base.keymap))) ||
+          !draftMatchesLayout(this.layout, stored.draftKeymap) ||
+          (stored.layerOperation && !validStoredLayerOperation.call(this, stored.layerOperation, stored.draftKeymap))) {
+        this.saveNotice = { kind: 'warning', messages: [MISMATCHED_DRAFT_NOTICE] }
+        return false
+      }
+      this._handledDraftIdentityKey = key
+      if (identity.keymapPath) this._githubDraftRecoveryDecisions.set(key, true)
+      this.saveNotice = null
+      applyStoredFirmwareDraft.call(this, stored, this.baselineKeymap)
+      return true
+    }
+  } catch {
+    // Keep recovery pending on read failure.
+  } finally {
+    if (session === this._selectGeneration) this.saving = false
+  }
+  if (current()) this.saveNotice = { kind: 'error', messages: ['Could not restore the browser draft safely. The stored recovery may have changed in another session. Reload to review the latest stored draft.'] }
+  return false
 }
 
 export async function _maybeRestorePersistedDraft(this: EditorState, selectToken: number, prepared?: { stored: StoredDraft | null }) {
@@ -179,7 +294,7 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
   }
   if (selectToken !== this._selectGeneration) return
   if (!this._draftIdentityMatches(identityKey)) return
-  if (identity.keymapPath) this._githubDraftRows.set(identityKey, stored)
+  if (this.source === 'github') this._githubDraftRows.set(identityKey, stored)
   if (identity.keymapPath && stored && this.isFirmwareDirty()) {
     this.hasPendingFirmwareRecovery = true
     this.saveNotice = { kind: 'error', messages: [this.statusText] }
@@ -191,7 +306,6 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
     return
   }
 
-  let restoredFromStaleGithubHead = false
   if (this.source === 'github' && identity.keymapPath) {
     const base = stored.githubBaseline
     if (!base || !base.headSha || !Array.isArray(base.layout) || !draftMatchesLayout(base.layout, base.keymap) || !draftMatchesLayout(base.layout, stored.draftKeymap)) {
@@ -200,11 +314,8 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
       return
     }
     const fetchedHeadSha = this.githubMeta?.headSha
-    restoredFromStaleGithubHead = Boolean(fetchedHeadSha && fetchedHeadSha !== base.headSha)
-    if (restoredFromStaleGithubHead) this.loadDisplayConfig({
-      supported: false,
-      reason: 'Display capabilities are unavailable for a draft based on an older GitHub commit.'
-    })
+    this.hasStaleGithubBaseline = Boolean(fetchedHeadSha && fetchedHeadSha !== base.headSha)
+    if (this.hasStaleGithubBaseline) this.loadDisplayConfig()
     this.baselineKeymap = cloneParsedKeymap(base.keymap)
     this.baselineLayout = cloneLayout(base.layout)
     this.layout = cloneLayout(base.layout)
@@ -265,26 +376,7 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
   if (identity.keymapPath) this._githubDraftRecoveryDecisions.set(identityKey, restore)
 
   if (restore) {
-    this.draftKeymap = adoptSensorBindings(
-      adoptHoldTaps(cloneParsedKeymap(stored.draftKeymap), this.baselineKeymap),
-      this.baselineKeymap
-    )
-    if (stored.layerOperation) {
-      this.layerOperationSnapshot = cloneLayerSnapshot(stored.layerOperation.snapshot)
-      this._baselineLayerIds = [...stored.layerOperation.baselineIds]
-      this.layerView = { ...stored.layerOperation.view, shown: [...stored.layerOperation.view.shown] }
-      if (this.source === 'clipboard') this.clipboardOriginalSource = stored.layerOperation.snapshot.source
-    }
-    this.clearHistory()
-    if (restoredFromStaleGithubHead) {
-      this.saveNotice = {
-        kind: 'warning',
-        recovery: 'stale-github-base',
-        messages: [
-          'Restored draft is based on an older GitHub commit. Committing directly may conflict with newer changes on GitHub.'
-        ]
-      }
-    }
+    applyStoredFirmwareDraft.call(this, stored, this.baselineKeymap)
   } else if (this.source === 'github') {
     this.hasPendingFirmwareRecovery = true
   } else {
@@ -292,6 +384,25 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
       await deleteStoredDraft(identity)
     } catch {
       /* ignore */
+    }
+  }
+}
+
+function applyStoredFirmwareDraft(this: EditorState, stored: StoredDraft, baseline: ParsedKeymap) {
+  this.draftKeymap = adoptSensorBindings(adoptHoldTaps(cloneParsedKeymap(stored.draftKeymap), baseline), baseline)
+  if (stored.layerOperation) {
+    this.layerOperationSnapshot = cloneLayerSnapshot(stored.layerOperation.snapshot)
+    this._baselineLayerIds = [...stored.layerOperation.baselineIds]
+    this.layerView = { ...stored.layerOperation.view, shown: [...stored.layerOperation.view.shown] }
+    if (this.source === 'clipboard') this.clipboardOriginalSource = stored.layerOperation.snapshot.source
+  }
+  this.clearHistory()
+  this.hasPendingFirmwareRecovery = false
+  if (this.source === 'github' && this.hasStaleGithubBaseline) {
+    this.saveNotice = {
+      kind: 'warning',
+      recovery: 'stale-github-base',
+      messages: ['Restored draft is based on an older GitHub commit. Committing directly may conflict with newer changes on GitHub.']
     }
   }
 }
@@ -310,7 +421,7 @@ async function offerDiscardMismatchedDraft(
     messages: [MISMATCHED_DRAFT_NOTICE]
   }
 
-  if (identity.keymapPath) {
+  if (identity.keymapPath || this.hasPendingFirmwareRecovery) {
     this.hasPendingFirmwareRecovery = true
     return
   }
@@ -320,7 +431,10 @@ async function offerDiscardMismatchedDraft(
   if (!this._draftIdentityMatches(identityKey)) return
 
   this._handledDraftIdentityKey = identityKey
-  if (!discard) return
+  if (!discard) {
+    if (this.source === 'github') this.hasPendingFirmwareRecovery = true
+    return
+  }
   try {
     await deleteStoredDraft(identity)
   } catch {

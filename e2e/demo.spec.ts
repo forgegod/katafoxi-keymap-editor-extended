@@ -114,7 +114,7 @@ test.describe('Demo source', () => {
     await stay.dismiss()
     expect(page.isClosed()).toBe(false)
     await expect(editedRow).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Discard draft', exact: true })).toBeEnabled()
+    await expect(page.getByRole('button', { name: 'Discard changes', exact: true })).toBeEnabled()
 
     const [leave] = await Promise.all([
       page.waitForEvent('dialog', { timeout: 5_000 }),

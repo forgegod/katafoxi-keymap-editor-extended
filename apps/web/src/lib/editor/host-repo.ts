@@ -141,6 +141,33 @@ function remapSnapshot(snapshot: HostKeymapSnapshot, mapId: (id: string) => stri
     layouts: snapshot.layouts.map(layout => ({ ...layout, id: mapId(layout.id), origin: layout.origin.from === 'copy' ? { ...layout.origin, layoutId: mapId(layout.origin.layoutId) } : layout.origin })) }
 }
 
+function prepareHostSnapshot(snapshot: HostKeymapSnapshot, identityKey?: string) {
+  const localIds = new Map(identityKey
+    ? snapshot.layouts.map(layout => [layout.id, `user:github:${encodeURIComponent(JSON.stringify([identityKey, layout.id]))}`])
+    : [])
+  const wireIds = new Map([...localIds].map(([wire, local]) => [local, wire]))
+  const local = remapSnapshot(snapshot, id => localIds.get(id) ?? id)
+  const records: UserHostLayoutRecord[] = local.layouts.map(item => ({
+    id: item.id,
+    name: item.name,
+    language: item.language,
+    origin: item.origin,
+    updatedAt: Date.now(),
+    layout: hostLayoutFromKeymapSnapshotKeys(item.id, item.keys)
+  }))
+  return { view: local.view, wireIds, records }
+}
+
+function registerHostSnapshotLayouts(state: EditorState, records: UserHostLayoutRecord[]) {
+  for (const record of records) {
+    state._registerUserLayout(record)
+    const { layout, ...listedItem } = record
+    state.userLayouts = state.userLayouts.some(entry => entry.id === record.id)
+      ? state.userLayouts.map(entry => (entry.id === record.id ? listedItem : entry))
+      : [...state.userLayouts, listedItem]
+  }
+}
+
 /**
  * After a successful Commit, set the repo tip to the snapshot that was sent.
  * Pass the encoding captured at write time so mid-flight host edits stay dirty.
@@ -303,40 +330,13 @@ export async function _applyHostKeymapSnapshot(this: EditorState,
 ): Promise<void> {
   if (selectToken !== this._selectGeneration) return
   this._omitHostKeymapSnapshotOnCommit = false
-  this._githubHostLayoutWireIds = new Map()
   const identity = this.currentDraftIdentity()
-  if (identity?.keymapPath && this.source === 'github') {
-    const key = draftIdentityKey(identity)
-    const localIds = new Map(snapshot.layouts.map(layout => [layout.id, `user:github:${encodeURIComponent(JSON.stringify([key, layout.id]))}`]))
-    this._githubHostLayoutWireIds = new Map([...localIds].map(([wire, local]) => [local, wire]))
-    snapshot = remapSnapshot(snapshot, id => localIds.get(id) ?? id)
-  }
-  const records: UserHostLayoutRecord[] = snapshot.layouts.map(item => ({
-    id: item.id,
-    name: item.name,
-    language: item.language,
-    origin: item.origin,
-    updatedAt: Date.now(),
-    layout: hostLayoutFromKeymapSnapshotKeys(item.id, item.keys)
-  }))
-  if (selectToken !== this._selectGeneration) return
-
-  for (const record of records) {
-    if (selectToken !== this._selectGeneration) return
-    this._registerUserLayout(record)
-    const listedItem = {
-      id: record.id,
-      name: record.name,
-      language: record.language,
-      origin: record.origin,
-      updatedAt: record.updatedAt
-    }
-    this.userLayouts = this.userLayouts.some(entry => entry.id === record.id)
-      ? this.userLayouts.map(entry => (entry.id === record.id ? listedItem : entry))
-      : [...this.userLayouts, listedItem]
-  }
-
-  const { view, replaced } = sanitizeHostLegendView(snapshot.view)
+  const key = identity?.keymapPath ? draftIdentityKey(identity) : undefined
+  const prepared = prepareHostSnapshot(snapshot, key)
+  this._githubHostLayoutWireIds = prepared.wireIds
+  const { records } = prepared
+  registerHostSnapshotLayouts(this, records)
+  const { view, replaced } = sanitizeHostLegendView(prepared.view)
   const writtenIds: string[] = []
   if (!identity?.keymapPath) {
     for (const record of records) {
@@ -366,41 +366,93 @@ export async function discardHostRepoChanges(this: EditorState): Promise<boolean
   if (
     this.source !== 'github' ||
     this._omitHostKeymapSnapshotOnCommit ||
-    !this.isHostRepoDirty ||
+    (!this.isHostRepoDirty && !this.hasLocalHostRecovery) ||
     this.hostRecoveryBusy ||
     this.saving
   ) {
     return false
   }
   const selectToken = this._selectGeneration
-  if (this._hostRepoBaselineEncoded !== null) {
-    const parsed = parseHostKeymapSnapshot(this._hostRepoBaselineEncoded)
-    if (!parsed.ok) {
-      this.saveNotice = {
-        kind: 'error',
-        messages: ['Could not restore the saved GitHub host layout baseline.']
-      }
-      return false
-    }
-    await this._applyHostKeymapSnapshot(parsed.snapshot, selectToken)
-  } else {
-    this.hostLegend = standardHostLegendView()
-    this.hostLayoutRevision += 1
-    await this._persistHostLegend()
-    if (selectToken !== this._selectGeneration) return false
-    this.legendHover = null
-    this.hostProfilePrompt = null
-    this.hostProfileNote = null
-    this.markHostDelivered()
+  const identity = this.currentDraftIdentity()
+  const baseline = this._hostRepoBaselineEncoded
+  const standard = buildHostKeymapSnapshot(standardHostLegendView(), [])
+  const parsed = baseline === null ? { ok: true as const, snapshot: standard } : parseHostKeymapSnapshot(baseline)
+  if (!parsed.ok) {
+    this.saveNotice = { kind: 'error', messages: ['Could not restore the saved GitHub host layout baseline.'] }
+    return false
   }
-  return selectToken === this._selectGeneration
+  if (!identity?.keymapPath) {
+    if (baseline !== null) await this._applyHostKeymapSnapshot(parsed.snapshot, selectToken)
+    else {
+      this.hostLegend = standard.view
+      this.hostLayoutRevision += 1
+      await this._persistHostLegend()
+      if (selectToken !== this._selectGeneration) return false
+      this.markHostDelivered()
+    }
+    if (selectToken !== this._selectGeneration) return false
+  } else {
+    const key = draftIdentityKey(identity)
+    const working = this._encodeLiveHostSnapshot()
+    const assemblies = this.hostAssemblies
+    const headSha = this.githubMeta?.headSha ?? ''
+    const current = () => selectToken === this._selectGeneration && baseline === this._hostRepoBaselineEncoded &&
+      headSha === (this.githubMeta?.headSha ?? '') && this._encodeLiveHostSnapshot() === working && this.hostAssemblies === assemblies
+    const prepared = prepareHostSnapshot(parsed.snapshot, key)
+    this.hostRecoveryBusy = true
+    try {
+      await this._hostCacheWrites
+      if (!current()) return false
+      const revision = await saveGithubHostCache(key, {
+        baselineEncoded: baseline,
+        baselineSha: this._hostRepoBaselineSha,
+        headSha,
+        workingEncoded: encodeHostKeymapSnapshot(parsed.snapshot)
+      }, this._hostCacheRevisions.get(key) ?? 0, current, {
+        view: prepared.view,
+        layouts: prepared.records,
+        assemblies
+      })
+      this._hostCacheRevisions.set(key, revision)
+      this._pendingHostLayoutDeletes.delete(key)
+      if (selectToken !== this._selectGeneration) return false
+      registerHostSnapshotLayouts(this, prepared.records)
+      for (const [local, wire] of prepared.wireIds) this._githubHostLayoutWireIds.set(local, wire)
+      this.hostLegend = sanitizeHostLegendView(prepared.view).view
+      this.hostLayoutRevision += 1
+      this._clearHostSettingsFailures('github-cache', 'view')
+      this.markHostDelivered()
+    } catch {
+      if (selectToken === this._selectGeneration) this.saveNotice = { kind: 'error', messages: ['Could not discard host changes safely. Host recovery was retained.'] }
+      return false
+    } finally {
+      if (selectToken === this._selectGeneration) this.hostRecoveryBusy = false
+    }
+  }
+  this.legendHover = null
+  this.hostProfilePrompt = null
+  this.hostProfileNote = null
+  this._hostLocalOriginEncoded = null
+  return true
 }
 
 /** Standalone host-only consent. Firmware persistence is deliberately not involved. */
-export async function discardLocalHostEdits(this: EditorState): Promise<boolean> {
+export async function discardLocalHostEdits(this: EditorState, options: { confirmed?: boolean } = {}): Promise<boolean> {
   const identity = this.currentDraftIdentity()
   const meta = this.githubMeta
-  if (this.source !== 'github' || !identity?.keymapPath || !meta || !this._omitHostKeymapSnapshotOnCommit || !this.hasLocalHostRecovery || this.hostRecoveryBusy || this.saving) return false
+  if (this.source !== 'github' || !identity || !meta || !this._omitHostKeymapSnapshotOnCommit || !this.hasLocalHostRecovery || this.hostRecoveryBusy || this.saving) return false
+  if (!identity.keymapPath) {
+    if (!options.confirmed) return false
+    // Legacy identities use the shared layout catalog and have no private tables.
+    const generation = this._selectGeneration
+    this.hostLegend = standardHostLegendView()
+    this.hostAssemblies = []
+    this._hostLocalOriginEncoded = this._encodeLiveHostSnapshot()
+    await this._persistHostLegend()
+    if (generation !== this._selectGeneration) return false
+    await this._persistHostAssemblies()
+    return generation === this._selectGeneration
+  }
   const key = draftIdentityKey(identity)
   const generation = this._selectGeneration
   const host = this._encodeLiveHostSnapshot()
@@ -409,7 +461,7 @@ export async function discardLocalHostEdits(this: EditorState): Promise<boolean>
   await this._hostCacheWrites
   if (!current()) return false
   const revision = this._hostCacheRevisions.get(key) ?? 0
-  if (!window.confirm(`Discard local host edits for ${meta.repository} · ${meta.branch} · ${meta.keymapPath}?\n\nThese edits are browser-local and unpublishable to GitHub; Commit cannot save them. Removes this identity's host working view, private edited layouts, remembered assemblies and host recovery. Resets to system English (not an OS installation).\n\nFirmware drafts, history and remote files are unchanged. Other identities and global host profiles are preserved. Firmware must be safely retained separately before switching.\n\nThis cannot be undone.`)) return false
+  if (!options.confirmed && !window.confirm(`Discard local host edits for ${meta.repository} · ${meta.branch} · ${meta.keymapPath}?\n\nThese edits are browser-local and unpublishable to GitHub; Commit cannot save them. Removes this identity's host working view, private edited layouts, remembered assemblies and host recovery. Resets to system English (not an OS installation).\n\nFirmware drafts, history and remote files are unchanged. Other identities and global host profiles are preserved. Firmware must be safely retained separately before switching.\n\nThis cannot be undone.`)) return false
   if (!current()) return false
   this.hostRecoveryBusy = true
   this._hostCacheEpoch += 1
@@ -435,7 +487,9 @@ export async function discardLocalHostEdits(this: EditorState): Promise<boolean>
     this.hostProfilePrompt = null
     this.hostProfileNote = null
     this.hostDeliveredFingerprint = ''
-    this.saveNotice = { kind: 'warning', messages: ['Local host edits discarded. System English is active; firmware and remote host files are unchanged. Host snapshot and install-file writes are disabled.'] }
+    this.saveNotice = { kind: 'warning', messages: [options.confirmed
+      ? 'Local host edits discarded. System English is active. Host snapshot and install-file writes are disabled.'
+      : 'Local host edits discarded. System English is active; firmware and remote host files are unchanged. Host snapshot and install-file writes are disabled.'] }
     return true
   } catch {
     if (generation === this._selectGeneration) this.saveNotice = { kind: 'error', messages: ['Could not discard local host edits safely. Recovery was retained; retry after resolving storage or another-session changes.'] }

@@ -42,7 +42,7 @@ for (const viewport of viewports) {
         await expect(layer.getByRole('button', { name: 'Manage layers & rules' })).toHaveAttribute('aria-expanded', 'false')
         expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
 
-        const discardDraft = header.getByRole('button', { name: 'Discard draft', exact: true })
+        const discardChanges = header.getByRole('button', { name: 'Discard changes', exact: true })
         if (draft === 'dirty') {
           await page.getByRole('button', { name: '&kp E, layer 0', exact: true }).click()
           // Keep the pointer clear of the legend when the draft controls shift the header.
@@ -52,10 +52,10 @@ for (const viewport of viewports) {
           await dialog.getByRole('button', { name: 'F13', exact: true }).press('Space')
           await dialog.getByRole('button', { name: 'Apply' }).press('Enter')
           await expect(dialog).toBeHidden()
-          await expect(discardDraft).toBeEnabled()
+          await expect(discardChanges).toBeEnabled()
           await expect(header.locator('.publish-status')).toHaveText('Changed')
         } else {
-          await expect(discardDraft).toBeHidden()
+          await expect(discardChanges).toBeHidden()
         }
 
         const intro = page.locator('.site-intro')

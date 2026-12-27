@@ -12,7 +12,7 @@
  *
  * Covered controls: Filesystem source radio, Open file, Open folder,
  * Choose layout JSON, Open without layout, Save .keymap, Grant write access,
- * Reconcile save, Reconnect, Restore draft, Discard firmware draft and
+ * Reconcile save, Reconnect, Restore draft, Discard changes and
  * reload, Use Clipboard.
  *
  * These doubles prove application behavior, not native picker permissions or
@@ -584,7 +584,7 @@ test.describe('filesystem source (synthetic picker doubles)', () => {
 
     await editKey(page, page.getByRole('button', { name: '&kp ESC, layer 0', exact: true }), 'F13')
     const status = page.locator('.publish-status')
-    const discard = page.getByRole('button', { name: 'Discard firmware draft' })
+    const discard = page.getByRole('button', { name: 'Discard changes', exact: true })
     await expect(status).toBeVisible()
     await expect(discard).toBeEnabled()
     expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)

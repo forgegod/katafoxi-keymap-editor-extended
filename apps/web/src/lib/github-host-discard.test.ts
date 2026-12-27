@@ -36,7 +36,7 @@ it.each(['clean', 'post-discard', 'pending firmware', 'pending firmware and host
     }
     if (mode === 'pending firmware and host') await state.commitHostMap(edited)
     expect(state.hasLocalHostRecovery).toBe(mode === 'pending firmware and host')
-    if (mode.startsWith('pending firmware')) expect(state.statusText).toContain('Unpublished firmware recovery is retained in this browser. Reopen to restore it before committing.')
+    if (mode.startsWith('pending firmware')) expect(state.statusText).toContain('Unpublished firmware recovery is retained in this browser. Choose Restore draft or Discard changes.')
     if (mode === 'pending firmware and host') expect(state.statusText).toContain('Host edits are browser-local and unpublishable to GitHub. Commit cannot save them.')
     else {
       expect(state.statusText).not.toMatch(/Host (edits|changes) (are|remain)/)
