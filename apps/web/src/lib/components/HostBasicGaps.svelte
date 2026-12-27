@@ -30,13 +30,13 @@
   })
 </script>
 
-{#if lines.length > 0}
-  <div
-    class="host-gaps"
-    role="status"
-    aria-label="Missing basic symbols"
-    title="Basic letters, digits, and punctuation missing from this layout. A keypad key counts as present."
-  >
+<div
+  class:host-gaps={lines.length > 0}
+  role="status"
+  aria-label="Missing basic symbols"
+  title="Basic letters, digits, and punctuation missing from this layout. A keypad key counts as present."
+>
+  {#if lines.length > 0}
     <p class="host-gaps-title">Missing</p>
     {#each lines as line (line.language)}
       <p class="gap-line">
@@ -44,10 +44,12 @@
         <span class="gap-glyphs">{line.glyphs}</span>
       </p>
     {/each}
-  </div>
-{/if}
+  {/if}
+</div>
 
 <style>
+  [role="status"]:empty { position: absolute; }
+
   .host-gaps {
     align-self: flex-start;
     max-width: min(18rem, 100%);

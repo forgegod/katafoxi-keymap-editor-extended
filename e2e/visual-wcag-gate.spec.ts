@@ -204,6 +204,12 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
         if (!el.getAttribute('aria-label') && !el.textContent?.trim()) violations.aria.add(describe(el))
       }
 
+      if (el.matches('[data-host-edit].diff[aria-pressed="true"]')) {
+        const ring = style.boxShadow.match(/rgba?\([^)]+\)/)?.[0]
+        const ink = ring && style.boxShadow.includes('inset') ? color(ring) : transparent
+        checkUI(contrast(painted(el, ink), painted(el, transparent)), 'Selected modified level ring ' + describe(el))
+      }
+
       if (el.matches('.layer-switch')) {
         const border = color(style.borderTopColor)
         checkUI(contrast(painted(el, border), painted(el, transparent)), `Eye border inside ${describe(el)}`)
@@ -541,6 +547,8 @@ for (const theme of ['light', 'dark'] as const) {
       await copy.press('Enter')
       const destination = boardEditor.locator('[data-host-edit][data-language=uk][data-level="0"]')
       await expect(destination).toBeFocused()
+      await expect(destination).toHaveClass(/\bdiff\b/)
+      await expect(destination).toHaveAttribute('aria-pressed', 'true')
       await expect(copy).toHaveCount(0)
       await audit(boardEditor, 'OS Characters after Adapt', info)
       await noPageOverflow(page, 'Adapt')

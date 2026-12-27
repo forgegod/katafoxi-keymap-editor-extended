@@ -23,7 +23,7 @@ ZMK tells the keyboard what keycodes or behaviors to send. The host OS layout de
 
 1. Edit the ZMK binding that the firmware sends.
 2. See composed keycap legends for the selected host-language layouts and modifier levels.
-3. Use **Alt+click** to edit a host-layout glyph; ordinary click remains a ZMK-binding edit.
+3. Click a key to open **KeyEditor**. Switch from **Firmware** to **OS Characters**, select a level and choose a symbol in the inline picker.
 4. Export, copy, save, or commit the firmware through the chosen source boundary.
 
 For example, one keycap can show firmware output and composed English/Russian glyphs such as `qQ` and `йЙ`, rather than making a user mentally translate one from the other.
@@ -49,13 +49,11 @@ The list below describes implemented behavior in this checkout. It does not clai
 
 - Composed keycap faces with four modifier-level slots per displayed language and up to two languages on a keycap.
 - System and user host-layout profiles, persistent language selection, up to eight named, OS-tagged assemblies per keyboard, and language-stack/difference views.
-- Read-only hover decode; **Alt+click** begins an explicit host-edit session. Editing a system layout first creates a user copy.
-- Host glyph editing independent from ZMK undo/redo, with explicit Accept/Cancel session controls.
+- **OS Characters** follows the keycode you choose in **Firmware**. Use **Adapt** to copy one level or all non-empty levels between languages.
+- **Apply** saves OS edits to a custom profile, creating a copy if you started from a system layout. Every key sending the same keycode shares the change. OS edits leave `.keymap` and ZMK undo history unchanged.
 - Import Linux xkb, Windows `.klc` and macOS `.keylayout` profiles. Download custom layouts from the Host lane for manual installation.
 - GitHub commits can co-commit a compatible, owned host-layout snapshot and generated host deliverables with the firmware. The server rejects invalid, unsupported, ambiguous, or unowned host output instead of publishing browser state it cannot prove.
 - Clear source boundaries: browser Filesystem saves never write host snapshots or installation files; browser-only host work stays browser-local until a compatible GitHub commit.
-
-![Host glyph editing and symbol catalog](docs/screenshots/host-edit.png)
 
 ### Firmware editing beyond a basic key grid
 

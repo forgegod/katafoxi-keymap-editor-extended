@@ -97,17 +97,16 @@
     return comboIndexHitActiveId(hit)
   }
 
-  function bandsActive(bands: {
-    base?: ComboIndexHit
-    shift?: ComboIndexHit
-    mods?: ComboIndexHit[]
-  }): boolean {
-    return (
-      (bands.base != null && activeKeyId === hitActiveId(bands.base)) ||
-      (bands.shift != null && activeKeyId === hitActiveId(bands.shift)) ||
-      (bands.mods?.some(mod => activeKeyId === hitActiveId(mod)) ?? false)
-    )
-  }
+  const selected = $derived.by(() => {
+    if (!activeKeyId) return null
+    for (const { base, shift, mods } of model.hits.values()) {
+      if (base && hitActiveId(base) === activeKeyId) return base
+      if (shift && hitActiveId(shift) === activeKeyId) return shift
+      const mod = mods?.find(hit => hitActiveId(hit) === activeKeyId)
+      if (mod) return mod
+    }
+    return null
+  })
 
   function bandFace(
     key: TypewriterIndexKey,
@@ -117,7 +116,6 @@
     return typewriterIndexBandFace(key, band, hostView, split)
   }
 
-  let selected = $state<ComboIndexHit | null>(null)
   const selectedCode = $derived(selected && typewriterIndexZmk(selected.keyId))
 
   function handleHalfFocus(hit: ComboIndexHit, event: FocusEvent) {
@@ -141,11 +139,6 @@
     const next = event.relatedTarget
     if (next instanceof Element && next.closest('.index-key.covered')) return
     onHoverHit(null)
-  }
-
-  function select(hit: ComboIndexHit | ComboIndexOther) {
-    selected = 'keyId' in hit ? hit : null
-    onSelectHit(hit)
   }
 
   onDestroy(() => onHoverHit(null))
@@ -198,7 +191,7 @@
                 class="index-key covered"
                 class:split
                 class:has-mods={hasMods}
-                class:active={bandsActive(bands)}
+                class:active={selected?.keyId === key.id}
                 role="group"
                 aria-label="{key.label}"
                 style:top={style.top}
@@ -217,7 +210,7 @@
                     class:active={activeKeyId === hitActiveId(shiftHit)}
                     aria-label="{key.label} shift chord"
                     aria-pressed={activeKeyId === hitActiveId(shiftHit)}
-                    onclick={() => select(shiftHit)}
+                    onclick={() => onSelectHit(shiftHit)}
                     onmouseenter={() => onHoverHit(shiftHit)}
                     onfocus={event => handleHalfFocus(shiftHit, event)}
                     onmouseleave={handleHalfLeave}
@@ -234,7 +227,7 @@
                     class:active={activeKeyId === hitActiveId(baseHit)}
                     aria-label="{key.label} chord"
                     aria-pressed={activeKeyId === hitActiveId(baseHit)}
-                    onclick={() => select(baseHit)}
+                    onclick={() => onSelectHit(baseHit)}
                     onmouseenter={() => onHoverHit(baseHit)}
                     onfocus={event => handleHalfFocus(baseHit, event)}
                     onmouseleave={handleHalfLeave}
@@ -252,7 +245,7 @@
                         class:active={activeKeyId === hitActiveId(modHit)}
                         aria-label="{modHit.label} chord"
                         aria-pressed={activeKeyId === hitActiveId(modHit)}
-                        onclick={() => select(modHit)}
+                        onclick={() => onSelectHit(modHit)}
                         onmouseenter={() => onHoverHit(modHit)}
                         onfocus={event => handleHalfFocus(modHit, event)}
                         onmouseleave={handleHalfLeave}
@@ -289,7 +282,7 @@
             type="button"
             class="dict-chip"
             class:active={activeKeyId === item.comboId}
-            onclick={() => select(item)}
+            onclick={() => onSelectHit(item)}
             onmouseenter={() => onHoverHit(item)}
             onmouseleave={() => onHoverHit(null)}
           >

@@ -193,6 +193,7 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 
 
 for (const theme of ['light', 'dark'] as const) {
   for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }, { width: 1280, height: 720 }]) {
+    const compactDesktop = viewport.width >= 1200 && viewport.width <= 1440
     test(`Demo Corne legend controls are reachable · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }, info) => {
       await page.setViewportSize(viewport)
       await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
@@ -204,7 +205,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.evaluate(() => document.fonts.ready)
       const legend = page.getByRole('region', { name: 'Layer', exact: true })
       await expect(page.locator('.chrome-lane')).toHaveCount(1)
-      if (viewport.width === 1280) {
+      if (compactDesktop) {
         const label = sourceTrigger.locator('.source-trigger-label')
         await expect(label).toHaveText('Start · Corne')
         const chevronGap = await label.evaluate(element => {
@@ -486,7 +487,8 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(pipeline.locator('.chrome-status')).toHaveText('Ready (OS built-in)')
       await expectReadable(pipeline.locator('.chrome-status'))
       await expect(pipeline.locator('.os-support')).toHaveCount(0)
-      await expect(pipeline.locator('.os-icon:visible')).toHaveCount(viewport.width === 1280 ? 0 : 3)
+      const icons = pipeline.locator('.os-icon:visible')
+      await expect(icons).toHaveCount(compactDesktop ? 0 : 3)
 
       const legend = page.getByRole('region', { name: 'Layer', exact: true })
       const firmwareOnly = page.getByRole('button', { name: '&mo 1, layer 0', exact: true })
@@ -509,7 +511,7 @@ for (const theme of ['light', 'dark'] as const) {
       const beforeEdit = await actionPosition()
       await pickHostCatalogGlyph(page, key, 'α Greek_alpha')
       await expect(pipeline.locator('.chrome-status')).toHaveText('Custom (export for OS) Changed')
-      if (viewport.width === 1280) {
+      if (compactDesktop) {
         await expectSingleHeaderRow(page.locator('.chrome-lane'))
         await expectReachable(pipeline.locator('.chrome-status'))
       }
@@ -545,6 +547,12 @@ for (const theme of ['light', 'dark'] as const) {
       await legend.getByRole('button', { name: 'Manage layers & rules', expanded: true }).click()
       await expect(pipeline.locator('.profile-note .layout-cue')).toHaveText(disclosure)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
+      if (compactDesktop) {
+        await page.setViewportSize({ ...viewport, width: 1440 })
+        await expect(icons).toHaveCount(0)
+        await page.setViewportSize({ ...viewport, width: 1441 })
+        await expect(icons).toHaveCount(3)
+      }
     })
 
     test(`difference marks stay on the keyboard stage · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }, info) => {

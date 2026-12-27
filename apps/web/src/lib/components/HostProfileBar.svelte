@@ -75,14 +75,16 @@
   }
 </script>
 
-{#if editor.hostProfileNote || hasCustomLayout}
-  <p class="profile-note" role="status">
-    {#if editor.hostProfileNote}{editor.hostProfileNote}{/if}
-    {#if hasCustomLayout}
-      <span class="layout-cue">{customLayoutCue()}</span>
-    {/if}
-  </p>
-{/if}
+<div role="status">
+  {#if editor.hostProfileNote || hasCustomLayout}
+    <p class="profile-note">
+      {editor.hostProfileNote ?? ''}
+      {#if hasCustomLayout}
+        <span class="layout-cue">{customLayoutCue()}</span>
+      {/if}
+    </p>
+  {/if}
+</div>
 
 {#if editor.hostProfilePrompt}
   <Modal onBackdrop={() => editor.cancelHostProfilePrompt()}>
@@ -137,6 +139,9 @@
 {/if}
 
 <style>
+  [role="status"]:empty { position: absolute; }
+  [role="status"] { max-width: 100%; }
+
   .profile-note {
     box-sizing: border-box;
     max-width: 100%;

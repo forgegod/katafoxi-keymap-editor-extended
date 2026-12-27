@@ -1,9 +1,13 @@
 import {
   addHostLanguage,
+  comboIndexHitActiveId,
+  type ComboIndexHit,
+  type ComboIndexOther,
   type LayoutKey,
   type ZmkCombo
 } from '@keymap-editor/keymap-core'
 import { flushSync, mount, unmount } from 'svelte'
+import { fromStore, writable } from 'svelte/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editor } from '../../editor.svelte.js'
 import ComboDictionary from './ComboDictionary.svelte'
@@ -118,14 +122,18 @@ describe('ComboDictionary', () => {
 
   it('selects a combo and offers OS characters for the selected half', () => {
     const onEditOS = vi.fn()
-    const onSelectHit = vi.fn()
+    const active = fromStore(writable<string | null>(null))
+    const current = fromStore(writable(combos))
+    const onSelectHit = vi.fn((hit: ComboIndexHit | ComboIndexOther) => {
+      active.current = 'keyId' in hit ? comboIndexHitActiveId(hit) : hit.comboId
+    })
     view = mount(ComboDictionary, {
       target,
       props: {
         layout,
-        combos,
+        get combos() { return current.current },
         open: true,
-        activeKeyId: null,
+        get activeKeyId() { return active.current },
         onToggle: vi.fn(),
         onHoverHit: vi.fn(),
         onEditOS,
@@ -152,6 +160,22 @@ describe('ComboDictionary', () => {
     flushSync()
     action?.click()
     expect(onEditOS).toHaveBeenLastCalledWith(expect.objectContaining({ keyId: 'a', band: 'shift' }))
+
+    current.current = [combo('renamed', [1, 4], 'LS(A)')]
+    flushSync()
+    target.querySelector<HTMLButtonElement>('.dict-os')?.click()
+    expect(onEditOS).toHaveBeenLastCalledWith(expect.objectContaining({
+      comboIds: ['renamed'], positions: [1, 4]
+    }))
+    current.current = [combo('renamed', [1, 4], 'B')]
+    flushSync()
+    expect(target.querySelector('.dict-os')).toBeNull()
+    target.querySelector<HTMLButtonElement>('[aria-label="B chord"]')!.click()
+    flushSync()
+    expect(target.querySelector('.dict-os')?.textContent).toContain('OS characters · B')
+    current.current = []
+    flushSync()
+    expect(target.querySelector('.dict-os')).toBeNull()
   })
 
   it('paints a second-language pack on the D half', () => {

@@ -4,6 +4,7 @@ import {
   cloneHostColumns,
   macOsLayoutName,
   assignHostLanguageLayout,
+  catalogLayoutsForLanguage,
   decodeKlc,
   encodeKlc,
   HOST_ASSEMBLY_LIMIT,
@@ -657,13 +658,17 @@ export async function _commitUserHostLayout(this: EditorState, layoutId: string,
   return true
 }
 
-/** System profiles are their own origin. Imports fall back to the primary
- * layout when no source table exists. Never follow a foreign private id. */
+/** Prefer an available copy source, then a built-in for the same OS and language.
+ * Never follow a foreign private id. */
 export function hostOriginId(this: EditorState, language: HostLanguageId, id = this.activeProfileId(language)) {
   if (!isUserHostLayoutId(id)) return id
   const origin = this.userLayouts.find(item => item.id === id)?.origin
   if (origin?.from === 'copy' && hostLayoutAvailable(this, origin.layoutId) && hostLayout(origin.layoutId)) {
     return origin.layoutId
+  }
+  if (hostLayoutMeta(id)?.osTag === 'macos') {
+    const mac = catalogLayoutsForLanguage(language).find(choice => choice.osTag === 'macos')
+    if (mac) return mac.id
   }
   return primarySystemLayoutId(language)
 }

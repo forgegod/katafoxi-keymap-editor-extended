@@ -1399,6 +1399,26 @@ describe('KeyEditor board session', () => {
     expect(board.undoStack).toHaveLength(0)
   })
 
+  it('explains a profile switch and keeps both drafts until the original profile is restored', async () => {
+    open(0, ['&kp A'])
+    const original = board.activeProfileId('en')
+    choose('Q')
+    click(osTab)
+    click(slot('en', 1))
+    click('.clear-slot')
+    await board.selectLanguageProfile('en', 'system-macos-us')
+    click('.key-editor-ok')
+    await vi.waitFor(() => expect(target.querySelector('.os-failure[role=alert]')?.textContent)
+      .toMatch(/profile changed.*switch back/i))
+    expect(bindings()).toEqual(['&kp A'])
+    expect(board.userLayouts).toHaveLength(0)
+    await board.selectLanguageProfile('en', original)
+    click('.key-editor-ok')
+    await vi.waitFor(() => expect(target.querySelector('.key-editor')).toBeNull())
+    expect(bindings()).toEqual(['&kp Q'])
+    expect(hostLevels(board.activeProfileId('en'), 'Q')?.keysyms[1]).toBe('NoSymbol')
+  })
+
   it('keeps firmware staged on host failure and commits multiple HID keys on retry', async () => {
     open(0, ['&kp A', '&kp Q'], undefined, ['de'])
     choose('SEMI')
@@ -1430,7 +1450,9 @@ describe('KeyEditor board session', () => {
     expect(button('.key-editor-ok').disabled).toBe(true)
     click('[data-unicode-keep]')
     expect(button(slot('en', 0)).dataset.keysym).toBe('a')
-    expect(button(slot('en', 1)).dataset.keysym).toBe('A')
+    expect(button(slot('en', 1)).dataset.keysym).toBe(
+      level === 'all' ? button(slot('ru', 1)).dataset.keysym : 'A'
+    )
     click(adapt('ru', level))
     click('[data-unicode-override]')
     expect(board.userLayouts).toHaveLength(0)

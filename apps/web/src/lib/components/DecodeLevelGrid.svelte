@@ -222,6 +222,9 @@
   .slot[aria-pressed=true] {
     box-shadow: inset 0 0 0 2px var(--accent);
   }
+  .slot.diff[aria-pressed=true] {
+    box-shadow: inset 0 0 0 2px var(--accent-strong);
+  }
   .slot.diff {
     background: var(--highlight);
     color: var(--amber-ink);

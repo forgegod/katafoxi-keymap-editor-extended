@@ -787,7 +787,9 @@
       if (!await draft.apply().catch(() => false)) {
         applying = false
         void tick().then(() => modes?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus())
-        failure = 'Could not save OS characters. Your edits are still staged. Try Apply again or Cancel.'
+        failure = draft.profileChanged
+          ? 'The OS profile changed. Your edits are still staged. Switch back to the original profile to apply them, or cancel and reopen the editor.'
+          : 'Could not save OS characters. Your edits are still staged. Try Apply again or Cancel.'
         return
       }
       applying = false

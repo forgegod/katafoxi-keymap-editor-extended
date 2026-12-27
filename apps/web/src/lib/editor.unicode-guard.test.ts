@@ -33,7 +33,8 @@ describe('editor &uc service-key guard', () => {
     expect(draft.pending?.required).toBe('1')
     expect(draft.count).toBe(0)
     draft.resolve(false)
-    expect(draft.count).toBe(0)
+    expect(draft.count).toBe(1)
+    expect(draft.levels('en', 'N1').slice(0, 2)).toEqual(['1', 'A'])
     expect(draft.stage(edit)).toBe(false)
     draft.resolve(true)
     expect(draft.count).toBe(2)
@@ -42,6 +43,34 @@ describe('editor &uc service-key guard', () => {
     expect(await draft.apply()).toBe(true)
     expect(baseGlyph('en', 'N1')).toBe('!')
     expect(baseGlyph('en', 'N1', 1)).toBe('A')
+  })
+
+  it('clears only the matching service prompt when editing or reverting the base level', () => {
+    const draft = createHostDraft(addHostLanguage(editor.hostLegend, 'ru'), () => 1)
+    const key = { language: 'en', zmk: 'A' } as const
+    expect(draft.stage({ ...key, patch: { 0: 'x' } })).toBe(false)
+    draft.stage({ ...key, language: 'ru', patch: { 0: 'x' } })
+    draft.stage({ ...key, zmk: 'Q', patch: { 0: 'y' } })
+    draft.stage({ ...key, patch: { 1: 'X' } })
+    expect(draft.pending?.edit.patch[0]).toBe('x')
+    draft.stage({ ...key, patch: { 0: 'a' } })
+    expect(draft.pending).toBeNull()
+    expect(draft.levels('en', 'A').slice(0, 2)).toEqual(['a', 'X'])
+  })
+
+  it('keeps safe levels and scopes an override to the confirmed language, key and value', () => {
+    const draft = createHostDraft(addHostLanguage(editor.hostLegend, 'ru'), () => 1)
+    const key = { language: 'en', zmk: 'A' } as const
+    draft.stage({ ...key, patch: { 0: 'x', 1: 'X', 2: 'y', 3: 'Y' } })
+    draft.resolve(false)
+    expect(draft.levels('en', 'A')).toEqual(['a', 'X', 'y', 'Y'])
+    expect(draft.stage({ ...key, patch: { 0: 'x' } })).toBe(false)
+    draft.resolve(true)
+    draft.stage({ ...key, language: 'ru', patch: { 0: 'z' } })
+    expect(draft.recheck()).toBe(false)
+    expect(draft.stage({ ...key, patch: { 0: 'y' } })).toBe(false)
+    draft.stage({ ...key, patch: { 0: 'x' } })
+    expect(draft.pending).toBeNull()
   })
 
   it('rechecks all English service keys if &uc is staged later', () => {

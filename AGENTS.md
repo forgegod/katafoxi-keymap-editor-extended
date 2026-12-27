@@ -22,7 +22,7 @@ Use **pnpm** workspaces with Node 24.21.0 (pinned in `.nvmrc`) and pnpm 9.15.0. 
 6. **GitHub auth is server-session** — OAuth tokens stay on the API; browser gets HttpOnly `sid` only. See [docs/adr/0003-github-auth-server-session.md](docs/adr/0003-github-auth-server-session.md).
 7. Read product vision in [docs/TARGET_SYSTEM.md](docs/TARGET_SYSTEM.md) before large feature work.
 8. **UI language is English only** for now — labels, buttons, hints, aria-labels, and user-facing notices in `apps/web` (and core strings that surface in the SPA). Do not add new non-English UI copy; when editing a screen, rename leftover tails to English when practical. See [`.cursor/rules/ui-english.mdc`](.cursor/rules/ui-english.mdc).
-9. **Host edit vs ZMK** — hover decode is peek-only; **Alt+click** starts the host-edit session. Host OS install is the chrome **Host** lane (Linux .xkb, Windows .klc and macOS .keylayout dialogs), not buried Export alone. `.klc` export lives in core (`hostLayoutToKlc`); a new host language needs a `WINDOWS_LOCALES` entry, not a new writer. See [docs/adr/0004-host-edit-and-os-deliverables.md](docs/adr/0004-host-edit-and-os-deliverables.md).
+9. **Host edit and ZMK** — hover highlights the layer. Click a key to open `KeyEditor`. Its **OS Characters** panel stages host edits through the inline symbol picker and **Adapt**. Keep the unshifted English service keys (`0–9`, `a–f`, `u`) guarded for `&uc` on both single-level and whole-key edits. Apply saves OS edits before firmware edits. OS edits leave `.keymap` and ZMK undo history unchanged. **Host → Export** opens the Linux, Windows and macOS install dialogs. Keep `.klc` export in core (`hostLayoutToKlc`) and add new languages to `WINDOWS_LOCALES`. See [ADR 0004](docs/adr/0004-host-edit-and-os-deliverables.md).
 
 ## Commit messages
 
@@ -52,9 +52,9 @@ Before committing, the subject should complete “This commit will ___”, say w
 - Silently overwrite a user’s `.keymap` preamble (`#define`, includes, behavior stubs) with the default generated template when a safer path exists (see ADR 0002).
 - Work around empty Vite CSS HMR (`__vite__css = ""`) by inlining a sidecar `.css` into the Svelte component. Restart/clear the Vite cache and keep the file split. See [`.cursor/rules/vite-css.mdc`](.cursor/rules/vite-css.mdc).
 - Add non-English UI strings; the SPA chrome is English-only for now (see invariant 8).
-- Reintroduce hover-to-edit / pin-without-Alt on the decode card, or treat Export xkb as the only host install path (see ADR 0004).
+- Start host edits on hover or move the inline symbol picker out of `KeyEditor`.
 - Put **Show empty row** or blank-top-row auto-hide back; default view hides only `absent` slots, and **Scheme** is the board disclosure for the full matrix.
-- Put **Stack** or **Differences** back in the Host lane. They sit on the assembly line, left of the remembered chips.
+- Put **Stack** or **Differences** back in **View** or the Layer drawer. They live in the **Host** lane.
 
 ## Docs map
 
