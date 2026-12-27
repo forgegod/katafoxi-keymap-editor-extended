@@ -153,7 +153,7 @@ test.describe('local adapter smoke', () => {
     expect(readTempKeymap()).not.toContain(EDITED_BIND)
   })
 
-  test('decode card host level edit updates the keycap and survives reload', async ({
+  test('KeyEditor OS character edit updates the keycap and survives reload', async ({
     page
   }) => {
     // Pick α from the collapsed Greek shelf (stable catalog path for ru).
@@ -175,13 +175,11 @@ test.describe('local adapter smoke', () => {
     await page.getByRole('option', { name: 'Russian' }).click()
     await expect(page.getByRole('button', { name: /Profile Russian/ })).toBeVisible()
 
-    // Alt+click is the only host-edit entry; then arm the open Russian column
-    // so the keycap repaints immediately.
-    await layer0Row.click({ modifiers: ['Alt'] })
-    const decodeDialog = page.getByRole('dialog', { name: /Legend decode/ })
-    await expect(decodeDialog).toBeVisible()
-    await decodeDialog.getByRole('button', { name: 'Edit Russian tap' }).click()
-    const catalog = page.getByRole('dialog', { name: 'Host symbol catalog' })
+    await layer0Row.click()
+    const dialog = page.getByRole('dialog', { name: 'Edit key' })
+    await dialog.getByRole('tab', { name: /^OS Characters/ }).click()
+    await dialog.getByRole('button', { name: /^Edit Russian tap/ }).click()
+    const catalog = dialog.getByRole('region', { name: 'Host symbol catalog' })
     await expect(catalog).toBeVisible()
     await expect(
       catalog.getByRole('button', { name: glyphLabel, exact: true })
@@ -195,7 +193,9 @@ test.describe('local adapter smoke', () => {
     await expect(catalog).toBeVisible()
     await expect(greekShelf).toHaveAttribute('data-open', 'true')
 
-    await expect(page.getByRole('status').filter({ hasText: 'Created copy' })).toBeVisible()
+    await expect(key.locator('.keycap')).not.toContainText(hostGlyph)
+    await dialog.getByRole('button', { name: /^Apply/ }).click()
+    await expect(dialog).toBeHidden()
     await expect(key.locator('.keycap')).toContainText(hostGlyph)
 
     await page.reload()

@@ -73,7 +73,7 @@
 
     {#if exports.length === 0 && capsExports.length === 0}
       <p class="empty-exports" role="status">
-        No custom host layout yet. Alt+click a key to edit symbols, then download a
+        No custom host layout yet. Open OS Characters in the key editor to edit symbols, then download a
         <code>.klc</code> file here.
       </p>
     {/if}

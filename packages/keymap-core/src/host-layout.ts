@@ -167,14 +167,46 @@ export function withHostKey(
   level: number,
   keysym: string
 ): HostLayout | undefined {
+  return withHostKeyLevels(layout, zmk, { [level]: keysym })
+}
+
+export type HostLevelPatch = Readonly<Record<number, string>>
+
+export function isEmptyHostKeysym(name: string | undefined): boolean {
+  return !name || name === 'NoSymbol' || name === 'VoidSymbol'
+}
+
+/** Compare stored names, including dead keys and non-printing symbols.
+ * A literal U02EC character is distinct from the display placeholder. */
+export function adaptHostKeyLevels(
+  source: readonly string[],
+  target: readonly string[],
+  onlyLevel?: number
+): HostLevelPatch {
+  const patch: Record<number, string> = {}
+  for (let level = 0; level < 4; level++) {
+    if (onlyLevel != null && onlyLevel !== level) continue
+    const name = source[level]
+    if (isEmptyHostKeysym(name) || name === ALT_LEVEL_EMPTY || name === target[level]) continue
+    patch[level] = name
+  }
+  return patch
+}
+
+/** Apply an explicit edit (including intentional clears) in one table copy. */
+export function withHostKeyLevels(
+  layout: HostLayout,
+  zmk: string,
+  patch: HostLevelPatch
+): HostLayout | undefined {
   const host = hostLayoutKeyByZmk(zmk)
   if (!host) return undefined
-  if (!Number.isInteger(level) || level < 0 || level > 3) return undefined
+  const keysyms = padKeysyms([...(layout.byZmk.get(host.zmk)?.keysyms ?? [])])
+  for (const [index, keysym] of Object.entries(patch)) {
+    if (!/^[0-3]$/.test(index)) return undefined
+    keysyms[Number(index)] = keysym.trim() || 'NoSymbol'
+  }
   const byZmk = cloneHostLayoutMap(layout)
-  const current =
-    byZmk.get(host.zmk)?.keysyms ?? ['NoSymbol', 'NoSymbol', 'NoSymbol', 'NoSymbol']
-  const keysyms = [...current]
-  keysyms[level] = keysym.trim() || 'NoSymbol'
   byZmk.set(host.zmk, levelsFromKeysyms(keysyms))
   return { id: layout.id, byZmk }
 }

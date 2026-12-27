@@ -4,7 +4,6 @@ import { editor } from './editor.svelte.js'
 import { buildDraftIdentity, deleteStoredDraft, loadStoredDraft } from './draft-storage'
 import { copyClipboardKeymap, isClipboardCopyEditor } from './editor/clipboard-copy'
 import { publishKeymap } from './publish-keymap'
-import { claimLegendDecode, resetLegendDecodeActive } from './legend-decode-active'
 
 const layout = [{ x: 0, y: 0, row: 0, col: 0 }]
 const fixture = () => ({
@@ -25,7 +24,6 @@ function clipboardEditor() {
 beforeEach(async () => {
   editor.resetForTests()
   window.confirm = vi.fn(() => true)
-  resetLegendDecodeActive()
   await deleteStoredDraft(buildDraftIdentity({ source: 'demo', keyboard: fixture().keyboard })!)
   await deleteStoredDraft(buildDraftIdentity({ source: 'clipboard', keyboard: 'clipboard-layer-operations' })!)
   await selectFixture()
@@ -165,13 +163,10 @@ describe('layer identity lifecycle', () => {
     expect(editor.isDirty).toBe(false)
   })
 
-  it('clears both the central hover and the local decode owner after a move', () => {
-    const close = vi.fn()
-    claimLegendDecode(1, 2, close)
+  it('clears the central hover after a move', () => {
     editor.legendHover = { kind: 'layers', layers: [1, 2], source: 3 }
     expect(editor.reorderLayers([0, 2, 1, 3]).ok).toBe(true)
     expect(editor.legendHover).toBeNull()
-    expect(close).toHaveBeenCalledOnce()
   })
 
   it('keeps IDs aligned through existing add/delete actions after a reorder', async () => {
@@ -188,7 +183,7 @@ describe('layer identity lifecycle', () => {
     expect(editor.layerOperationSnapshot?.ids).toEqual(['loaded:0', 'loaded:1', 'loaded:2', 'loaded:3'])
   })
 
-  it('blocks both operations independently for publication, host editing and every registered owner', () => {
+  it('blocks both operations independently for publication and every registered owner', () => {
     const before = editor.draftKeymap
     const schedule = vi.spyOn(editor, 'schedulePersist')
     const assertBlocked = () => {
@@ -200,9 +195,6 @@ describe('layer identity lifecycle', () => {
     editor.saving = true
     assertBlocked()
     editor.saving = false
-    editor.beginHostEditSession(0, 1)
-    assertBlocked()
-    editor.endHostEditSession()
     for (const owner of ['key binding', 'encoder binding', 'combo binding', 'layer name', 'layer deletion', 'conditional rule']) {
       const unregister = editor.registerLayerOperationGuard(() => owner)
       assertBlocked()

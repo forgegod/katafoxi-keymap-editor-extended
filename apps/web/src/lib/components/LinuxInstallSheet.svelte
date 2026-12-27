@@ -58,7 +58,7 @@
 
     {#if exports.length === 0}
       <p class="empty-exports" role="status">
-        No custom host layout yet. Alt+click a key to edit symbols, then copy or download a section
+        No custom host layout yet. Open OS Characters in the key editor to edit symbols, then copy or download a section
         here.
       </p>
     {/if}

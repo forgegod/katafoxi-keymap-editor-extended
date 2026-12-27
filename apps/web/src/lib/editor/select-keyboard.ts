@@ -202,7 +202,6 @@ export async function selectKeyboard(this: EditorState, event: KeyboardSelection
   this.saving = false
   this._persistGeneration += 1
   this._cancelPersistTimer()
-  this.endHostEditSession()
   this.legendHover = null
 
   if (

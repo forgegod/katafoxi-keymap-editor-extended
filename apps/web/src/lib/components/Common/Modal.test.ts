@@ -58,6 +58,24 @@ describe('Modal', () => {
     opener.remove()
   })
 
+  it('starts on the selected tab and skips hidden or inert controls when wrapping', () => {
+    view = mount(Modal, {
+      target,
+      props: {
+        children: body(
+          '<div><button tabindex="-1">Inactive</button><button tabindex="0">Selected</button>' +
+          '<div hidden><button>Hidden</button></div><div inert><button>Busy</button></div></div>'
+        )
+      }
+    })
+    flushSync()
+    expect(document.activeElement?.textContent).toBe('Selected')
+    const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    document.activeElement?.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(document.activeElement?.textContent).toBe('Selected')
+  })
+
   it('closes on Escape when onBackdrop is set', async () => {
     const onBackdrop = vi.fn()
     view = mount(Modal, {

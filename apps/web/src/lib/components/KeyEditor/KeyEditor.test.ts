@@ -1,4 +1,6 @@
 import {
+  addHostLanguage,
+  hostLevels,
   behaviorFirmwareNote,
   encodeKeyBinding,
   getBehaviorCatalog,
@@ -934,7 +936,6 @@ describe('KeyEditor value catalog', () => {
         onSelectBehaviour: choice => {
           selected.push(String(choice.code))
         },
-        onChangeHoldTaps: () => {},
         onSelectValue: () => {},
         onActivateSlot: () => {},
         onConfirm: () => {},
@@ -955,8 +956,7 @@ describe('KeyEditor value catalog', () => {
     }
   })
 
-  it('edits the shared &mt term and adds the homerow preset', () => {
-    const changes: unknown[] = []
+  it('stages shared timing and replaces the draft when switching to a preset', () => {
     const applied: unknown[] = []
     let selected = ''
     open({
@@ -970,7 +970,6 @@ describe('KeyEditor value catalog', () => {
       activeCodeIndex: 1,
       choices: codeChoices,
       holdTaps: [{ code: '&mt', override: true, tappingTermMs: 300, flavor: 'tap-preferred' }],
-      onChangeHoldTaps: next => changes.push(next),
       onSelectBehaviour: choice => {
         selected = String(choice.code)
       },
@@ -989,9 +988,9 @@ describe('KeyEditor value catalog', () => {
     ;(term as HTMLInputElement).value = '280'
     term?.dispatchEvent(new Event('input', { bubbles: true }))
     term?.dispatchEvent(new Event('change', { bubbles: true }))
-    expect(changes.at(-1)).toEqual([
-      { code: '&mt', override: true, tappingTermMs: 280, flavor: 'tap-preferred' }
-    ])
+    flushSync()
+    expect(applied).toHaveLength(0)
+    expect(target.querySelector('.key-editor-count')?.textContent).toContain('1 layer')
 
     const homerow = target.querySelector('[data-behavior-preset="&hm"]')
     expect(homerow).toBeInstanceOf(HTMLButtonElement)
@@ -999,7 +998,7 @@ describe('KeyEditor value catalog', () => {
     ;(homerow as HTMLButtonElement).click()
     flushSync()
     expect(selected).toBe('&hm')
-    expect(changes).toHaveLength(1)
+    expect(applied).toHaveLength(0)
     expect((term as HTMLInputElement).value).toBe('280')
 
     const apply = target.querySelector('[aria-label="Apply"]')
@@ -1030,7 +1029,6 @@ describe('KeyEditor value catalog', () => {
       activeCodeIndex: 1,
       choices: codeChoices,
       holdTaps: [{ code: '&mt', override: true, tappingTermMs: 300, flavor: 'tap-preferred' }],
-      onChangeHoldTaps: () => {},
       onSelectBehaviour: () => {},
       onSelectValue: () => {},
       onActivateSlot: () => {},
@@ -1123,7 +1121,7 @@ describe('KeyEditor value catalog', () => {
         editorSlots: [slot(0, 'behaviour', '&kp', 'Behaviour'), slot(1, 'code', 'A', 'Key')],
         activeCodeIndex: 1, choices: codeChoices,
         onSelectBehaviour: choice => selected.push(choice), onSelectValue: () => {}, onActivateSlot: () => {},
-        onSelectHsb: color => changed.push(color), onChangeHoldTaps: nodes => changed.push(nodes),
+        onSelectHsb: color => changed.push(color),
         onConfirm: value => applied.push(value), onCancel: () => {}
       })
       if (staged === 'hold-tap') target.querySelector<HTMLButtonElement>('[data-behavior-preset="&hm"]')!.click()
@@ -1209,7 +1207,6 @@ describe('KeyEditor value catalog', () => {
       onActivateSlot: () => {},
       onConfirm: () => {},
       onCancel: () => {},
-      onChangeHoldTaps: () => {}
     })
 
     const presets = target.querySelector('[data-behavior-presets]')
@@ -1335,9 +1332,11 @@ describe('KeyEditor board session', () => {
   function open(
     layer = 0,
     bindings = ['&kp A', '&kp B', '&uc UC_DE_AE', '&mo 1', '&trans', '&bt BT_CLR_ALL'],
-    holdTaps?: ZmkHoldTap[]
+    holdTaps?: ZmkHoldTap[],
+    languages: ('de' | 'ru')[] = []
   ) {
     prepareBoard()
+    for (const language of languages) board.hostLegend = addHostLanguage(board.hostLegend, language)
     view = mount(KeyboardHarness, {
       target,
       props: {
@@ -1366,6 +1365,117 @@ describe('KeyEditor board session', () => {
   function choose(code: string) {
     click(`.key-editor-choice[title^="${code} —"]`)
   }
+
+  const osTab = '.key-editor-modes button:last-child'
+  const firmwareTab = '.key-editor-modes button:first-child'
+  const slot = (language: string, level: number) => `[data-host-edit][data-language="${language}"][data-level="${level}"]`
+  const adapt = (from: string, level: number | 'all') => `.adapt[data-from="${from}"][data-level="${level}"]`
+
+  it('navigates modes without applying and discards both drafts, including a picker edit', async () => {
+    open(0, ['&kp A'], undefined, ['de'])
+    choose('SEMI')
+    button(firmwareTab).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await tick()
+    expect(document.activeElement).toBe(button(osTab))
+    expect(button(firmwareTab).tabIndex).toBe(-1)
+    button(osTab).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    flushSync()
+    const panel = target.querySelector('.os-characters')!
+    expect(panel.textContent).toContain('binding not applied yet')
+    expect(panel.textContent).toContain('Affects every key that sends SEMI')
+    expect(panel.textContent).toContain('EV_KEY_SEMICOLON')
+    expect(panel.textContent).toContain('VK_OEM')
+    expect(panel.querySelector('[aria-modal]')).toBeNull()
+    click(adapt('de', 2))
+    click(slot('en', 1))
+    click('.host-symbol-picker .clear-slot')
+    expect(target.querySelector('.key-editor-count')?.textContent).toContain('1 layer · 2 OS characters staged')
+    click(firmwareTab)
+    click(osTab)
+    expect(button(slot('en', 2)).dataset.keysym).toBe('dead_doubleacute')
+    click('.key-editor-cancel')
+    expect(bindings()).toEqual(['&kp A'])
+    expect(board.userLayouts).toHaveLength(0)
+    expect(board.undoStack).toHaveLength(0)
+  })
+
+  it('keeps firmware staged on host failure and commits multiple HID keys on retry', async () => {
+    open(0, ['&kp A', '&kp Q'], undefined, ['de'])
+    choose('SEMI')
+    click(osTab)
+    click(adapt('de', 'all'))
+    select(1)
+    click(slot('de', 1))
+    click('.clear-slot')
+    board.hostRecoveryBusy = true
+    click('.key-editor-ok')
+    await vi.waitFor(() => expect(target.querySelector('.os-failure')).toBeTruthy())
+    expect(bindings()).toEqual(['&kp A', '&kp Q'])
+    expect(board.userLayouts).toHaveLength(0)
+    board.hostRecoveryBusy = false
+    click('.key-editor-ok')
+    await vi.waitFor(() => expect(target.querySelector('.key-editor')).toBeNull())
+    expect(bindings()).toEqual(['&kp SEMI', '&kp Q'])
+    expect(hostLevels(board.activeProfileId('en'), 'SEMI')?.keysyms[2]).toBe('dead_doubleacute')
+    expect(hostLevels(board.activeProfileId('de'), 'Q')?.keysyms[1]).toBe('NoSymbol')
+    expect(board.undoStack).toHaveLength(1)
+  })
+
+  it.each([0, 'all'] as const)('guards English service-key Adapt for %s and keeps firmware clean', async level => {
+    open(0, ['&kp A', '&uc UC_DE_AE'], undefined, ['ru'])
+    click(osTab)
+    expect(target.querySelector('[data-unicode-guard="note"]')).toBeTruthy()
+    click(adapt('ru', level))
+    expect(target.querySelector('[data-unicode-guard="confirm"]')?.textContent).toContain('1 &uc key')
+    expect(button('.key-editor-ok').disabled).toBe(true)
+    click('[data-unicode-keep]')
+    expect(button(slot('en', 0)).dataset.keysym).toBe('a')
+    expect(button(slot('en', 1)).dataset.keysym).toBe('A')
+    click(adapt('ru', level))
+    click('[data-unicode-override]')
+    expect(board.userLayouts).toHaveLength(0)
+    click('.key-editor-ok')
+    await vi.waitFor(() => expect(target.querySelector('.key-editor')).toBeNull())
+    expect(hostLevels(board.activeProfileId('en'), 'A')?.glyphs[0]).toBe('ф')
+    expect(board.undoStack).toHaveLength(0)
+  })
+
+  it('rechecks earlier OS edits when another layer stages a Unicode binding', async () => {
+    open(0, ['&kp A', '&kp B'], undefined, ['ru'])
+    click(osTab)
+    click(adapt('ru', 0))
+    await tick()
+    click(firmwareTab)
+    select(1)
+    clickChip(target, '&uc')
+    flushSync()
+    click('[data-unicode-alias="UC_DE_OE"]')
+    expect(board.unicodeKeyCount).toBe(0)
+    click('.key-editor-ok')
+    expect(target.querySelector('[data-unicode-guard="confirm"]')?.textContent).toContain('1 &uc key')
+    click('[data-unicode-keep]')
+    await tick()
+    expect(target.querySelector('.key-editor-count')?.textContent).toContain('0 OS characters staged')
+    click('.key-editor-cancel')
+    expect(bindings()).toEqual(['&kp A', '&kp B'])
+    expect(board.userLayouts).toHaveLength(0)
+  })
+
+  it('selects the keycap pair, swaps columns and offers an explanation for firmware-only keys', () => {
+    open(0, ['&kp A', '&kp BSPC', '&mo 1', '&trans', '&uc UC_DE_AE'], undefined, ['de', 'ru'])
+    click(osTab)
+    expect(button(osTab).textContent).toContain('EN · RU')
+    const left = target.querySelector<HTMLSelectElement>('[aria-label="Left language column"]')!
+    left.value = 'de'
+    left.dispatchEvent(new Event('change', { bubbles: true }))
+    flushSync()
+    expect(button(osTab).textContent).toContain('DE · RU')
+    for (const index of [1, 2, 3, 4]) {
+      select(index)
+      expect(target.querySelector('.os-characters')?.textContent).toContain('Choose a character key')
+      expect(target.querySelector('.decode-table')).toBeNull()
+    }
+  })
 
   it('only tints layer tabs while Colors is on', () => {
     open()
@@ -1616,7 +1726,7 @@ describe('KeyEditor board session', () => {
     clickChip(target, '&none')
     flushSync()
     expect(bindings()).toEqual(before)
-    expect(target.querySelector('.key-editor-count')?.textContent).toContain('3 layers edited')
+    expect(target.querySelector('.key-editor-count')?.textContent).toContain('3 layers · 0 OS characters staged')
     select(1)
     expect(tabs()[1].textContent).toContain('● Edited')
     click('.key-editor-revert')

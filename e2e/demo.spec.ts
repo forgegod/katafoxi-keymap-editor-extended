@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
-import { editKey, openSource, readDraftCount, reloadAndResolveUnpublishedDraft } from './helpers'
+import { editKey, openSource, pickHostCatalogGlyph, readDraftCount, reloadAndResolveUnpublishedDraft } from './helpers'
 
 const CORNE_E = '.key[data-label="E"]'
 const LARK_E = '.key[data-label="2,3"]'
@@ -183,16 +183,7 @@ test.describe('Demo source', () => {
     await expect(layer0).toBeVisible()
     await expect(key.locator('.keycap')).not.toContainText(HOST_GLYPH)
 
-    await layer0.click({ modifiers: ['Alt'] })
-    const decodeDialog = page.getByRole('dialog', { name: /Legend decode/ })
-    await expect(decodeDialog).toBeVisible()
-    await decodeDialog.getByRole('button', { name: 'Edit English tap' }).click()
-    const catalog = page.getByRole('dialog', { name: 'Host symbol catalog' })
-    await expect(catalog).toBeVisible()
-    const greekShelf = catalog.locator('[data-shelf="greek"]')
-    await greekShelf.getByRole('button', { name: 'Greek' }).click()
-    await expect(greekShelf).toHaveAttribute('data-open', 'true')
-    await catalog.getByRole('button', { name: HOST_GLYPH_LABEL, exact: true }).click()
+    await pickHostCatalogGlyph(page, layer0, HOST_GLYPH_LABEL)
     await expect(key.locator('.keycap')).toContainText(HOST_GLYPH)
 
     await chooseDemo(page, 'Corne')

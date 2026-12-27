@@ -174,6 +174,25 @@ describe('Keyboard host legend redraw', () => {
     return view
   }
 
+  it('edits the shifted OS level of a dictionary-only combo without rewriting the combo', async () => {
+    const combos = Array.from({ length: 12 }, (_, i) => ({
+      id: 'chord_' + i, keyPositions: [0, 1],
+      binding: { value: '&kp', params: [{ value: i ? 'D' : 'LS(Q)', params: [] }] }
+    }))
+    open({ ...twinAKeymap, combos })
+    clickButton(target, '.index-half[aria-label="Q shift chord"]')
+    clickButton(target, '.dict-os')
+    await vi.waitFor(() => expect(target.querySelector('.os-characters .decode-table')).toBeTruthy())
+    expect(target.querySelector('.os-characters')?.textContent).toContain('every key that sends Q')
+    expect(target.querySelector('.slot[aria-pressed=true]')?.getAttribute('data-level')).toBe('1')
+    clickButton(target, '.clear-slot')
+    clickButton(target, '.key-editor-ok')
+    await vi.waitFor(() => expect(target.querySelector('.key-editor')).toBeNull())
+    expect(editor.draftKeymap?.combos).toEqual(combos)
+    expect(editor.userLayouts).toHaveLength(1)
+    expect(editor.undoStack).toHaveLength(0)
+  })
+
   it('repaints the same keycap after an in-place host level edit', async () => {
     open(twinAKeymap)
     await editor.selectLanguageProfile('en', primarySystemLayoutId('en')!)
@@ -241,7 +260,7 @@ describe('Keyboard host legend redraw', () => {
     const slot = layerSlot(target, 0, 0)
     slot.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
     flushSync()
-    expect(document.querySelector('.legend-decode')).toBeInstanceOf(HTMLElement)
+    expect(document.querySelector('.legend-decode')).toBeNull()
     expect(editor.hostLayoutRevision).toBe(before)
     slot.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }))
     flushSync()

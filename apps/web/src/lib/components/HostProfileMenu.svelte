@@ -287,7 +287,7 @@
         {#if customActive}
           <p><strong>{fullLabel} — {profileKind}</strong></p>
         {/if}
-        <p>Match your PC's active OS layout, or Alt+click a key to create a custom layout.</p>
+        <p>Match your PC's active OS layout, or open OS Characters in the key editor to create a custom layout.</p>
         <p>Select the profile first, then use <strong>Host → Export</strong> for Linux (.xkb), Windows (.klc) or macOS (.keylayout).</p>
       </div>
       <ul class="profile-list" use:legendMenuKeys role="menu" aria-label="Profile {languageName}" aria-describedby={orientationId}>

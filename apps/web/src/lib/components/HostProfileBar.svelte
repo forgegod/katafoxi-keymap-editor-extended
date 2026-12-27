@@ -23,13 +23,6 @@
   import Modal from './Common/Modal.svelte'
 
   const hasCustomLayout = $derived(editor.hostLegend.columns.some(column => isUserHostLayoutId(column.layoutId)))
-  const showCue = $derived(editor.hostEditSession !== null || hasCustomLayout)
-  const layoutCue = $derived(
-    hasCustomLayout
-      ? customLayoutCue()
-      : 'Choosing a character creates a custom OS layout (.keymap unchanged).'
-  )
-
   function layoutLabel(id: string): string {
     const user = editor.userLayouts.find(layout => layout.id === id)
     if (user) return user.name
@@ -82,11 +75,11 @@
   }
 </script>
 
-{#if editor.hostProfileNote || showCue}
+{#if editor.hostProfileNote || hasCustomLayout}
   <p class="profile-note" role="status">
     {#if editor.hostProfileNote}{editor.hostProfileNote}{/if}
-    {#if showCue}
-      <span class="layout-cue">{layoutCue}</span>
+    {#if hasCustomLayout}
+      <span class="layout-cue">{customLayoutCue()}</span>
     {/if}
   </p>
 {/if}

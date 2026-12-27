@@ -4,7 +4,7 @@ export const COACH_TOUR_STORAGE_KEY = 'coachTourDone'
 
 export type CoachTourStepId =
   | 'click-key'
-  | 'alt-click'
+  | 'os-characters'
   | 'legend'
   | 'layer-eye'
   | 'language-eye'
@@ -30,9 +30,9 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
     selector: '[data-tour="legend-key"]'
   },
   {
-    id: 'alt-click',
+    id: 'os-characters',
     title: 'Edit what the OS types',
-    body: 'Alt+click this same key to change the host legend — the character your computer types for that code.',
+    body: 'Click a key and choose OS Characters. Pick a symbol or adapt it from another language, then Apply.',
     selector: '[data-tour="legend-key"]'
   },
   {

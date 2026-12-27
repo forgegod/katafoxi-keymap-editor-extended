@@ -6,7 +6,7 @@ import type { EditorState } from './editor/state.svelte'
 
 /** UI transaction state; all source proof and generation remain in core. */
 function checkBusy(editor: EditorState, ownGuard?: () => string | null) {
-  if (editor.saving || editor.hostEditSession || editor.hostRecoveryBusy || editor.hasPendingFirmwareRecovery || editor._firmwareRecoveryLoading) {
+  if (editor.saving || editor.hostRecoveryBusy || editor.hasPendingFirmwareRecovery || editor._firmwareRecoveryLoading) {
     throw new Error('Finish publication, recovery or host editing before changing macros.')
   }
   if (editor._holdTapsOnNextUpdate || editor._rgbLayerRecipeOnNextUpdate !== null) throw new Error('Finish the staged binding definition first.')

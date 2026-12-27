@@ -427,8 +427,8 @@ function plainOrigin(origin: UserHostLayoutOrigin): UserHostLayoutOrigin {
   return { from: 'xkb', fileName: origin.fileName, section: origin.section }
 }
 
-export async function saveUserHostLayout(record: UserHostLayoutRecord): Promise<void> {
-  const stored: StoredUserLayout = {
+function storedUserLayout(record: UserHostLayoutRecord): StoredUserLayout {
+  return {
     id: record.id,
     name: record.name,
     language: record.language,
@@ -436,11 +436,31 @@ export async function saveUserHostLayout(record: UserHostLayoutRecord): Promise<
     updatedAt: record.updatedAt,
     keys: serializeLayout(record.layout)
   }
+}
+
+export async function saveUserHostLayout(record: UserHostLayoutRecord): Promise<void> {
+  await saveHostEdits([record])
+}
+
+/** One KeyEditor Apply may fork several profiles and switch their columns. */
+export async function saveHostEdits(
+  records: UserHostLayoutRecord[],
+  settingId?: string | null,
+  view?: HostLegendView
+): Promise<void> {
+  const layouts = records.map(storedUserLayout)
+  const setting = settingId && view ? { id: settingId, ...cloneHostLegendView(view) } : null
   const db = await openHostDb()
+  const tx = db.transaction([LAYOUTS_STORE, SETTINGS_STORE], 'readwrite')
+  const done = txDone(tx)
   try {
-    const tx = db.transaction(LAYOUTS_STORE, 'readwrite')
-    await idbRequest(tx.objectStore(LAYOUTS_STORE).put(stored))
-    await txDone(tx)
+    for (const layout of layouts) tx.objectStore(LAYOUTS_STORE).put(layout)
+    if (setting) tx.objectStore(SETTINGS_STORE).put(setting)
+    await done
+  } catch (error) {
+    try { tx.abort() } catch { /* already aborted */ }
+    await done.catch(() => {})
+    throw error
   } finally {
     db.close()
   }
@@ -595,7 +615,7 @@ export async function saveGithubHostCache(identityKey: string, cache: Omit<Githu
       }
       for (const record of working.layouts) {
         if (!isGithubHostLayoutOwnedBy(record.id, identityKey)) throw new Error('Unowned host working table')
-        await idbRequest(layouts.put({ id: record.id, name: record.name, language: record.language, origin: plainOrigin(record.origin), updatedAt: record.updatedAt, keys: serializeLayout(record.layout) }))
+        await idbRequest(layouts.put(storedUserLayout(record)))
       }
     }
     if (!isCurrent()) throw new Error('Host recovery changed during persistence')

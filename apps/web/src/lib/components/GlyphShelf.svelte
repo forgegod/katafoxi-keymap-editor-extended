@@ -86,7 +86,7 @@
     width: 100%;
     margin: 0 0 4px;
     padding: 3px 6px;
-    border: 0;
+    border: 1px solid var(--border-strong);
     border-radius: 4px;
     background: color-mix(in srgb, var(--paper-shade) 6%, transparent);
     color: var(--paper-ink-strong);
@@ -114,11 +114,13 @@
   }
 
   .glyph {
-    min-width: 1.6em;
-    min-height: 1.6em;
+    min-width: 24px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    min-height: 26px;
     margin: 0;
     padding: 2px 4px;
-    border: 0;
+    border: 1px solid var(--border-strong);
     border-radius: 3px;
     background: var(--surface);
     color: var(--text);
@@ -141,17 +143,12 @@
   }
 
   .glyph.modifier {
-    font-size: 10px;
+    font-size: var(--font-xs);
     color: var(--paper-ink);
   }
 
   .glyph.dead {
-    color: var(--warn-ink);
-    background: var(--warn-wash);
-    box-shadow: inset 0 0 0 1px var(--warn-border);
-  }
-
-  .glyph.dead:hover {
-    background: color-mix(in srgb, var(--warn-wash) 70%, var(--paper-deep));
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
   }
 </style>

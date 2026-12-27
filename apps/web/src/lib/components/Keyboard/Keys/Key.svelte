@@ -2,7 +2,6 @@
   import { onDestroy } from 'svelte'
   import {
     behaviorKeycapRole,
-    composeLegendDecode,
     composeLayerRows,
     encodeKeyBinding,
     hostKeyByZmk,
@@ -10,7 +9,6 @@
     isComplex,
     blankRowMark,
     layerRowAriaLabel,
-    stripKcPrefix,
     multilangKeycapLines,
     isHoldTapBinding,
     isSimple,
@@ -32,16 +30,7 @@
   import { getBehaviourParams } from '../../../hydrate'
   import { createKeyEditSession } from '../../../key-edit-session.svelte'
   import { getKeyStyles } from '../../../key-units'
-  import {
-    claimLegendDecode,
-    lockLegendDecode,
-    releaseLegendDecode,
-    unlockLegendDecode,
-    isLegendDecodeLocked,
-    lockedLegendDecodeKeyIndex
-  } from '../../../legend-decode-active'
   import KeyCap from '../../KeyCap.svelte'
-  import LegendDecodeCard from '../../LegendDecodeCard.svelte'
   import { layerToneStyle } from '../../../layer-tone'
   import './Key.css'
   import KeyEditorHost from '../../KeyEditorHost.svelte'
@@ -147,82 +136,12 @@
     getBehaviourParams(session.normalized.params, session.normalized.source as never)
   )
 
-  let decode = $state<{ layer: number; rect: DOMRect } | null>(null)
-  let keyRoot: HTMLDivElement | undefined = $state()
-  const inHostSession = $derived(editor.hostEditSession?.keyIndex === keyIndex)
-  const decodeCard = $derived.by(() => {
-    void editor.hostLayoutRevision
-    return decode ? composeLegendDecode(session.bindingForLayer(decode.layer), hostView) : null
-  })
-  const decodeTooltipId = $derived(
-    decode ? `legend-decode-${keyIndex}-${decode.layer}` : undefined
-  )
-
-  function decodeRowEl(): HTMLElement | null {
-    const layer = decode?.layer
-    if (layer == null || !keyRoot) return null
-    const row = keyRoot.querySelector(`.layer-slot[data-layer="${layer}"]`)
-    return row instanceof HTMLElement ? row : null
-  }
-
-  function openDecode(layer: number, target: EventTarget | null) {
-    if (!(target instanceof HTMLElement)) return
-    // A locked host-edit session owns the board: no foreign hover tooltips.
-    if (isLegendDecodeLocked() && lockedLegendDecodeKeyIndex() !== keyIndex) return
-    if (inHostSession) return
-    const rect = target.getBoundingClientRect()
-    if (!claimLegendDecode(keyIndex, layer, hideDecode)) return
-    decode = { layer, rect }
-    // Same layer preview as the host-legend strip row.
+  function highlightLayer(layer: number) {
     editor.setLegendHover({ kind: 'layer', layer })
-  }
-
-  function openDecodeOnFocus(layer: number, event: FocusEvent) {
-    const target = event.currentTarget
-    if (!(target instanceof HTMLElement) || !target.matches(':focus-visible')) return
-    openDecode(layer, target)
-  }
-
-  function hideDecode() {
-    unlockLegendDecode(keyIndex)
-    decode = null
-    releaseLegendDecode(keyIndex)
-    if (editor.hostEditSession?.keyIndex === keyIndex) {
-      editor.endHostEditSession()
-    }
   }
 
   function clearLayerHover() {
     if (editor.legendHover?.kind === 'layer') editor.setLegendHover(null)
-  }
-
-  function endHostEditSession() {
-    editor.endHostEditSession()
-    unlockLegendDecode(keyIndex)
-    decode = null
-    releaseLegendDecode(keyIndex)
-  }
-
-  function handleRowBlur() {
-    if (inHostSession) return
-    hideDecode()
-    clearLayerHover()
-  }
-
-  function handleRowLeave() {
-    if (inHostSession) return
-    hideDecode()
-    clearLayerHover()
-  }
-
-  function openEditor(slotCodeIndex: number, fromLayer?: number) {
-    hideDecode()
-    session.openEditor(slotCodeIndex, fromLayer)
-  }
-
-  function bindingHasHostEdit(binding: KeyBindingNode): boolean {
-    const tap = resolveBinding(binding).tap
-    return tap != null && hostKeyByZmk(tap) != null
   }
 
   function handleRowClick(event: MouseEvent, fromLayer: number) {
@@ -232,80 +151,10 @@
       onComboToggle?.(keyIndex)
       return
     }
-    // Alt+click: only entry into host-layout edit (locked card + catalog).
-    if (event.altKey) {
-      event.preventDefault()
-      const binding = session.bindingForLayer(fromLayer)
-      if (!bindingHasHostEdit(binding)) return
-      openDecode(fromLayer, event.currentTarget)
-      const tap = resolveBinding(binding).tap
-      const zmk = tap ? hostKeyByZmk(tap)?.zmk : undefined
-      editor.beginHostEditSession(keyIndex, fromLayer, zmk)
-      claimLegendDecode(keyIndex, fromLayer, hideDecode)
-      lockLegendDecode(keyIndex)
-      const id = `legend-decode-${keyIndex}-${fromLayer}`
-      queueMicrotask(() => {
-        const card = document.getElementById(id)
-        if (card instanceof HTMLElement) card.focus()
-      })
-      return
-    }
-    hideDecode()
+    clearLayerHover()
     session.openRow(fromLayer)
   }
 
-  /** Arm a level only inside an existing Alt+click session — never starts one. */
-  function armHostCell(
-    language: import('@keymap-editor/keymap-core').HostLanguageId,
-    level: number
-  ) {
-    if (!inHostSession || !decode) return
-    const zmkCode = stripKcPrefix(decodeCard?.keycode)
-    if (!zmkCode) return
-    editor.armHostSymbolEdit({ language, zmk: zmkCode, level })
-  }
-
-  $effect(() => {
-    return () => {
-      unlockLegendDecode(keyIndex)
-      releaseLegendDecode(keyIndex)
-    }
-  })
-
-  $effect(() => {
-    // Accept / catalog Escape may clear the session; drop our locked card with it.
-    if (editor.hostEditSession?.keyIndex === keyIndex) return
-    if (!decode || !isLegendDecodeLocked() || lockedLegendDecodeKeyIndex() !== keyIndex) return
-    unlockLegendDecode(keyIndex)
-    decode = null
-    releaseLegendDecode(keyIndex)
-  })
-
-  // Escape for the host-edit session lives on LegendDecodeCard (session card).
-  // Key only dismisses on outside pointerdown.
-  $effect(() => {
-    if (!inHostSession || !decodeTooltipId) return
-    const cardId = decodeTooltipId
-    function onPointerDown(event: PointerEvent) {
-      const target = event.target
-      if (target instanceof Element && target.closest('.host-symbol-picker')) {
-        return
-      }
-      if (target instanceof Node) {
-        const card = document.getElementById(cardId)
-        if (card?.contains(target)) return
-        const row = decodeRowEl()
-        if (row?.contains(target)) return
-      }
-      event.preventDefault()
-      event.stopPropagation()
-      endHostEditSession()
-    }
-    window.addEventListener('pointerdown', onPointerDown, true)
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown, true)
-    }
-  })
   function slotAlign(binding: KeyBindingNode): {
     moved: boolean
     basic: boolean
@@ -343,7 +192,6 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  bind:this={keyRoot}
   class="key"
   class:combo-member={comboMember}
   class:combo-pick={comboMode}
@@ -392,13 +240,12 @@
           },
           occupiedLayers.has(0)
         )}
-        aria-describedby={decode?.layer === 0 && !inHostSession ? decodeTooltipId : undefined}
         title={rowHint(0, marks.title, occupiedLayers.has(0))}
         onclick={event => handleRowClick(event, 0)}
-        onmouseenter={event => openDecode(0, event.currentTarget)}
-        onmouseleave={handleRowLeave}
-        onfocus={event => openDecodeOnFocus(0, event)}
-        onblur={handleRowBlur}
+        onmouseenter={() => highlightLayer(0)}
+        onmouseleave={clearLayerHover}
+        onfocus={event => event.currentTarget.matches(':focus-visible') && highlightLayer(0)}
+        onblur={clearLayerHover}
       >
         {#each multilangFace.lines as line, index (line.language)}
           <span class="lang-line" data-lang-index={index}>
@@ -429,15 +276,12 @@
         data-layer={row.layer}
         style={toned ? layerToneStyle(row.layer) : undefined}
         aria-label={layerRowAriaLabel(row, occupied)}
-        aria-describedby={
-          decode?.layer === row.layer && !inHostSession ? decodeTooltipId : undefined
-        }
         title={rowHint(row.layer, marks.title, occupied)}
         onclick={event => handleRowClick(event, row.layer)}
-        onmouseenter={event => openDecode(row.layer, event.currentTarget)}
-        onmouseleave={handleRowLeave}
-        onfocus={event => openDecodeOnFocus(row.layer, event)}
-        onblur={handleRowBlur}
+        onmouseenter={() => highlightLayer(row.layer)}
+        onmouseleave={clearLayerHover}
+        onfocus={event => event.currentTarget.matches(':focus-visible') && highlightLayer(row.layer)}
+        onblur={clearLayerHover}
       >
         {#if row.blank}
           <span class="layer-empty" aria-hidden="true">{blankRowMark(row.binding)}</span>
@@ -449,18 +293,6 @@
       </button>
     {/each}
   </div>
-  {/if}
-
-  {#if decode && decodeCard && !session.editing}
-    <LegendDecodeCard
-      card={decodeCard}
-      anchor={decode.rect}
-      tooltipId={decodeTooltipId ?? ''}
-      previous={editor.unpublishedBefore.get(`${keyIndex}:${decode.layer}`)}
-      hostSession={inHostSession}
-      onArmCell={armHostCell}
-      onEndSession={endHostEditSession}
-    />
   {/if}
 
   <KeyEditorHost
@@ -477,7 +309,7 @@
     onSelectValue={session.selectValue}
     onSelectHsb={session.selectHsb}
     onToggleHold={session.toggleHold}
-    onActivateSlot={openEditor}
+    onActivateSlot={session.openEditor}
     onConfirm={session.confirm}
     onCancel={session.closeEditor}
   />

@@ -44,6 +44,8 @@ import {
   windowsCapsPairingRecommended,
   windowsLocale,
   withHostKey,
+  withHostKeyLevels,
+  type HostLevelPatch,
   cloneHostLegendView,
   cloneHostLayoutTable,
   type HostLayout,
@@ -63,6 +65,7 @@ import {
   reservedProfileName,
   sanitizeHostLegendView,
   saveHostAssemblies,
+  saveHostEdits,
   saveHostLegendView,
   saveUserHostLayout,
   uniqueUserHostLayoutName,
@@ -165,28 +168,23 @@ export function _registerUserLayout(this: EditorState, record: UserHostLayoutRec
   this.hostLayoutRevision += 1
 }
 
-/**
- * Create a user layout from a table: unique name → id → clone → register →
- * assign column → persist layout and view. Shared by xkb import and profile copy.
- */
-export async function _materializeUserHostLayoutFromTable(this: EditorState, 
+function prepareLayout(
+  state: EditorState,
   language: HostLanguageId,
   preferredName: string,
   source: HostLayout,
   origin: UserHostLayoutOrigin,
-  privateWorkingCopy = false
-): Promise<string> {
-  if (this.hostRecoveryBusy) throw new Error('Host recovery reset is in progress')
-  if (origin.from === 'copy' && !hostLayoutAvailable(this, origin.layoutId)) throw new Error('Host layout belongs to another GitHub identity')
+  privateWorkingCopy: boolean
+) {
+  if (origin.from === 'copy' && !hostLayoutAvailable(state, origin.layoutId)) throw new Error('Host layout belongs to another GitHub identity')
   if (origin.from === 'copy' && hostLayoutMeta(origin.layoutId)?.osTag === 'macos') {
     origin = { ...origin, osTag: 'macos' }
   }
-  const name = uniqueUserHostLayoutName(language, preferredName, this.userLayouts)
+  const name = uniqueUserHostLayoutName(language, preferredName, state.userLayouts)
   const wireId = `user:${crypto.randomUUID()}`
-  const identity = this.currentDraftIdentity()
-  const owned = privateWorkingCopy && this.source === 'github' && identity?.keymapPath
+  const identity = state.currentDraftIdentity()
+  const owned = privateWorkingCopy && state.source === 'github' && identity?.keymapPath
   const id = owned ? `user:github:${encodeURIComponent(JSON.stringify([draftIdentityKey(identity), wireId]))}` : wireId
-  if (owned) this._githubHostLayoutWireIds.set(id, wireId)
   const layout = cloneHostLayoutTable(source, id)
   const record: UserHostLayoutRecord = {
     id,
@@ -196,6 +194,25 @@ export async function _materializeUserHostLayoutFromTable(this: EditorState,
     updatedAt: Date.now(),
     layout
   }
+  return { record, wireId }
+}
+
+/**
+ * Create a user layout from a table: unique name → id → clone → register →
+ * assign column → persist layout and view. Shared by xkb import and profile copy.
+ */
+export async function _materializeUserHostLayoutFromTable(this: EditorState,
+  language: HostLanguageId,
+  preferredName: string,
+  source: HostLayout,
+  origin: UserHostLayoutOrigin,
+  privateWorkingCopy = false
+): Promise<string> {
+  if (this.hostRecoveryBusy) throw new Error('Host recovery reset is in progress')
+  const { record, wireId } = prepareLayout(this, language, preferredName, source, origin, privateWorkingCopy)
+  const { id } = record
+  const owned = id !== wireId
+  if (owned) this._githubHostLayoutWireIds.set(id, wireId)
   this._registerUserLayout(record)
   this.userLayouts = [
     ...this.userLayouts,
@@ -640,20 +657,25 @@ export async function _commitUserHostLayout(this: EditorState, layoutId: string,
   return true
 }
 
-/**
- * Restore one level to the language's primary system layout (or `NoSymbol`
- * when the system layout has no record for the key).
- */
+/** System profiles are their own origin. Imports fall back to the primary
+ * layout when no source table exists. Never follow a foreign private id. */
+export function hostOriginId(this: EditorState, language: HostLanguageId, id = this.activeProfileId(language)) {
+  if (!isUserHostLayoutId(id)) return id
+  const origin = this.userLayouts.find(item => item.id === id)?.origin
+  if (origin?.from === 'copy' && hostLayoutAvailable(this, origin.layoutId) && hostLayout(origin.layoutId)) {
+    return origin.layoutId
+  }
+  return primarySystemLayoutId(language)
+}
+
 export async function revertHostKeyLevel(this: EditorState, 
   language: HostLanguageId,
   zmk: string,
   level: number
 ): Promise<HostKeyLevelEditResult> {
-  const primary = primarySystemLayoutId(language)
-  const keysym = primary
-    ? (hostLevels(primary, zmk)?.keysyms[level] ?? 'NoSymbol')
-    : 'NoSymbol'
-  return this.setHostKeyLevel(language, zmk, level, keysym)
+  const origin = this.hostOriginId(language)
+  const keysym = origin && hostLevels(origin, zmk)?.keysyms[level] || 'NoSymbol'
+  return this.setHostKeyLevels(language, zmk, { [level]: keysym })
 }
 
 export function profilesForLanguage(this: EditorState, language: HostLanguageId): UserHostLayout[] {
@@ -1203,3 +1225,82 @@ export function exportActiveHostLayoutsXkb(this: EditorState): { text: string; n
   }
 }
 
+export interface HostKeyEdit {
+  language: HostLanguageId
+  zmk: string
+  patch: HostLevelPatch
+}
+
+/** Raw keysym writes. Validate the entire dialog before creating any live
+ * profile. Reuse the selected-file cache's single transaction for GitHub. */
+export async function setHostKeyLevels(
+  this: EditorState,
+  language: HostLanguageId,
+  zmk: string,
+  patch: HostLevelPatch,
+  additional: HostKeyEdit[] = []
+): Promise<HostKeyLevelEditResult> {
+  const rejected = { ok: false, reason: 'rejected' } as const
+  if (this.hostRecoveryBusy || !Object.keys(patch).length) return rejected
+  const generation = this._selectGeneration
+  const epoch = this._hostCacheEpoch
+  const current = () => generation === this._selectGeneration && epoch === this._hostCacheEpoch
+  const github = this.source === 'github' && !!this.githubMeta?.keymapPath
+  let view = this.hostLegend
+  const records = new Map<HostLanguageId, UserHostLayoutRecord>()
+  const forks = new Map<string, string>()
+  for (const edit of [{ language, zmk, patch }, ...additional]) {
+    const lang = edit.language
+    let record = records.get(lang)
+    if (!record) {
+      const id = this.activeProfileId(lang)
+      const layout = hostLayoutAvailable(this, id) && hostLayout(id)
+      if (!layout) return { ok: false, reason: 'missing-layout' }
+      const profile = this.userLayouts.find(item => item.id === id)
+      if (profile && (!github || this._githubHostLayoutWireIds.has(id))) {
+        record = { ...profile, layout, updatedAt: Date.now() }
+      } else {
+        const choice = hostLayoutChoice(id)
+        const name = choice ? hostLayoutChoiceLabel(choice) : hostLayoutMeta(id)?.name ?? 'Copy'
+        const copy = prepareLayout(this, lang, name, layout, { from: 'copy', layoutId: id }, true)
+        record = copy.record
+        forks.set(record.id, copy.wireId)
+        view = assignHostLanguageLayout(view, lang, record.id)
+      }
+    }
+    const next = withHostKeyLevels(record.layout, edit.zmk, edit.patch)
+    if (!next) return { ok: false, reason: 'unknown-key' }
+    records.set(lang, { ...record, layout: next })
+  }
+
+  const writes = [...records.values()]
+  try {
+    if (github) {
+      if (!this.currentDraftIdentity()?.keymapPath || this._loadingGithubHost === generation) return rejected
+      await this._persistGithubHostCache([], { view, writes, wireIds: forks })
+    } else {
+      await saveHostEdits(writes, this._hostLegendSettingId(), view)
+    }
+  } catch {
+    return rejected
+  }
+  if (!current()) return rejected
+  if (github) {
+    for (const [id, wire] of forks) this._githubHostLayoutWireIds.set(id, wire)
+  }
+  const updated = new Map(this.userLayouts.map(profile => [profile.id, profile]))
+  for (const record of writes) {
+    this._registerUserLayout(record)
+    const { id, name, origin, language, updatedAt } = record
+    updated.set(id, { id, name, origin, language, updatedAt })
+  }
+  this.userLayouts = [...updated.values()]
+  this.hostLegend = view
+  this._clearHostLayoutFailures(writes.map(item => item.id))
+  this._clearHostSettingsFailures('view')
+  const first = writes[0]
+  return {
+    ok: true, layoutId: first.id, keysym: Object.values(patch)[0],
+    dropsFromCompose: patch[0] != null && keysymToGlyph(patch[0]) == null
+  }
+}

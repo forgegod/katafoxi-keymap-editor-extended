@@ -15,6 +15,7 @@ import {
   unregisterHostLayout,
   type HostKeymapDeliverableFile,
   type HostKeymapSnapshot,
+  type HostLegendView,
   type HostLayout
 } from '@keymap-editor/keymap-core'
 import type { HostSnapshotLoadError } from './types'
@@ -154,7 +155,11 @@ export function acceptHostRepoBaseline(this: EditorState, encoded?: string) {
 }
 
 /** Capture before queueing: a later source switch cannot redirect this write. */
-export function _persistGithubHostCache(this: EditorState, deletedLayoutIds: readonly string[] = []): Promise<void> {
+export function _persistGithubHostCache(
+  this: EditorState,
+  deletedLayoutIds: readonly string[] = [],
+  staged?: { view: HostLegendView; writes: UserHostLayoutRecord[]; wireIds: Map<string, string> }
+): Promise<void> {
   const identity = this.currentDraftIdentity()
   if (this.source !== 'github' || !identity?.keymapPath || this.hostRecoveryBusy) return Promise.resolve()
   const key = draftIdentityKey(identity)
@@ -172,13 +177,34 @@ export function _persistGithubHostCache(this: EditorState, deletedLayoutIds: rea
     const primary = primarySystemLayoutId(column.language)
     if (primary) this.hostLegend = assignHostLanguageLayout(this.hostLegend, column.language, primary)
   }
-  const cache = { baselineEncoded: this._hostRepoBaselineEncoded, baselineSha: this._hostRepoBaselineSha, workingEncoded: this._encodeLiveHostSnapshot(), headSha: this.githubMeta?.headSha ?? '', ...(this._hostLocalOriginEncoded ? { originEncoded: this._hostLocalOriginEncoded } : {}) }
+  // KeyEditor supplies proposed tables. Serialize the same view to the recovery
+  // snapshot and working records before exposing any new profile in the UI.
+  const view = staged?.view ?? this.hostLegend
+  const overrides = new Set(staged?.writes.map(record => record.id))
+  const retained = this.userLayouts.filter(meta => !overrides.has(meta.id))
+  const layouts = retained.flatMap(meta => {
+    const layout = hostLayout(meta.id)
+    return layout ? [{ ...meta, layout }] : []
+  }).concat(staged?.writes ?? [])
+  const snapshot = buildHostKeymapSnapshot(view, layouts)
+  const workingEncoded = encodeHostKeymapSnapshot(remapSnapshot(snapshot,
+    id => staged?.wireIds.get(id) ?? this._githubHostLayoutWireIds.get(id) ?? id))
+  const cache = {
+    baselineEncoded: this._hostRepoBaselineEncoded,
+    baselineSha: this._hostRepoBaselineSha,
+    workingEncoded,
+    headSha: this.githubMeta?.headSha ?? '',
+    ...(this._hostLocalOriginEncoded ? { originEncoded: this._hostLocalOriginEncoded } : {})
+  }
   const generation = this._selectGeneration
   const epoch = this._hostCacheEpoch
-  const working = { deletedLayoutIds: [...pendingDeletes], view: cloneHostLegendView(this.hostLegend), assemblies: this.hostAssemblies.map(cloneHostAssembly), layouts: this.userLayouts.flatMap(meta => {
-    const layout = hostLayout(meta.id)
-    return layout && isGithubHostLayoutOwnedBy(meta.id, key) && !pendingDeletes.has(meta.id) ? [{ ...meta, origin: { ...meta.origin }, layout: cloneHostLayoutTable(layout, meta.id) }] : []
-  }) }
+  const working = {
+    deletedLayoutIds: [...pendingDeletes],
+    view: cloneHostLegendView(view),
+    assemblies: this.hostAssemblies.map(cloneHostAssembly),
+    layouts: layouts.filter(meta => isGithubHostLayoutOwnedBy(meta.id, key) && !pendingDeletes.has(meta.id))
+      .map(meta => ({ ...meta, origin: { ...meta.origin }, layout: cloneHostLayoutTable(meta.layout, meta.id) }))
+  }
   const layoutIds = working.layouts.map(layout => layout.id)
   const write = this._hostCacheWrites.then(async () => {
     if (epoch !== this._hostCacheEpoch) return
@@ -203,11 +229,11 @@ export function _persistGithubHostCache(this: EditorState, deletedLayoutIds: rea
     }
   })
   this._hostCacheWrites = write.catch(() => {
-    if (generation === this._selectGeneration && epoch === this._hostCacheEpoch) {
+    if (!staged && generation === this._selectGeneration && epoch === this._hostCacheEpoch) {
       this._noteHostSettingsFailure('github-cache', layoutIds)
     }
   })
-  return this._hostCacheWrites
+  return staged ? write : this._hostCacheWrites
 }
 
 export async function _loadGithubHostCache(this: EditorState, event: GithubKeyboardSelection, selectToken: number, prepared?: { cached: GithubHostCache | null }) {
@@ -362,7 +388,6 @@ export async function discardHostRepoChanges(this: EditorState): Promise<boolean
     this.hostLayoutRevision += 1
     await this._persistHostLegend()
     if (selectToken !== this._selectGeneration) return false
-    this.endHostEditSession()
     this.legendHover = null
     this.hostProfilePrompt = null
     this.hostProfileNote = null
@@ -406,7 +431,6 @@ export async function discardLocalHostEdits(this: EditorState): Promise<boolean>
     this.hostAssemblies = []
     this._hostLocalOriginEncoded = this._encodeLiveHostSnapshot()
     this.hostLayoutRevision += 1
-    this.endHostEditSession()
     this.legendHover = null
     this.hostProfilePrompt = null
     this.hostProfileNote = null

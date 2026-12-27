@@ -411,6 +411,13 @@ function unwrapBinding(binding: KeyBindingNode): UnwrapResult | null {
   return null
 }
 
+/** Resolve inline modifier wraps and US shift aliases to the same HID
+ * position used by a dictionary half, including imported flat keycodes. */
+export function typewriterTerminalCode(code: string): string {
+  const ref = comboBindingIndexRef({ value: '&kp', params: [{ value: code, params: [] }] })
+  return 'keyId' in ref ? typewriterIndexZmk(ref.keyId) ?? code : code
+}
+
 export function comboBindingIndexRef(binding: KeyBindingNode): ComboIndexRef {
   const unwrapped = unwrapBinding(binding)
   if (!unwrapped) {

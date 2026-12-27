@@ -15,43 +15,36 @@ async function loadClipboard(page: Page) {
   await expect(picker).toBeHidden()
 }
 
-test('Alt-click keeps the Host symbol catalog clear of the locked decode card on a narrow viewport', async ({ page }) => {
+test('the inline picker stays inside KeyEditor and uses ordinary Tab navigation at 360px', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 })
   await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
   await page.goto('/')
   await loadClipboard(page)
-
-  await page.getByRole('button', { name: '&kp A, layer 0', exact: true }).click({ modifiers: ['Alt'] })
-  const catalog = page.getByRole('dialog', { name: 'Host symbol catalog', exact: true })
-  const card = page.locator('.legend-decode.session')
+  const host = page.getByRole('group', { name: 'What the OS types' })
+  await host.getByRole('button', { name: 'Add language' }).click()
+  await host.getByRole('option', { name: 'Russian', exact: true }).click()
+  await page.getByRole('button', { name: '&kp A, layer 0', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit key' })
+  await dialog.getByRole('tab', { name: /^Firmware/ }).press('ArrowRight')
+  const os = dialog.getByRole('tab', { name: /^OS Characters/ })
+  await expect(os).toBeFocused()
+  await os.press('Enter')
+  await expect(dialog.locator('[aria-modal=true]')).toHaveCount(0)
+  const catalog = dialog.getByRole('region', { name: 'Host symbol catalog' })
   await expect(catalog).toBeVisible()
-  await expect(card).toBeVisible()
-
-  const layout = await page.evaluate(() => {
-    const catalogBox = document.querySelector<HTMLElement>('.host-symbol-picker')?.getBoundingClientRect()
-    const cardBox = document.querySelector<HTMLElement>('.legend-decode.session')?.getBoundingClientRect()
-    if (!catalogBox || !cardBox) return null
-    const overlaps =
-      catalogBox.left < cardBox.right &&
-      catalogBox.right > cardBox.left &&
-      catalogBox.top < cardBox.bottom &&
-      catalogBox.bottom > cardBox.top
-    return {
-      catalog: { left: catalogBox.left, top: catalogBox.top, right: catalogBox.right, bottom: catalogBox.bottom },
-      card: { left: cardBox.left, top: cardBox.top, right: cardBox.right, bottom: cardBox.bottom },
-      viewport: { width: window.innerWidth, height: window.innerHeight },
-      overlaps
-    }
-  })
-
-  expect(layout).not.toBeNull()
-  expect(layout, `host edit layout: ${JSON.stringify(layout)}`).toMatchObject({ overlaps: false })
-  expect(layout!.catalog.left).toBeGreaterThanOrEqual(8)
-  expect(layout!.catalog.top).toBeGreaterThanOrEqual(8)
-  expect(layout!.catalog.right).toBeLessThanOrEqual(layout!.viewport.width - 8)
-  expect(layout!.catalog.bottom).toBeLessThanOrEqual(layout!.viewport.height - 8)
-  expect(layout!.card.left).toBeGreaterThanOrEqual(0)
-  expect(layout!.card.top).toBeGreaterThanOrEqual(0)
-  expect(layout!.card.right).toBeLessThanOrEqual(layout!.viewport.width)
-  expect(layout!.card.bottom).toBeLessThanOrEqual(layout!.viewport.height)
+  await os.press('Tab')
+  await expect(dialog.getByLabel('Left language column')).toBeFocused()
+  const tap = dialog.getByRole('button', { name: /^Edit English tap/ })
+  await dialog.locator('.adapt[data-from=ru][data-level="0"]').click()
+  await expect(tap).toBeFocused()
+  await expect(tap).toHaveAttribute('data-keysym', 'Cyrillic_ef')
+  await expect(dialog.locator('.key-editor-count')).toContainText('1 OS character staged')
+  await catalog.getByRole('button', { name: 'Clear level' }).click()
+  await expect(tap).toHaveAttribute('data-keysym', 'NoSymbol')
+  for (const selector of ['.key-editor-main', '.decode-table', '.catalog']) {
+    expect(await dialog.locator(selector).evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  }
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(host.getByRole('button', { name: 'Profile English: System · OS built-in' })).toBeVisible()
 })

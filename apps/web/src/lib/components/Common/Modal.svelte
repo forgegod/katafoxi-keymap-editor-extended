@@ -26,12 +26,12 @@
 
   function focusables(root: Element): HTMLElement[] {
     return [...root.querySelectorAll(FOCUSABLE)].filter(
-      (el): el is HTMLElement => el instanceof HTMLElement
+      (el): el is HTMLElement => el instanceof HTMLElement && el.getAttribute('tabindex') !== '-1' && !el.closest('[hidden], [inert]')
     )
   }
 
   function trapTab(event: KeyboardEvent) {
-    if (event.key !== 'Tab' || event.isComposing) return
+    if (event.key !== 'Tab' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
     const content = wrapperEl?.querySelector('.modal-content')
     if (!content) return
     const items = focusables(content)
@@ -68,8 +68,7 @@
     const previous =
       document.activeElement instanceof HTMLElement ? document.activeElement : null
     const content = wrapperEl.querySelector('.modal-content')
-    const target =
-      (content?.querySelector(FOCUSABLE) as HTMLElement | null) ?? wrapperEl
+    const target = (content && focusables(content)[0]) ?? wrapperEl
     target.focus({ preventScroll: true })
 
     const dismiss = onBackdrop

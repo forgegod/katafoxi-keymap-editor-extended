@@ -11,14 +11,14 @@ export type HostProfilePrompt =
   | { kind: 'rename'; language: HostLanguageId; profileId?: string }
   | { kind: 'delete'; language: HostLanguageId; profileId?: string }
 
-/** Armed host-level cell that receives glyphs from the persistent symbol catalog. */
+/** Armed host-level cell that receives glyphs from the inline symbol catalog. */
 export type HostSymbolEditTarget = {
   language: HostLanguageId
   zmk: string
   level: number
 }
 
-/** Result of editing one host-layout level from the decode card. */
+/** Result of editing one host-layout level in KeyEditor. */
 export type HostKeyLevelEditResult =
   | {
       ok: true
@@ -32,13 +32,6 @@ export type HostKeyLevelEditResult =
       reason: 'rejected' | 'unknown-key' | 'missing-layout' | 'no-target' | 'unicode-service-key'
       detail?: KeysymRejection
     }
-
-/** Host edit held back because the keymap's `&uc` keys need this cell unchanged. */
-export type UnicodeServiceConfirm = HostSymbolEditTarget & {
-  text: string
-  /** Unshifted character the `&uc` service sequence types on this key. */
-  required: string
-}
 
 export type SaveNotice = {
   kind: 'warning' | 'error'

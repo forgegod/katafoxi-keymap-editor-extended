@@ -24,7 +24,6 @@
     onCancel: () => void
     holdTaps?: ZmkHoldTap[]
     helpContext?: ZmkBehaviorHelpContext
-    onChangeHoldTaps?: (next: ZmkHoldTap[]) => void
   }
 
   interface Props {
@@ -53,7 +52,6 @@
   let onConfirm = $state(untrack(() => scene.onConfirm))
   let onCancel = $state(untrack(() => scene.onCancel))
   let holdTaps = $state(untrack(() => scene.holdTaps))
-  let onChangeHoldTaps = $state(untrack(() => scene.onChangeHoldTaps))
 
   export function show(next: EditorScene) {
     bindingLabel = next.bindingLabel
@@ -69,7 +67,6 @@
     onConfirm = next.onConfirm
     onCancel = next.onCancel
     holdTaps = next.holdTaps
-    onChangeHoldTaps = next.onChangeHoldTaps
   }
 </script>
 
@@ -88,6 +85,5 @@
   {onCancel}
   {holdTaps}
   helpContext={scene.helpContext}
-  {onChangeHoldTaps}
   onToggleHold={variant === 'encoder' ? undefined : () => {}}
 />

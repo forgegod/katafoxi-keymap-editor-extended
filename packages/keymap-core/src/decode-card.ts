@@ -31,7 +31,7 @@ export interface LegendDecodeColumn {
   slots: [LegendDecodeSlot, LegendDecodeSlot, LegendDecodeSlot, LegendDecodeSlot]
 }
 
-/** Full host decode for a composed-row tooltip: ids + optional system/current grid. */
+/** Full host decode for KeyEditor: ids + optional system/current grid. */
 export interface LegendDecodeCard {
   binding: string
   keycode?: string
@@ -43,8 +43,11 @@ export interface LegendDecodeCard {
   system: LegendDecodeColumn[] | null
 }
 
-export function formatDecodeWord(column: Pick<LegendDecodeColumn, 'slots'>): string {
-  return column.slots.map(slot => slot.text).join('')
+export function formatDecodeWord(column: Pick<LegendDecodeColumn, 'slots'>, staged?: readonly string[]): string {
+  return column.slots.map((slot, index) => {
+    const keysym = staged?.[index]
+    return keysym == null ? slot.text : decodeSlot(keysym).text
+  }).join('')
 }
 
 /** HID / ZMK id without a `KC_` prefix the decode card stores for display. */
@@ -180,8 +183,7 @@ function systemDecodeColumns(
  * Fill empty editable columns for shown languages that `composeLegendDecode`
  * skipped because the layout has no record for the key. Rebuilds the system
  * row for every shown language so a gap does not drop the other columns.
- * Keeps the hover-only decode snapshot unchanged (golden) while the edit
- * card can open a missing key.
+ * KeyEditor can create a missing key without changing the compose snapshot.
  */
 export function withEditableLegendDecodeGaps(
   card: LegendDecodeCard,

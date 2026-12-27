@@ -4,7 +4,6 @@ import { displayConfigFromInfo } from '../display-combinations'
 import { deriveSensorMetadata, sensorSlotCount } from '../sensor-metadata'
 import { validateGeometryJson } from '../filesystem-access'
 import { formatKeymapSaveWarnings } from '../keymap-save-warnings'
-import { dismissLegendDecode } from '../legend-decode-active'
 import { cloneParsedKeymap, cloneLayout } from './keymap-clone'
 import { cloneLayerSnapshot, initialLayerSnapshot, layerBaselineFingerprint, remapLayerIdentityView } from './layer-operation-state'
 import type { EditorState } from './state.svelte'
@@ -217,7 +216,6 @@ export async function discardFilesystemDraft(this: EditorState): Promise<boolean
         this.layerView = nextLayer.view
         if (snapshot.identityAware) {
           this.legendHover = null
-          dismissLegendDecode()
         }
         this.hasPendingFirmwareRecovery = !!recovery.attempt
         this.clearHistory()

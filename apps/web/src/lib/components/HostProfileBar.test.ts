@@ -56,14 +56,9 @@ describe('HostProfileBar', () => {
     flushSync()
     expect(target.querySelector('.profile-note')).toBeNull()
 
-    editor.beginHostEditSession(0, 0, 'A')
-    flushSync()
-    expect(target.querySelector('.profile-note')?.textContent)
-      .toContain('Choosing a character creates a custom OS layout (.keymap unchanged).')
     expect(editor.userLayouts).toHaveLength(0)
 
-    await editor.pickHostSymbol('Ω')
-    editor.endHostEditSession()
+    await editor.setHostKeyLevel('en', 'A', 2, 'Ω')
     flushSync()
     expect(target.querySelector('.profile-note .layout-cue')?.textContent)
       .toContain('Custom OS layout is saved in this browser only (.keymap unchanged). Use Host → Export (Linux / Windows / macOS)')
@@ -97,7 +92,6 @@ describe('HostProfileBar', () => {
     expect(cue()).not.toContain('saved in this browser')
 
     await editor.setHostKeyLevel('en', 'A', 0, 'β')
-    editor.beginHostEditSession(0, 0, 'A')
     flushSync()
     expect(editor.displayedHostLayoutSaveFailed).toBe(false)
     expect(cue()).toContain('Custom OS layout is saved in this browser only')
@@ -118,7 +112,6 @@ describe('HostProfileBar', () => {
     expect(target.querySelector('.layout-cue')?.textContent).toContain('previewed here')
 
     await editor.setHostKeyLevel('en', 'A', 0, 'γ')
-    editor.beginHostEditSession(0, 0, 'A')
     flushSync()
     expect(editor.saveNotice).toBeNull()
     expect(editor.hostProfileNote).toBeNull()
@@ -143,7 +136,6 @@ describe('HostProfileBar', () => {
     expect(cue()).toContain('previewed here')
 
     await editor.selectKeyboard(board('b'))
-    editor.beginHostEditSession(0, 0, 'A')
     flushSync()
     expect(editor.activeProfileId('en')).toBe(saved)
     expect(cue()).toContain('saved in this browser only')
@@ -185,7 +177,6 @@ describe('HostProfileBar', () => {
 
     await editor.selectKeyboard(board('a'))
     expect(editor.activeProfileId('en')).toBe(id)
-    editor.beginHostEditSession(0, 0, 'A')
     view = mount(HostProfileBar, { target })
     flushSync()
     expect(target.querySelector('.layout-cue')?.textContent)
@@ -425,14 +416,13 @@ describe('HostProfileBar', () => {
     expect(editor.hostProfileNote).toBeNull()
   })
 
-  it.each(['first Alt+click edit', 'Copy profile', 'Save as'])('keeps an assembly error through %s', async action => {
+  it.each(['first OS edit', 'Copy profile', 'Save as'])('keeps an assembly error through %s', async action => {
     await editor.selectKeyboard({ source: 'demo', layout: event.layout, keymap: event.keymap })
     vi.spyOn(store, 'saveHostAssemblies').mockRejectedValueOnce(new Error('quota'))
     await editor.rememberHostAssembly()
 
-    if (action === 'first Alt+click edit') {
-      editor.beginHostEditSession(0, 0, 'A')
-      expect((await editor.pickHostSymbol('Ω')).ok).toBe(true)
+    if (action === 'first OS edit') {
+      expect((await editor.setHostKeyLevel('en', 'A', 2, 'Ω')).ok).toBe(true)
     } else {
       if (action === 'Copy profile') editor.beginCopyHostProfile('en')
       else editor.beginSaveHostProfile('en')

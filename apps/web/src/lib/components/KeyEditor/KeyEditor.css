@@ -264,7 +264,8 @@
   }
 
   /* Keep the footer reachable and let the whole form scroll on short screens. */
-  .key-editor-main > * {
+  .key-editor-main > *,
+  .firmware-panel > * {
     flex-shrink: 0;
   }
 
@@ -832,4 +833,73 @@
   .key-editor-choice.os-mapped {
     text-decoration: underline;
     text-underline-offset: 2px;
+  }
+
+  .key-editor-modes {
+    display: flex;
+    flex: none;
+    gap: 6px;
+    padding: 6px 10px;
+  }
+
+  .key-editor-modes button {
+    flex: 1;
+    min-height: 34px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .key-editor-modes button[aria-selected="true"] {
+    box-shadow: inset 0 -3px var(--accent);
+    color: var(--accent-strong);
+    font-weight: 700;
+  }
+
+  .key-editor-main .firmware-panel:not([hidden]) {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .key-editor-tabs code,
+  .os-characters code {
+    font-size: var(--font-sm);
+  }
+
+  .key-editor-main.paper {
+    background: var(--paper);
+    color: var(--paper-ink-strong);
+    padding: 8px 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .os-characters p {
+    margin: 0 0 8px;
+    font-size: var(--font-sm);
+  }
+
+  .os-characters :is(button, select) {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    min-height: 28px;
+    font: inherit;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  .os-characters button:hover {
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+
+  .os-failure {
+    color: var(--danger-ink);
+    margin: 4px 12px;
   }

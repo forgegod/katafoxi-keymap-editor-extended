@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { setContext } from 'svelte'
+  import { setContext, tick } from 'svelte'
   import { boardKeyContext, type BoardKey } from '../KeyEditor/KeyEditor.svelte'
   import { schemeKeyCenters } from '../../matrix-scheme'
   import SymbolAlignKey from '../SymbolAlignKey.svelte'
@@ -172,6 +172,8 @@
     }
     editor.refreshComboNotice()
   }
+
+  let panel = $state<ReturnType<typeof ComboPanel>>()
 
   function openComboFromIndex(hit: ComboIndexHit | ComboIndexOther) {
     const comboId = 'comboIds' in hit ? hit.comboIds[0] : hit.comboId
@@ -389,7 +391,7 @@
 
   function captureKey(event: MouseEvent) {
     selectedKey = undefined
-    if (comboMode || event.altKey || !(event.target instanceof Element)) return
+    if (comboMode || !(event.target instanceof Element)) return
     const slot = event.target.closest<HTMLElement>('.layer-slot[data-layer]')
     const key = slot?.closest('.key')
     if (!slot || !key || !key.parentElement) return
@@ -428,7 +430,7 @@
 
 <div class="keyboard-root" class:with-combos={comboMode}>
   {#if comboMode}
-    <ComboPanel {usedKeycodes} {usedRevision} {usedLayerLabels} />
+    <ComboPanel bind:this={panel} {usedKeycodes} {usedRevision} {usedLayerLabels} />
   {/if}
   <div class="keyboard-column" class:with-sensors={hasEncoders}>
     <div class="keyboard-stage" bind:this={stageEl}>
@@ -509,6 +511,11 @@
             comboHoverPeek = hit
               ? { positions: new Set(hit.positions), faceLayer: 0 }
               : dictionaryPeek
+          }}
+          onEditOS={async hit => {
+            openComboFromIndex(hit)
+            await tick()
+            panel?.editOS(hit.band === 'shift' ? 1 : 0)
           }}
           onSelectHit={hit => {
             dictionaryKeyId =

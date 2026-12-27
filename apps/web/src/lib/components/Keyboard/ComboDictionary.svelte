@@ -2,33 +2,18 @@
   import {
     comboDictionaryIndexModel,
     comboIndexHitActiveId,
-    composeLegendDecode,
     hostKeyByZmk,
-    parseKeyBinding,
-    stripKcPrefix,
     typewriterIndexBandFace,
     typewriterIndexZmk,
     type ComboIndexHit,
     type ComboIndexOther,
     type LayoutKey,
-    type LegendDecodeCard as LegendDecodeCardModel,
     type TypewriterIndexBandFace,
     type TypewriterIndexKey,
     type ZmkCombo
   } from '@keymap-editor/keymap-core'
   import { getKeyBoundingBox, getKeyStyles } from '../../key-units'
   import { editor } from '../../editor.svelte.js'
-  import { hostEditCycleLanguages } from '../../host-edit-cycle'
-  import {
-    claimLegendDecode,
-    DICTIONARY_DECODE_KEY,
-    isLegendDecodeLocked,
-    lockLegendDecode,
-    lockedLegendDecodeKeyIndex,
-    releaseLegendDecode,
-    unlockLegendDecode
-  } from '../../legend-decode-active'
-  import LegendDecodeCard from '../LegendDecodeCard.svelte'
   import { onDestroy } from 'svelte'
 
   interface Props {
@@ -38,6 +23,7 @@
     activeKeyId: string | null
     onToggle: () => void
     onHoverHit: (hit: ComboIndexHit | ComboIndexOther | null) => void
+    onEditOS: (hit: ComboIndexHit) => void
     onSelectHit: (hit: ComboIndexHit | ComboIndexOther) => void
   }
 
@@ -48,6 +34,7 @@
     activeKeyId,
     onToggle,
     onHoverHit,
+    onEditOS,
     onSelectHit
   }: Props = $props()
 
@@ -130,110 +117,16 @@
     return typewriterIndexBandFace(key, band, hostView, split)
   }
 
-  let decode = $state<{
-    card: LegendDecodeCardModel
-    rect: DOMRect
-    zmk: string
-  } | null>(null)
-
-  const inHostSession = $derived(
-    editor.hostEditSession?.keyIndex === DICTIONARY_DECODE_KEY
-  )
-  const decodeModeHint = $derived(
-    decode && hostKeyByZmk(decode.zmk)
-      ? 'Click — combo · Alt+click — host'
-      : 'Click — combo'
-  )
-
-  function hideDecode() {
-    unlockLegendDecode(DICTIONARY_DECODE_KEY)
-    decode = null
-    releaseLegendDecode(DICTIONARY_DECODE_KEY)
-    if (editor.hostEditSession?.keyIndex === DICTIONARY_DECODE_KEY) {
-      editor.endHostEditSession()
-    }
-  }
-
-  function hidePeek() {
-    if (inHostSession) return
-    unlockLegendDecode(DICTIONARY_DECODE_KEY)
-    decode = null
-    releaseLegendDecode(DICTIONARY_DECODE_KEY)
-  }
-
-  function endHostEditSession() {
-    editor.endHostEditSession()
-    unlockLegendDecode(DICTIONARY_DECODE_KEY)
-    decode = null
-    releaseLegendDecode(DICTIONARY_DECODE_KEY)
-  }
-
-  function decodeCardForHit(hit: ComboIndexHit): {
-    card: LegendDecodeCardModel
-    zmk: string
-  } | null {
-    const zmk = typewriterIndexZmk(hit.keyId)
-    if (!zmk) return null
-    try {
-      return {
-        card: composeLegendDecode(parseKeyBinding(`&kp ${zmk}`), editor.hostLegend),
-        zmk
-      }
-    } catch {
-      return null
-    }
-  }
-
-  function openIndexPeek(hit: ComboIndexHit, target: EventTarget | null) {
-    if (!(target instanceof HTMLElement)) return
-    if (inHostSession) return
-    if (isLegendDecodeLocked() && lockedLegendDecodeKeyIndex() !== DICTIONARY_DECODE_KEY) {
-      return
-    }
-    const next = decodeCardForHit(hit)
-    if (!next) return
-    if (!claimLegendDecode(DICTIONARY_DECODE_KEY, 0, hideDecode)) return
-    decode = { ...next, rect: target.getBoundingClientRect() }
-  }
-
-  function openIndexHostEdit(hit: ComboIndexHit, target: EventTarget | null) {
-    if (!(target instanceof HTMLElement)) return
-    if (isLegendDecodeLocked() && lockedLegendDecodeKeyIndex() !== DICTIONARY_DECODE_KEY) {
-      return
-    }
-    const next = decodeCardForHit(hit)
-    if (!next || !hostKeyByZmk(next.zmk)) return
-    if (!claimLegendDecode(DICTIONARY_DECODE_KEY, 0, hideDecode)) return
-    decode = { ...next, rect: target.getBoundingClientRect() }
-    editor.beginHostEditSession(DICTIONARY_DECODE_KEY, 0, next.zmk)
-    const language = hostEditCycleLanguages(editor.hostLegend)[0]
-    if (language) {
-      editor.armHostSymbolEdit({
-        language,
-        zmk: next.zmk,
-        level: hit.band === 'shift' ? 1 : 0
-      })
-    }
-    lockLegendDecode(DICTIONARY_DECODE_KEY)
-    queueMicrotask(() => {
-      const el = document.getElementById(`legend-decode-${DICTIONARY_DECODE_KEY}-0`)
-      if (el instanceof HTMLElement) el.focus()
-    })
-  }
-
-  function handleHalfEnter(hit: ComboIndexHit, event: Event) {
-    onHoverHit(hit)
-    openIndexPeek(hit, event.currentTarget)
-  }
+  let selected = $state<ComboIndexHit | null>(null)
+  const selectedCode = $derived(selected && typewriterIndexZmk(selected.keyId))
 
   function handleHalfFocus(hit: ComboIndexHit, event: FocusEvent) {
     const target = event.currentTarget
     if (!(target instanceof HTMLElement) || !target.matches(':focus-visible')) return
-    handleHalfEnter(hit, event)
+    onHoverHit(hit)
   }
 
   function handleHalfLeave(event: MouseEvent | FocusEvent) {
-    if (inHostSession) return
     const next = 'relatedTarget' in event ? event.relatedTarget : null
     if (
       next instanceof Element &&
@@ -241,7 +134,6 @@
     ) {
       return
     }
-    hidePeek()
     onHoverHit(null)
   }
 
@@ -249,81 +141,35 @@
     const next = event.relatedTarget
     if (next instanceof Element && next.closest('.index-key.covered')) return
     onHoverHit(null)
-    hidePeek()
   }
 
-  function handleHitClick(event: MouseEvent, hit: ComboIndexHit | ComboIndexOther) {
-    if (event.altKey && 'keyId' in hit) {
-      event.preventDefault()
-      openIndexHostEdit(hit, event.currentTarget)
-      return
-    }
-    hidePeek()
+  function select(hit: ComboIndexHit | ComboIndexOther) {
+    selected = 'keyId' in hit ? hit : null
     onSelectHit(hit)
   }
 
-  function armHostCell(
-    language: import('@keymap-editor/keymap-core').HostLanguageId,
-    level: number
-  ) {
-    if (!inHostSession || !decode) return
-    const zmk = stripKcPrefix(decode.card.keycode)
-    if (!zmk) return
-    editor.armHostSymbolEdit({ language, zmk, level })
-  }
-
-  $effect(() => {
-    if (editor.hostEditSession?.keyIndex === DICTIONARY_DECODE_KEY) return
-    if (!decode || !isLegendDecodeLocked() || lockedLegendDecodeKeyIndex() !== DICTIONARY_DECODE_KEY) {
-      return
-    }
-    unlockLegendDecode(DICTIONARY_DECODE_KEY)
-    decode = null
-    releaseLegendDecode(DICTIONARY_DECODE_KEY)
-  })
-
-  $effect(() => {
-    if (!inHostSession || !decode) return
-    const cardId = `legend-decode-${DICTIONARY_DECODE_KEY}-0`
-    function onPointerDown(event: PointerEvent) {
-      const target = event.target
-      if (target instanceof Element && target.closest('.host-symbol-picker')) {
-        return
-      }
-      if (target instanceof Node) {
-        const card = document.getElementById(cardId)
-        if (card?.contains(target)) return
-      }
-      event.preventDefault()
-      event.stopPropagation()
-      endHostEditSession()
-    }
-    window.addEventListener('pointerdown', onPointerDown, true)
-    return () => window.removeEventListener('pointerdown', onPointerDown, true)
-  })
-
-  $effect(() => {
-    if (open) return
-    hideDecode()
-  })
-
-  onDestroy(() => {
-    onHoverHit(null)
-    hideDecode()
-  })
+  onDestroy(() => onHoverHit(null))
 </script>
 
 <section class="combo-dictionary">
-  <button
-    type="button"
-    class="dict-toggle"
-    aria-expanded={open}
-    aria-controls="combo-dictionary-index"
-    onclick={onToggle}
-  >
-    Chord dictionary
-    <span class="dict-count">{coveredCount} keys</span>
-  </button>
+  <div class="dict-actions">
+    <button
+      type="button"
+      class="dict-toggle"
+      aria-expanded={open}
+      aria-controls="combo-dictionary-index"
+      onclick={onToggle}
+    >
+      Chord dictionary
+      <span class="dict-count">{coveredCount} keys</span>
+    </button>
+    {#if open && selected && selectedCode && hostKeyByZmk(selectedCode)}
+      {@const hit = selected}
+      <button type="button" class="dict-os" onclick={() => onEditOS(hit)}>
+        OS characters · {selectedCode}{hit.band === 'shift' ? ' ⇧' : ''}
+      </button>
+    {/if}
+  </div>
   {#if open}
     <div
       id="combo-dictionary-index"
@@ -371,8 +217,8 @@
                     class:active={activeKeyId === hitActiveId(shiftHit)}
                     aria-label="{key.label} shift chord"
                     aria-pressed={activeKeyId === hitActiveId(shiftHit)}
-                    onclick={event => handleHitClick(event, shiftHit)}
-                    onmouseenter={event => handleHalfEnter(shiftHit, event)}
+                    onclick={() => select(shiftHit)}
+                    onmouseenter={() => onHoverHit(shiftHit)}
                     onfocus={event => handleHalfFocus(shiftHit, event)}
                     onmouseleave={handleHalfLeave}
                     onblur={handleHalfLeave}
@@ -388,8 +234,8 @@
                     class:active={activeKeyId === hitActiveId(baseHit)}
                     aria-label="{key.label} chord"
                     aria-pressed={activeKeyId === hitActiveId(baseHit)}
-                    onclick={event => handleHitClick(event, baseHit)}
-                    onmouseenter={event => handleHalfEnter(baseHit, event)}
+                    onclick={() => select(baseHit)}
+                    onmouseenter={() => onHoverHit(baseHit)}
                     onfocus={event => handleHalfFocus(baseHit, event)}
                     onmouseleave={handleHalfLeave}
                     onblur={handleHalfLeave}
@@ -406,8 +252,8 @@
                         class:active={activeKeyId === hitActiveId(modHit)}
                         aria-label="{modHit.label} chord"
                         aria-pressed={activeKeyId === hitActiveId(modHit)}
-                        onclick={event => handleHitClick(event, modHit)}
-                        onmouseenter={event => handleHalfEnter(modHit, event)}
+                        onclick={() => select(modHit)}
+                        onmouseenter={() => onHoverHit(modHit)}
                         onfocus={event => handleHalfFocus(modHit, event)}
                         onmouseleave={handleHalfLeave}
                         onblur={handleHalfLeave}
@@ -443,7 +289,7 @@
             type="button"
             class="dict-chip"
             class:active={activeKeyId === item.comboId}
-            onclick={event => handleHitClick(event, item)}
+            onclick={() => select(item)}
             onmouseenter={() => onHoverHit(item)}
             onmouseleave={() => onHoverHit(null)}
           >
@@ -474,18 +320,6 @@
   {/if}
 {/snippet}
 
-{#if decode}
-  <LegendDecodeCard
-    card={decode.card}
-    anchor={decode.rect}
-    tooltipId={`legend-decode-${DICTIONARY_DECODE_KEY}-0`}
-    hostSession={inHostSession}
-    modeHint={decodeModeHint}
-    onArmCell={armHostCell}
-    onEndSession={endHostEditSession}
-  />
-{/if}
-
 <style>
   .combo-dictionary {
     display: flex;
@@ -494,6 +328,21 @@
     min-width: 0;
     border-top: 1px solid var(--border);
     background: var(--surface, transparent);
+  }
+
+  .dict-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .dict-os {
+    min-height: 26px;
+    font-size: var(--font-sm);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--accent-strong);
+    cursor: pointer;
   }
 
   .dict-toggle {

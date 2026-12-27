@@ -198,6 +198,12 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
         checkUI(contrast(painted(el, transparent), painted(el, transparent, true)), `Selected tab ${describe(el)}`)
       }
 
+      if (el.matches('.os-characters button, .key-editor-modes button')) {
+        const edge = color(style.borderTopColor)
+        checkUI(contrast(painted(el, edge), painted(el, transparent, true)), 'Control edge ' + describe(el))
+        if (!el.getAttribute('aria-label') && !el.textContent?.trim()) violations.aria.add(describe(el))
+      }
+
       if (el.matches('.layer-switch')) {
         const border = color(style.borderTopColor)
         checkUI(contrast(painted(el, border), painted(el, transparent)), `Eye border inside ${describe(el)}`)
@@ -283,7 +289,7 @@ async function noPageOverflow(page: Page, state: string) {
     // The narrow keyboard stage has its own horizontal scrollport.
     const owners = document.querySelectorAll(
       `.app-top, .legend-scroll, .assemblies, ${sensorColumn}, ${dialog}, ` +
-      '.modal-wrapper > .modal-content, .modal-wrapper > .modal-content > *, .modal-content .key-editor-body'
+      '.modal-wrapper > .modal-content, .modal-wrapper > .modal-content > *, .modal-content .key-editor-body, .key-editor-main.paper'
     )
     const horizontalOverflow: string[] = []
     const outsideViewport: string[] = []
@@ -521,6 +527,25 @@ for (const theme of ['light', 'dark'] as const) {
         const positions = [initialX[index], expandedX[index], collapsedX[index]]
         expect(Math.max(...positions) - Math.min(...positions), `${anchor} x positions: ${positions}`).toBeLessThanOrEqual(0.5)
       }
+
+      await page.getByRole('button', { name: '&kp E, layer 0', exact: true }).click()
+      const boardEditor = page.getByRole('dialog', { name: 'Edit key', exact: true })
+      const osTab = boardEditor.getByRole('tab', { name: /^OS Characters/ })
+      await boardEditor.getByRole('tab', { name: /^Firmware/ }).press('ArrowRight')
+      await expect(osTab).toBeFocused()
+      await expect(boardEditor.getByRole('region', { name: 'Host symbol catalog' })).toBeVisible()
+      await audit(boardEditor, 'Board KeyEditor OS Characters', info)
+      await noPageOverflow(page, 'OS Characters')
+      await capture(page, directory, '03b-key-editor-os')
+      const copy = boardEditor.locator('.adapt[data-from=en][data-level="0"]')
+      await copy.press('Enter')
+      const destination = boardEditor.locator('[data-host-edit][data-language=uk][data-level="0"]')
+      await expect(destination).toBeFocused()
+      await expect(copy).toHaveCount(0)
+      await audit(boardEditor, 'OS Characters after Adapt', info)
+      await noPageOverflow(page, 'Adapt')
+      await page.keyboard.press('Escape')
+      await expect(boardEditor).toBeHidden()
 
       await loadMockBoard(page)
       const dock = page.getByRole('region', { name: 'Sensor bindings' })

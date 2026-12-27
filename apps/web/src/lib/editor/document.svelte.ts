@@ -24,7 +24,6 @@ import {
 } from '@keymap-editor/keymap-core'
 import { cloneLayout, cloneParsedKeymap, cloneSensorBinding } from './keymap-clone'
 import { HISTORY_LIMIT } from './types'
-import { dismissLegendDecode } from '../legend-decode-active'
 import type { EditorState } from './state.svelte'
 import { cloneLayerSnapshot, initialLayerSnapshot, remapLayerIdentityView, type LayerOperationSnapshot } from './layer-operation-state'
 
@@ -492,7 +491,6 @@ function restoreLayerSnapshot(this: EditorState, snapshot: LayerOperationSnapsho
   if (current && (current.identityAware || snapshot.identityAware)) {
     this.layerView = remapLayerIdentityView(this.layerView, current.ids, snapshot.ids)
     this.legendHover = null
-    dismissLegendDecode()
   }
   // Identity tracking is sticky within a loaded session: an asynchronous copy
   // may still accept the reordered baseline after undo reaches a pre-move step.

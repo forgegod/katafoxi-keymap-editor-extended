@@ -762,6 +762,32 @@ describe('host layout store', () => {
     expect(hostLayout(result.layoutId)?.byZmk.get('A')?.glyphs[2]).toBe('')
   })
 
+  it('reverts a German macOS copy to its own Option symbol', async () => {
+    editor.hostLegend = addHostLanguage(editor.hostLegend, 'de')
+    await editor.selectLanguageProfile('de', 'system-macos-de')
+    const base = hostLayout('system-macos-de')!.byZmk.get('SEMI')!.keysyms[2]
+    expect(base).not.toBe(hostLayout(primarySystemLayoutId('de')!)!.byZmk.get('SEMI')!.keysyms[2])
+    const result = await editor.setHostKeyLevels('de', 'SEMI', { 2: 'dead_doubleacute', 3: 'dead_acute' })
+    expect(result.ok).toBe(true)
+    const id = editor.activeProfileId('de')
+    expect(hostLayoutMeta(id)?.osTag).toBe('macos')
+    expect(await editor.revertHostKeyLevel('de', 'SEMI', 2)).toMatchObject({ ok: true, keysym: base })
+    expect(hostLayout(id)?.byZmk.get('SEMI')?.keysyms.slice(2)).toEqual([base, 'dead_acute'])
+  })
+
+  it('leaves every live profile unchanged on a failed OS batch', async () => {
+    const view = editor.hostLegend
+    const saved = vi.spyOn(hostLayoutStore, 'saveHostEdits').mockRejectedValueOnce(new Error('quota'))
+    try {
+      const result = await editor.setHostKeyLevels('en', 'A', { 2: 'dead_acute' })
+      expect(result.ok).toBe(false)
+      expect(editor.hostLegend).toBe(view)
+      expect(editor.userLayouts).toHaveLength(0)
+    } finally {
+      saved.mockRestore()
+    }
+  })
+
   it('reverts a host level to the system primary and clears the differ', async () => {
     await editor.selectLanguageProfile('ru', primarySystemLayoutId('ru')!)
     const systemKeysym = hostLayout(primarySystemLayoutId('ru')!)!.byZmk.get('Q')!.keysyms[0]

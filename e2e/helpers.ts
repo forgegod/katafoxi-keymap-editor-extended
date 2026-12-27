@@ -31,28 +31,25 @@ export async function editKey(page: Page, key: Locator, code: string) {
   await expect(dialog).toBeHidden()
 }
 
-/**
- * Alt+click a composed key row, pick a catalog glyph, and Accept the host-edit
- * session so a user layout exists for Linux/Windows downloads.
- */
+/** Apply a host-only edit to prepare a custom profile for OS downloads. */
 export async function pickHostCatalogGlyph(
   page: Page,
   keyRow: Locator,
   glyphName: string,
   shelf: { id: string; button: string } = { id: 'greek', button: 'Greek' }
 ) {
-  await keyRow.click({ modifiers: ['Alt'] })
-  const decodeDialog = page.getByRole('dialog', { name: /Legend decode/ })
-  await expect(decodeDialog).toBeVisible()
-  await decodeDialog.getByRole('button', { name: 'Edit English tap' }).click()
-  const catalog = page.getByRole('dialog', { name: 'Host symbol catalog' })
+  await keyRow.click()
+  const dialog = page.getByRole('dialog', { name: 'Edit key' })
+  await dialog.getByRole('tab', { name: /^OS Characters/ }).click()
+  await dialog.getByRole('button', { name: /^Edit English tap/ }).click()
+  const catalog = dialog.getByRole('region', { name: 'Host symbol catalog' })
   await expect(catalog).toBeVisible()
   const shelfRoot = catalog.locator(`[data-shelf="${shelf.id}"]`)
   await shelfRoot.getByRole('button', { name: shelf.button }).click()
   await expect(shelfRoot).toHaveAttribute('data-open', 'true')
   await catalog.getByRole('button', { name: glyphName, exact: true }).click()
-  await page.getByRole('button', { name: /Accept/ }).click()
-  await expect(decodeDialog).toBeHidden()
+  await dialog.getByRole('button', { name: /^Apply/ }).click()
+  await expect(dialog).toBeHidden()
 }
 
 /** Click a control that starts a browser download and wait for the event. */

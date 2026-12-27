@@ -11,6 +11,7 @@
   }
 
   interface Props {
+    initialOSLevel?: number
     open: boolean
     bindingLabel: string
     behaviours: Choice[]
@@ -32,6 +33,7 @@
   }
 
   let {
+    initialOSLevel,
     open,
     bindingLabel,
     behaviours,
@@ -51,6 +53,11 @@
     onCancel
   }: Props = $props()
 
+  let applying = $state(false)
+  function dismiss() {
+    if (!applying) onCancel()
+  }
+
   const encoderEdit = $derived(variant === 'encoder')
   const unicodeCompatibility = $derived.by(() => {
     void editor.hostLayoutRevision
@@ -65,8 +72,10 @@
 </script>
 
 {#if open}
-  <Modal onBackdrop={onCancel} ariaLabel={encoderEdit ? 'Edit encoder' : 'Edit key'}>
+  <Modal onBackdrop={dismiss} ariaLabel={encoderEdit ? 'Edit encoder' : 'Edit key'}>
     <KeyEditor
+      {initialOSLevel}
+      bind:applying
       {bindingLabel}
       {unicodeCompatibility}
       {behaviours}
@@ -89,9 +98,6 @@
         encoderEdit
           ? undefined
           : (editor.draftKeymap?.holdTaps ?? editor.baselineKeymap?.holdTaps)
-      }
-      onChangeHoldTaps={
-        encoderEdit ? undefined : next => editor.updateHoldTaps(next)
       }
     />
   </Modal>

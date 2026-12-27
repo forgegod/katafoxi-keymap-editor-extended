@@ -6,7 +6,6 @@ import {
 import { flushSync, mount, unmount } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editor } from '../../editor.svelte.js'
-import { resetLegendDecodeActive } from '../../legend-decode-active'
 import ComboDictionary from './ComboDictionary.svelte'
 
 const happyComment = document.createComment('')
@@ -55,7 +54,6 @@ describe('ComboDictionary', () => {
 
   beforeEach(() => {
     editor.resetForTests()
-    resetLegendDecodeActive()
     target = document.createElement('div')
     document.body.appendChild(target)
     const modalRoot = document.createElement('div')
@@ -69,7 +67,6 @@ describe('ComboDictionary', () => {
     target?.remove()
     document.getElementById('modal-root')?.remove()
     editor.resetForTests()
-    resetLegendDecodeActive()
   })
 
   it('paints a typewriter index and peeks the chord for a covered letter', () => {
@@ -83,6 +80,7 @@ describe('ComboDictionary', () => {
         activeKeyId: null,
         onToggle: vi.fn(),
         onHoverHit,
+        onEditOS: vi.fn(),
         onSelectHit: vi.fn()
       }
     })
@@ -118,41 +116,8 @@ describe('ComboDictionary', () => {
     )
   })
 
-  it('peeks the host decode card on hover with an Alt+click hint', () => {
-    view = mount(ComboDictionary, {
-      target,
-      props: {
-        layout,
-        combos,
-        open: true,
-        activeKeyId: null,
-        onToggle: vi.fn(),
-        onHoverHit: vi.fn(),
-        onSelectHit: vi.fn()
-      }
-    })
-    flushSync()
-
-    const a = [...target.querySelectorAll('button.index-half')].find(
-      button => button.getAttribute('aria-label') === 'A chord'
-    )
-    if (!(a instanceof HTMLButtonElement)) throw new Error('missing A chord')
-    a.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
-    flushSync()
-
-    const tip = document.querySelector('[role="tooltip"].legend-decode')
-    expect(tip).toBeInstanceOf(HTMLElement)
-    expect(tip?.classList.contains('peek')).toBe(true)
-    expect(tip?.querySelector('.row.current')).toBeTruthy()
-    expect(tip?.textContent).toMatch(/Click — combo · Alt\+click — host/)
-    expect(tip?.querySelector('button.slot')).toBeNull()
-
-    a.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }))
-    flushSync()
-    expect(document.querySelector('[role="tooltip"].legend-decode')).toBeNull()
-  })
-
-  it('selects a combo on click and starts host edit on Alt+click', () => {
+  it('selects a combo and offers OS characters for the selected half', () => {
+    const onEditOS = vi.fn()
     const onSelectHit = vi.fn()
     view = mount(ComboDictionary, {
       target,
@@ -163,6 +128,7 @@ describe('ComboDictionary', () => {
         activeKeyId: null,
         onToggle: vi.fn(),
         onHoverHit: vi.fn(),
+        onEditOS,
         onSelectHit
       }
     })
@@ -178,15 +144,14 @@ describe('ComboDictionary', () => {
       expect.objectContaining({ keyId: 'a', band: 'base' })
     )
 
-    onSelectHit.mockClear()
-    a.dispatchEvent(
-      new MouseEvent('click', { altKey: true, bubbles: true, cancelable: true })
-    )
+    const action = target.querySelector<HTMLButtonElement>('.dict-os')
+    expect(action?.textContent).toContain('OS characters')
+    action?.click()
+    expect(onEditOS).toHaveBeenCalledWith(expect.objectContaining({ keyId: 'a', band: 'base' }))
+    target.querySelector<HTMLButtonElement>('[aria-label="A shift chord"]')?.click()
     flushSync()
-    expect(onSelectHit).not.toHaveBeenCalled()
-    expect(editor.hostEditSession?.keyIndex).toBe(-1)
-    expect(editor.hostSymbolEditTarget?.zmk).toBe('A')
-    expect(editor.hostSymbolEditTarget?.level).toBe(0)
+    action?.click()
+    expect(onEditOS).toHaveBeenLastCalledWith(expect.objectContaining({ keyId: 'a', band: 'shift' }))
   })
 
   it('paints a second-language pack on the D half', () => {
@@ -200,6 +165,7 @@ describe('ComboDictionary', () => {
         activeKeyId: null,
         onToggle: vi.fn(),
         onHoverHit: vi.fn(),
+        onEditOS: vi.fn(),
         onSelectHit: vi.fn()
       }
     })
@@ -228,6 +194,7 @@ describe('ComboDictionary', () => {
         activeKeyId: null,
         onToggle: vi.fn(),
         onHoverHit: vi.fn(),
+        onEditOS: vi.fn(),
         onSelectHit: vi.fn()
       }
     })
@@ -253,6 +220,7 @@ describe('ComboDictionary', () => {
         activeKeyId: null,
         onToggle: vi.fn(),
         onHoverHit: vi.fn(),
+        onEditOS: vi.fn(),
         onSelectHit: vi.fn()
       }
     })

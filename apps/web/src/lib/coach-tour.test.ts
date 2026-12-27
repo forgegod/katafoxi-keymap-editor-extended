@@ -16,11 +16,11 @@ describe('coach-tour', () => {
     localStorage.clear()
   })
 
-  it('lists click, Alt+click, legend, eyes, and bring-own steps', () => {
+  it('lists click, OS Characters, legend, eyes, and bring-own steps', () => {
     const ids = COACH_TOUR_STEPS.map(step => step.id)
     expect(ids).toEqual([
       'click-key',
-      'alt-click',
+      'os-characters',
       'legend',
       'layer-eye',
       'language-eye',

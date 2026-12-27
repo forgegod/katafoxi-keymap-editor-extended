@@ -22,7 +22,6 @@
   import HostLegendLanguageHead from './HostLegendLanguageHead.svelte'
   import HostAssemblyBar from './HostAssemblyBar.svelte'
   import HostProfileBar from './HostProfileBar.svelte'
-  import HostSymbolCatalog from './HostSymbolCatalog.svelte'
   import HostBasicGaps from './HostBasicGaps.svelte'
   import PressToggle from './Common/PressToggle.svelte'
 
@@ -282,7 +281,6 @@
   </div>
   <HostBasicGaps />
   <HostProfileBar />
-  <HostSymbolCatalog />
 </div>
 
 {#if sheet === 'linux'}

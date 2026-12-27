@@ -207,12 +207,20 @@
     patchActive({ layers: toggleComboLayer(active, index, layerCount) })
   }
 
+  let initialOSLevel = $state<number>()
+  export function editOS(level: number) {
+    initialOSLevel = level
+    if (active) session.openRow(0)
+  }
+
   function editBinding() {
+    initialOSLevel = undefined
     if (!active) return
     session.openRow(0)
   }
 
   function openEditor(slotCodeIndex: number) {
+    if (!session.editing) initialOSLevel = undefined
     session.openEditor(slotCodeIndex, 0)
   }
 
@@ -344,6 +352,7 @@
 </aside>
 
 <KeyEditorHost
+  {initialOSLevel}
   open={!!(session.editing && session.canEdit && session.activeSlot)}
   bindingLabel={session.bindingLabel}
   behaviours={session.behaviours}

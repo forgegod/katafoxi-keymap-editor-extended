@@ -266,12 +266,12 @@ describe('hostSymbolShelves', () => {
     }).toThrow()
   })
 
-  it('picks keysym for dead accents and empty glyphs, glyph otherwise', () => {
+  it('picks exact keysyms for dead accents, empty levels and ordinary characters', () => {
     expect(
       hostSymbolPickValue({ glyph: '^', keysym: 'dead_circumflex', dead: true })
     ).toBe('dead_circumflex')
     expect(hostSymbolPickValue({ glyph: '', keysym: 'NoSymbol' })).toBe('NoSymbol')
     expect(hostSymbolPickValue({ glyph: 'a', keysym: 'a' })).toBe('a')
-    expect(hostSymbolPickValue({ glyph: '^', keysym: 'asciicircum' })).toBe('^')
+    expect(hostSymbolPickValue({ glyph: '^', keysym: 'asciicircum' })).toBe('asciicircum')
   })
 })

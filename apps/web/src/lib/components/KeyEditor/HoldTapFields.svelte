@@ -20,10 +20,7 @@
     timingList: ZmkHoldTap[] | undefined
     defaults?: TimingDefaults
     autoshift: boolean
-    disabled?: boolean
-    stagedHoldTaps: ZmkHoldTap[] | null
-    onStagedHoldTaps: (next: ZmkHoldTap[] | null) => void
-    onChangeHoldTaps?: (next: ZmkHoldTap[]) => void
+    onChangeHoldTaps: (next: ZmkHoldTap[]) => void
   }
 
   let {
@@ -32,9 +29,6 @@
     timingList,
     defaults,
     autoshift,
-    disabled = false,
-    stagedHoldTaps,
-    onStagedHoldTaps,
     onChangeHoldTaps
   }: Props = $props()
 
@@ -80,7 +74,7 @@
   }
 
   function commitTiming() {
-    if (disabled || !onChangeHoldTaps || timingFields.length === 0) return
+    if (timingFields.length === 0) return
     const patch: {
       tappingTermMs?: number
       flavor?: string
@@ -108,10 +102,6 @@
       patch.requirePriorIdleMs = requirePriorIdleMs
     }
     const next = replaceHoldTapTiming(timingList, behaviourCode, patch)
-    if (stagedHoldTaps) {
-      onStagedHoldTaps(next)
-      return
-    }
     onChangeHoldTaps(next)
   }
 </script>
@@ -130,7 +120,6 @@
               step="1"
               inputmode="numeric"
               data-hold-tap-term
-              {disabled}
               bind:value={termDraft}
               onchange={commitTiming}
             />
@@ -142,7 +131,6 @@
             Flavor
             <select
               data-hold-tap-flavor
-              {disabled}
               bind:value={flavorDraft}
               onchange={commitTiming}
             >
@@ -164,7 +152,6 @@
               step="1"
               inputmode="numeric"
               data-hold-tap-quick
-              {disabled}
               bind:value={quickDraft}
               onchange={commitTiming}
             />
@@ -180,7 +167,6 @@
               step="1"
               inputmode="numeric"
               data-hold-tap-idle
-              {disabled}
               bind:value={idleDraft}
               onchange={commitTiming}
             />

@@ -1,5 +1,5 @@
 import { isBasicAlignGlyph } from './host-basic-glyphs.js'
-import { hostLevelDisplay, type HostKeyLevels, type HostLayout } from './host-layout.js'
+import { isEmptyHostKeysym as isEmptyKeysym, hostLevelDisplay, type HostKeyLevels, type HostLayout } from './host-layout.js'
 import { hostKeycapLanguages } from './host-legend-view.js'
 import { windowsCapsPairingRecommended, type HostLanguageId } from './host-languages.js'
 import type { HostLegendView } from './types.js'
@@ -116,10 +116,6 @@ export function symbolAlignPairFromView(view: HostLegendView): SymbolAlignViewPa
 }
 
 const ALL_LEVELS = [0, 1, 2, 3] as const
-
-function isEmptyKeysym(name: string | undefined): boolean {
-  return !name || name === 'NoSymbol' || name === 'VoidSymbol'
-}
 
 /** Single letter, including one letter plus combining marks. Punctuation and digits stay. */
 function isLetterGlyph(glyph: string): boolean {

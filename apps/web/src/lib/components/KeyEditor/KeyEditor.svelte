@@ -16,6 +16,8 @@
 </script>
 
 <script lang="ts">
+  import DecodeLevelGrid from '../DecodeLevelGrid.svelte'
+  import { createHostDraft } from './host-draft.svelte'
   import fuzzysort from 'fuzzysort'
   import { getContext, onMount, tick, untrack } from 'svelte'
   import { createKeyEditSession } from '../../key-edit-session.svelte'
@@ -23,8 +25,16 @@
   import { layerToneStyle } from '../../layer-tone'
   import {
     behaviorFirmwareNote,
+    behaviorPeekNote,
+    holdTapTimingNote,
+    hostKeycapLanguages,
+    typewriterTerminalCode,
+    symbolAlignPairFromView,
+    stripKcPrefix,
+    type HostLanguageId,
     composeLegendDecode,
     formatDecodeWord,
+    withEditableLegendDecodeGaps,
     layerLegendSymbol,
     hostKeyByZmk,
     behaviorSlotParam,
@@ -97,6 +107,8 @@
   }
 
   interface Props {
+    initialOSLevel?: number
+    applying?: boolean
     boardKey?: BoardKey
     bindingLabel: string
     unicodeCompatibility?: UnicodeHostLayoutCompatibility
@@ -118,10 +130,11 @@
     onCancel: () => void
     holdTaps?: ZmkHoldTap[]
     helpContext?: ZmkBehaviorHelpContext
-    onChangeHoldTaps?: (next: ZmkHoldTap[]) => void
   }
 
   let {
+    initialOSLevel,
+    applying = $bindable(false),
     boardKey,
     bindingLabel: originalLabel,
     unicodeCompatibility,
@@ -141,8 +154,7 @@
     onConfirm,
     onCancel,
     holdTaps,
-    helpContext,
-    onChangeHoldTaps: originalOnChangeHoldTaps
+    helpContext
   }: Props = $props()
 
   const searchBox = getSearchContext()
@@ -155,7 +167,6 @@
   let announcement = $state('')
   let tablist = $state<HTMLDivElement>()
   let main: HTMLDivElement
-  let footer: HTMLElement
 
   // Keep the original trees, including opaque parameters. Only confirmed
   // drafts go through the session's normal conversion to a key binding.
@@ -246,7 +257,7 @@
     }
     setTimingEdits(edits)
   }
-  const onChangeHoldTaps = $derived(key ? editTiming : originalOnChangeHoldTaps)
+
 
   let pickedBehaviour = $state<string | number | null>(null)
   let query = $state('')
@@ -366,7 +377,7 @@
         ? (['tappingTermMs', 'flavor'] as const)
         : ([] as const)
   )
-  /** Preset node kept in the dialog until Apply. Cancel drops it. */
+  /** Single-binding sessions stage timing and presets until Apply. */
   let stagedHoldTaps = $state<ZmkHoldTap[] | null>(null)
   const timingList = $derived(stagedHoldTaps ?? sharedTiming)
   const autoshift = $derived(behaviourCode === '&as')
@@ -394,7 +405,6 @@
   }
 
   function choosePreset(next: HoldTapPreset) {
-    if (!onChangeHoldTaps) return
     if (behaviourCode === next.code) return
     if (!key) stagePreset(next.code)
     stagedRgbLayerRecipe = false
@@ -645,9 +655,27 @@
     terminalKeySlot(editorSlots, activeKeySlot?.codeIndex ?? activeCodeIndex)?.value
   )
 
+  const hostView = untrack(() => key?.hostView ?? editor.hostLegend)
+  const initialPair = symbolAlignPairFromView(hostView)
+  let pair = $state<HostLanguageId[]>(initialPair
+    ? [initialPair.leftLanguage, initialPair.rightLanguage]
+    : [...new Set([...hostKeycapLanguages(hostView), ...hostView.columns.map(c => c.language)])].slice(0, 2))
+  const initialBinding = untrack(() => originalLabel)
+  const original = $derived(rows[activeLayer]?.baseline ?? initialBinding)
+  const changedBinding = $derived(bindingLabel !== original)
+  const previous = $derived(key ? editor.unpublishedBefore.get(`${key.index}:${activeLayer}`) : undefined)
+  const unicodeCount = $derived(editor.unicodeKeyCount + (key
+    ? rows.reduce((delta, row, index) => delta + Number(row.session.slots[0]?.value === '&uc')
+      - Number(key.layers[index].binding.value === '&uc'), 0)
+    : Number(unicodeEdit) - Number(initialBinding.startsWith('&uc '))))
+  const draft = createHostDraft(hostView, () => unicodeCount)
+  let osMode = $state(untrack(() => initialOSLevel != null))
+  let modes = $state<HTMLDivElement>()
+  let failure = $state('')
+
   // Decode the terminal HID key, never command parameters or layer numbers.
   const output = $derived(activeKeySlot && terminalValue && !unicodeEdit
-    ? composeLegendDecode({ value: '&kp', params: [{ value: terminalValue, params: [] }] }, key?.hostView)
+    ? composeLegendDecode({ value: '&kp', params: [{ value: typewriterTerminalCode(String(terminalValue)), params: [] }] }, hostView)
     : null)
   const mapping = $derived(unicodeEdit ? 'Unicode macro'
     : output?.keycode ? 'OS-mapped'
@@ -697,7 +725,81 @@
     switchLayer(index)
   }
 
-  function handleApply() {
+  const zmk = $derived(stripKcPrefix(output?.keycode))
+  const previewColumns = $derived(output && zmk
+    ? withEditableLegendDecodeGaps(output, hostView).current
+    : [])
+  const behaviorNote = $derived([
+    behaviorPeekNote(behaviourCode),
+    holdTapTimingNote(timingList?.find(node => node.code === behaviourCode))
+  ].filter(Boolean).join(' '))
+
+  function changeMode(os: boolean) {
+    osMode = os
+    main.scrollTop = 0
+    void tick().then(() => modes?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus())
+  }
+
+  function navigateMode(event: KeyboardEvent) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    changeMode(event.key === 'Home' ? false : event.key === 'End' ? true : !osMode)
+  }
+
+  function announce(message: string) {
+    announcement = message
+  }
+
+  $effect(() => {
+    if (draft.pending && osMode) main?.querySelector<HTMLButtonElement>('[data-unicode-keep]')?.focus()
+  })
+
+  function resolveGuard(override: boolean) {
+    const edit = draft.resolve(override)
+    if (!edit) return
+    announcement = `${override ? 'Changed' : 'Kept'} English ${edit.zmk}.`
+    void tick().then(() => {
+      const cell = edit.zmk === zmk && main.querySelector<HTMLButtonElement>('[data-host-edit][data-language=en][data-level="0"]')
+      if (cell) cell.focus()
+      else modes?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus()
+    })
+  }
+
+  async function handleApply() {
+    if (applying) return
+    if (draft.pending) {
+      osMode = true
+      return
+    }
+    if (!canConfirm) {
+      if (osMode) changeMode(false)
+      applyFirmware()
+      return
+    }
+    if (draft.count) {
+      if (draft.recheck()) {
+        osMode = true
+        return
+      }
+      applying = true
+      failure = ''
+      if (!await draft.apply().catch(() => false)) {
+        applying = false
+        void tick().then(() => modes?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus())
+        failure = 'Could not save OS characters. Your edits are still staged. Try Apply again or Cancel.'
+        return
+      }
+      applying = false
+    }
+    if (!key && (draft.count || initialOSLevel != null) && !changedBinding && !stagedHoldTaps && !stagedRgbLayerRecipe) {
+      onCancel()
+      return
+    }
+    applyFirmware()
+  }
+
+  function applyFirmware() {
     if (key) {
       if (unfinished >= 0) {
         const reason = applyReason
@@ -741,26 +843,11 @@
   }
 
   function handleKeyDown(event: KeyboardEvent) {
-    if (event.isComposing || event.repeat) return
-    // Modal's generic focus loop includes every button, even inactive tabs.
-    if (key && event.key === 'Tab' && event.target instanceof Element) {
-      if (event.ctrlKey || event.altKey || event.metaKey) return
-      const first = tablist?.querySelector('[aria-selected="true"]')
-      const buttons = footer.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
-      const lastButton = buttons[buttons.length - 1]
-      if (event.shiftKey && event.target === first) {
-        event.preventDefault()
-        lastButton?.focus()
-      } else if (!event.shiftKey && event.target === lastButton) {
-        event.preventDefault()
-        focusTab()
-      }
-      return
-    }
+    if (event.isComposing || event.repeat || applying) return
     if (event.key !== 'Enter') return
     if (
       event.target instanceof Element &&
-      event.target.closest('.key-editor-main button:not(.key-editor-ok), .key-editor-footer, a, select, input[type="color"]')
+      event.target.closest('.key-editor-modes, .os-characters, .key-editor-main button:not(.key-editor-ok), .key-editor-footer, a, select, input[type="color"]')
     ) return
     if (event.target instanceof HTMLInputElement && event.target.type === 'number') event.target.blur()
     if (!canConfirm && event.target instanceof HTMLButtonElement) return
@@ -771,7 +858,8 @@
 
   // One listener for the dialog lifetime; handleKeyDown reads latest canConfirm/slots.
   onMount(() => {
-    if (key) void tick().then(focusTab)
+    if (osMode) changeMode(true)
+    else if (key) void tick().then(focusTab)
     const onKey = (event: KeyboardEvent) => handleKeyDown(event)
     window.addEventListener('keydown', onKey)
     return () => {
@@ -780,7 +868,7 @@
   })
 </script>
 
-<div class="key-editor">
+<div class="key-editor" inert={applying} aria-busy={applying}>
   {#if key}
     <header class="key-editor-context">
       <div class="key-editor-identity">
@@ -788,8 +876,8 @@
       </div>
       <div class="key-editor-output">
         <strong>{mapping}</strong>
-        {#each output?.current ?? [] as column}
-          <span>{column.language.toUpperCase()} <bdi>{formatDecodeWord(column)}</bdi></span>
+        {#each previewColumns as column}
+          <span>{column.language.toUpperCase()} <bdi>{formatDecodeWord(column, draft.levels(column.language, zmk))}</bdi></span>
         {/each}
       </div>
     </header>
@@ -832,20 +920,71 @@
         </button>
       {/each}
     </div>
-    <span class="key-editor-status" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
   {:else}
     <header class="key-editor-preview">
       <code id="key-editor-binding" class="binding">{previewLabel}</code>
     </header>
   {/if}
 
+  <span class="key-editor-status" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>
   <div
     class="key-editor-body"
     role={key ? 'tabpanel' : undefined}
     id={key ? `${id}-panel` : undefined}
     aria-labelledby={key ? `${id}-layer-${activeLayer}` : undefined}
   >
-    <div class="key-editor-main" bind:this={main}>
+    {#if !encoderEdit}
+      <div class="key-editor-modes" role="tablist" aria-label="Edit mode" tabindex="-1"
+        bind:this={modes} onkeydown={navigateMode}>
+        {#each [false, true] as os}
+          {@const name = os ? 'os' : 'firmware'}
+          <button type="button" role="tab" id={`${id}-${name}-tab`} aria-controls={`${id}-${name}`}
+            aria-selected={osMode === os} tabindex={osMode === os ? 0 : -1}
+            onclick={() => changeMode(os)}>
+            {os ? `OS Characters (${pair.join(' · ').toUpperCase()})` : 'Firmware (.keymap)'}
+          </button>
+        {/each}
+      </div>
+    {/if}
+    <div class="key-editor-main" class:paper={osMode} bind:this={main}>
+      {#if !encoderEdit}
+        <div class="os-characters" role="tabpanel" id={`${id}-os`} aria-labelledby={`${id}-os-tab`} hidden={!osMode}>
+          {#if osMode}
+            {#if previous !== undefined}<strong>{previous ? `Was ${previous}` : 'Was empty'}</strong>{/if}
+            <p><code>{previewLabel}</code>
+              {#if changedBinding} · <strong>binding not applied yet</strong>{/if}
+              {#if output?.keycode}
+                · ZMK {output.keycode} · Win {output.vk} · Linux EV_{output.evdevName}
+              {/if}
+            </p>
+            {#if behaviorNote}<p>{behaviorNote}</p>{/if}
+            {#if draft.pending}
+              {@const pending = draft.pending}
+              <div role="alert" data-unicode-guard="confirm">
+                <p>The keymap has {unicodeCount} &amp;uc {unicodeCount === 1 ? 'key' : 'keys'}.
+                  Changing unshifted “{pending.required}” on English {pending.edit.zmk} will make Unicode input type the wrong character.</p>
+                <button type="button" data-unicode-keep onclick={() => resolveGuard(false)}>Keep “{pending.required}”</button>
+                <button type="button" data-unicode-override onclick={() => resolveGuard(true)}>Change anyway</button>
+              </div>
+            {/if}
+            {#if output && zmk}
+              <p><strong>Affects every key that sends {zmk}.</strong> Apply saves OS edits to a custom layout.
+                OS edits leave .keymap unchanged.</p>
+              <div inert={!!draft.pending}>
+                {#key zmk}
+                  <DecodeLevelGrid card={output} {zmk} view={hostView} bind:pair {draft}
+                    {unicodeCount} {announce} initialLevel={initialOSLevel ?? 0} />
+                {/key}
+              </div>
+            {:else}
+              <p>{unicodeEdit ? 'Unicode input sends a service sequence.' : 'This binding has no OS character levels.'}
+                Choose a character key on Firmware to edit its OS layout.</p>
+            {/if}
+          {/if}
+        </div>
+      {/if}
+      <div class="firmware-panel" hidden={osMode} role={encoderEdit ? undefined : 'tabpanel'}
+        id={`${id}-firmware`} aria-labelledby={encoderEdit ? undefined : `${id}-firmware-tab`}>
       <div class="key-editor-choice-block" data-behavior-choice>
         <BehaviourRow
           behaviours={behaviourChoices}
@@ -877,7 +1016,6 @@
                   title={presetTitle(item)}
                   aria-label={item.name}
                   data-behavior-preset={item.code}
-                  disabled={!onChangeHoldTaps}
                   onclick={event => choosePresetClick(event, item)}
                 >
                   {item.code}
@@ -921,12 +1059,10 @@
           {timingList}
           defaults={activeBehaviour}
           {autoshift}
-          disabled={!onChangeHoldTaps}
-          {stagedHoldTaps}
-          onStagedHoldTaps={next => {
-            stagedHoldTaps = next
+          onChangeHoldTaps={next => {
+            if (key) editTiming(next)
+            else stagedHoldTaps = next
           }}
-          {onChangeHoldTaps}
         />
       {/if}
 
@@ -1121,15 +1257,20 @@
         <p class="key-editor-empty">This behaviour takes no value.</p>
       {/if}
       {/if}
+      </div>
     </div>
   </div>
+  {#if failure}<p class="os-failure" role="alert">{failure}</p>{/if}
 
-  <footer class="key-editor-footer" bind:this={footer}>
-    {#if key}
-      <div class="key-editor-count">
+  <footer class="key-editor-footer">
+    {#if !encoderEdit}
+      {@const total = key ? dirtyCount : Number(changedBinding || !!stagedHoldTaps || stagedRgbLayerRecipe)}
+      <div class="key-editor-count" role="status">
         {#if tabs.length > 1}<span>← → Switch layers</span>{/if}
-        <strong>{dirtyCount} {dirtyCount === 1 ? 'layer' : 'layers'} edited</strong>
+        <strong>{total} {total === 1 ? 'layer' : 'layers'} · {draft.count} OS {draft.count === 1 ? 'character' : 'characters'} staged</strong>
       </div>
+    {/if}
+    {#if key}
       <button
         type="button"
         class="key-editor-revert"
@@ -1157,7 +1298,7 @@
       aria-labelledby={`${id}-apply`}
       aria-describedby={applyReason ? `${id}-reason` : undefined}
       aria-keyshortcuts="Enter"
-      disabled={unicodeEdit && !unicodeReady}
+      disabled={(osMode && !!draft.pending) || (unicodeEdit && !unicodeReady)}
       onclick={handleApply}
     >
       <span id={`${id}-apply`}>{tabs.length > 1 ? 'Apply all' : 'Apply'}</span>

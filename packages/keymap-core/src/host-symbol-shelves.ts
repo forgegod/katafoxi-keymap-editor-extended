@@ -35,14 +35,10 @@ export interface HostSymbolShelfEntry {
   dead?: boolean
 }
 
-/**
- * Value written when the picker selects an entry.
- * Dead accents and non-character modifiers store the keysym; ordinary glyphs
- * store the Unicode scalar so spacing `^` is never mistaken for `asciicircum`.
- */
+/** The catalog already knows the exact stored name. Preserve aliases and
+ * dead accents even when two entries display the same spacing character. */
 export function hostSymbolPickValue(entry: HostSymbolShelfEntry): string {
-  if (entry.dead || !entry.glyph) return entry.keysym
-  return entry.glyph
+  return entry.keysym
 }
 
 export interface HostSymbolShelf {

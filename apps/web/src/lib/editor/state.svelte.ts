@@ -51,10 +51,8 @@ import type {
   GithubMeta,
   HostProfilePrompt,
   HostSnapshotLoadError,
-  HostSymbolEditTarget,
   KeyboardSelectionSource,
   SaveNotice,
-  UnicodeServiceConfirm
 } from './types'
 
 export interface EditorState
@@ -81,7 +79,6 @@ export type {
   KeymapPickerPayload,
   LocalKeyboardSelection,
   SaveNotice,
-  UnicodeServiceConfirm
 } from './types'
 export { hostLegendAnchorIndex } from './helpers'
 
@@ -228,15 +225,6 @@ export class EditorState {
   legendHover = $state<LegendHover | null>(null)
   /** Board spotlight for the coach tour. */
   legendAnchorIndex = $derived(hostLegendAnchorIndex(this.draftKeymap))
-  /** Persistent host-symbol catalog (docked, not per-cell popover). */
-  hostSymbolCatalogOpen = $state(false)
-  hostSymbolEditTarget = $state<HostSymbolEditTarget | null>(null)
-  /**
-   * Alt+click host-edit session on a composed row. Instant writes still go through
-   * setHostKeyLevel; this only locks the decode card until Accept/Cancel.
-   */
-  hostEditSession = $state<{ keyIndex: number; layer: number } | null>(null)
-  unicodeServiceConfirm = $state<UnicodeServiceConfirm | null>(null)
   saveNotice = $state<SaveNotice | null>(null)
 
   /** Bumps on select / new publish so stale reloads are ignored. */
@@ -340,7 +328,6 @@ export class EditorState {
 
   layerOperationBlocker(): string | null {
     if (this.saving) return 'Wait for publication to finish.'
-    if (this.hostEditSession) return 'Close the host edit session before changing layers.'
     if (this._holdTapsOnNextUpdate || this._rgbLayerRecipeOnNextUpdate !== null) {
       return 'Finish the staged binding definition before changing layers.'
     }
@@ -378,7 +365,6 @@ export class EditorState {
     this._githubDraftRecoveryDecisions.clear()
     this.hasPendingFirmwareRecovery = false
     this._firmwareRecoveryLoading = false
-    this.endHostEditSession()
     this.legendHover = null
     this.source = null
     this.loadDisplayConfig()

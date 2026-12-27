@@ -17,6 +17,29 @@ beforeEach(async () => { editor.resetForTests(); await clearHostLayoutStore(); v
 afterEach(async () => { const id = editor.currentDraftIdentity(); editor.resetForTests(); if (id) await deleteStoredDraft(id); vi.restoreAllMocks() })
 
 describe('selected GitHub editor identity', () => {
+  it('saves staged OS levels as one private transaction and leaves no fork on cache failure', async () => {
+    await editor.selectKeyboard(board())
+    await editor._hostCacheWrites
+    const before = editor._encodeLiveHostSnapshot()
+    const save = vi.spyOn(hostStorage, 'saveGithubHostCache').mockRejectedValueOnce(new Error('quota'))
+    const commit = () => editor.setHostKeyLevels('en', 'A', { 2: 'dead_doubleacute' }, [
+      { language: 'en', zmk: 'Q', patch: { 3: 'dead_acute' } }
+    ])
+    expect((await commit()).ok).toBe(false)
+    expect(editor._encodeLiveHostSnapshot()).toBe(before)
+    expect(editor.userLayouts).toHaveLength(0)
+    expect(editor._githubHostLayoutWireIds.size).toBe(0)
+    expect((await commit()).ok).toBe(true)
+    expect(save).toHaveBeenCalledTimes(2)
+    const id = editor.activeProfileId('en')
+    expect(id).toMatch(/^user:github:/)
+    expect(hostLayout(id)?.byZmk.get('A')?.keysyms[2]).toBe('dead_doubleacute')
+    expect(hostLayout(id)?.byZmk.get('Q')?.keysyms[3]).toBe('dead_acute')
+    const cache = await loadGithubHostCache(draftStorage.draftIdentityKey(editor.currentDraftIdentity()!))
+    expect(cache?.workingEncoded).toBe(editor._encodeLiveHostSnapshot())
+    expect(cache?.workingEncoded).not.toContain('user:github:')
+  })
+
   it.each([
     ['demo', true], ['clipboard', true], ['local', true], ['github', true],
     ['demo', false], ['clipboard', false], ['local', false], ['github', false]

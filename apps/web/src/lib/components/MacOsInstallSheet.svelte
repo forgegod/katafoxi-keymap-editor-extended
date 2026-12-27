@@ -54,7 +54,7 @@
       {/if}
     {:else}
       <p class="empty-exports" role="status">
-        No custom host layout yet. Copy a profile, import a .keylayout, or Alt+click a key to edit symbols.
+        No custom host layout yet. Copy a profile, import a .keylayout, or open OS Characters in the key editor to edit symbols.
       </p>
     {/each}
     <div class="dialog-foot"><Button onclick={onClose}>Close</Button></div>
