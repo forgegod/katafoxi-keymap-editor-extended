@@ -129,6 +129,63 @@ describe('publishKeymap', () => {
     expect(editor.isPublishDirty).toBe(false)
   })
 
+  it('publishes standalone central style + Raw HID telemetry and combined peripheral + central selections', async () => {
+    const keymap = km('A')
+    const keymapPath = 'config/a.keymap'
+    const displayConfig = { supported: true, driver: 'sharp_mip', confPath: 'config/a.conf' }
+    await editor.selectKeyboard({
+      source: 'github', github: { repository: 'owner/display', branch: 'main', headSha: 'old', keymapPath },
+      displayConfig, layout, keymap
+    })
+
+    const standalone = stageDisplayCombination(getSharpMipDisplayCatalog(), {
+      centralStyle: {
+        styleId: 'default',
+        explicit: true,
+        addonIds: ['raw_hid_telemetry'],
+        optionValues: { CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS: 'EN,DE' }
+      },
+      inverted: true
+    })
+    editor.stageDisplayConfig(standalone)
+    const write = vi.fn().mockResolvedValue({})
+    const reload = vi.fn().mockResolvedValue({
+      keymap, keymapPath, headSha: 'new-1', displayConfig: { ...displayConfig, confLines: standalone.lines }
+    })
+
+    await expect(publishKeymap(editor, { write, reload })).resolves.toBe(true)
+    expect(write).toHaveBeenCalledWith(keymap, {
+      confPath: displayConfig.confPath,
+      centralStyleId: 'default',
+      centralAddonIds: ['raw_hid_telemetry'],
+      centralAddonOptions: { layouts: 'EN,DE' },
+      inverted: true
+    })
+    expect(editor.stagedDisplayConfig).toBeNull()
+
+    const combined = stageDisplayCombination(getSharpMipDisplayCatalog(), {
+      peripheralPresetId: 'static_mountain',
+      centralStyle: {
+        styleId: 'compact',
+        explicit: true,
+        addonIds: ['raw_hid_telemetry'],
+        optionValues: {}
+      }
+    })
+    editor.stageDisplayConfig(combined)
+    write.mockClear()
+    reload.mockResolvedValueOnce({
+      keymap, keymapPath, headSha: 'new-2', displayConfig: { ...displayConfig, confLines: combined.lines }
+    })
+    await expect(publishKeymap(editor, { write, reload })).resolves.toBe(true)
+    expect(write).toHaveBeenCalledWith(keymap, {
+      confPath: displayConfig.confPath,
+      presetId: 'static_mountain',
+      centralStyleId: 'compact',
+      centralAddonIds: ['raw_hid_telemetry']
+    })
+  })
+
   it.each([
     { peripheralPresetId: 'slideshow_hammerbeam' },
     { centralPresetId: 'static_balloon' },

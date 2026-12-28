@@ -14,6 +14,7 @@ import {
   getSharpMipPreviewFrame,
   emitDisplayPresetKconfig,
   findIncompatibleCentralStyleForBongoCat,
+  getManagedCentralDisplayKconfigSymbols,
   getSharpMipDisplayCatalog,
   isCentralAddonAvailable,
   isCentralAddonCompatible,
@@ -480,6 +481,20 @@ describe('Sharp MiP central catalog', () => {
       })
     }
   )
+
+  it('lists managed central style, add-on, and option Kconfig symbols without presets', () => {
+    const managed = getManagedCentralDisplayKconfigSymbols(getSharpMipDisplayCatalog())
+    expect(managed).toContain('CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT')
+    expect(managed).toContain('CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT')
+    expect(managed).toContain('CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA')
+    expect(managed).toContain('CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND')
+    expect(managed).toContain('CONFIG_SHARP_MIP_CENTRAL_RAW_HID')
+    expect(managed).toContain('CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME')
+    expect(managed).toContain('CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS')
+    expect(managed).toContain('CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS')
+    expect(managed).not.toContain('CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT')
+    expect(managed).not.toContain('CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN')
+  })
 })
 
 describe('findIncompatibleCentralStyleForBongoCat', () => {

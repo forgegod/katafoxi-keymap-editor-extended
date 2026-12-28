@@ -635,4 +635,100 @@ describe('display-combinations web helpers', () => {
     expect(() => stageDisplayCombination(catalog, { peripheralPresetId: 'slideshow_hammerbeam' }))
       .toThrow(/unavailable/)
   })
+
+  it('seeds central add-ons and option values from existing .conf lines and staged state', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    const lines = [
+      'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y',
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME=n',
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS="EN,DE"',
+      'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY=y',
+      'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS=3500'
+    ]
+    const state = readDisplayKconfigState(catalog, lines)
+    const seeded = seedCentralStyleSelection(catalog, state.active, lines)
+    expect(seeded).toEqual({
+      styleId: 'compact',
+      explicit: false,
+      addonIds: ['raw_hid_telemetry', 'rgb_control_overlay'],
+      optionValues: {
+        CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME: false,
+        CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS: 'EN,DE',
+        CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS: 3500
+      }
+    })
+
+    const fromStaged = seedCentralStyleSelection(catalog, new Set(), [], {
+      styleId: 'default',
+      addonIds: ['raw_hid_telemetry'],
+      addonOptions: { time: false, layouts: 'DE,US' }
+    })
+    expect(fromStaged).toEqual({
+      styleId: 'default',
+      explicit: true,
+      addonIds: ['raw_hid_telemetry'],
+      optionValues: {
+        CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME: false,
+        CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS: 'DE,US'
+      }
+    })
+  })
+
+  it('stages central styles and Raw HID telemetry standalone or alongside a peripheral preset', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    const previousLines = [
+      'CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y',
+      'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+      'CONFIG_SHARP_MIP_CENTRAL_MODIFIERS=y'
+    ]
+    const standalone = stageDisplayCombination(catalog, {
+      centralStyle: {
+        styleId: 'default',
+        explicit: true,
+        addonIds: ['raw_hid_telemetry'],
+        optionValues: {
+          CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME: true,
+          CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS: 'EN,DE'
+        }
+      },
+      inverted: true,
+      previousLines
+    })
+    expect(standalone.centralPresetId).toBeNull()
+    expect(standalone.peripheralPresetId).toBeNull()
+    expect(standalone.centralStyle).toEqual({
+      styleId: 'default',
+      addonIds: ['raw_hid_telemetry'],
+      addonOptions: { time: true, layouts: 'EN,DE' }
+    })
+    expect(standalone.lines).toContain('CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y')
+    expect(standalone.lines).toContain('CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y')
+    expect(standalone.lines).toContain('CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS="EN,DE"')
+    expect(standalone.lines).toContain('CONFIG_SHARP_MIP_WIDGET_INVERTED=y')
+    expect(standalone.diffLines).toContainEqual({
+      kind: 'remove',
+      text: 'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y'
+    })
+    expect(standalone.diffLines).toContainEqual({
+      kind: 'remove',
+      text: 'CONFIG_SHARP_MIP_CENTRAL_MODIFIERS=y'
+    })
+
+    const combined = stageDisplayCombination(catalog, {
+      peripheralPresetId: 'static_mountain',
+      centralStyle: {
+        styleId: 'compact',
+        explicit: true,
+        addonIds: ['raw_hid_telemetry'],
+        optionValues: {}
+      },
+      previousLines
+    })
+    expect(combined.peripheralPresetId).toBe('static_mountain')
+    expect(combined.centralStyle).toEqual({ styleId: 'compact', addonIds: ['raw_hid_telemetry'] })
+    expect(combined.lines).toContain('CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y')
+    expect(combined.lines).toContain('CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y')
+    expect(combined.lines).toContain('CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y')
+  })
 })

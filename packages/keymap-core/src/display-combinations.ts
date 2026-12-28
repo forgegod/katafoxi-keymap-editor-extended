@@ -96,12 +96,14 @@ export interface DisplayCatalogKconfig {
   rotate180Symbol?: string
 }
 
+export type CentralOptionValue = boolean | number | string
+
 export interface CentralAddonSubOption {
   id: string
   label: string
   kconfigSymbol: string
   type: 'bool' | 'int' | 'string'
-  default: boolean | number | string
+  default: CentralOptionValue
 }
 
 export interface CentralStyleOption extends CentralAddonSubOption {
@@ -187,9 +189,30 @@ export interface EmitDisplayPresetKconfigOptions {
 
 export interface DisplayConfigPatch extends EmitDisplayPresetKconfigOptions {
   confPath: string
-  presetId: string
+  presetId?: string
   /** Optional central preset when presetId selects the peripheral role. */
   centralPresetId?: string
+  /** Optional central status screen style ID (from catalog.centralStyles). */
+  centralStyleId?: string
+  /** Optional enabled central add-on IDs compatible with centralStyleId. */
+  centralAddonIds?: string[]
+  /** Optional central style option overrides keyed by option.id. */
+  centralStyleOptions?: Record<string, CentralOptionValue>
+  /** Optional central add-on sub-option overrides keyed by option.id. */
+  centralAddonOptions?: Record<string, CentralOptionValue>
+}
+
+export function getManagedCentralDisplayKconfigSymbols(catalog: DisplayCatalog): string[] {
+  const symbols = new Set<string>()
+  for (const style of catalog.centralStyles ?? []) {
+    symbols.add(style.kconfigSymbol)
+    for (const option of style.options) symbols.add(option.kconfigSymbol)
+  }
+  for (const addon of catalog.centralAddons ?? []) {
+    symbols.add(addon.kconfigSymbol)
+    for (const option of addon.subOptions) symbols.add(option.kconfigSymbol)
+  }
+  return [...symbols].sort(codeUnitSort)
 }
 
 let sharpMipCatalog: DisplayCatalog | undefined

@@ -1,9 +1,11 @@
 import {
   BONGO_CAT_STYLE_REQUIREMENT,
   cloneParsedKeymap,
+  emitCentralStyleKconfig,
   encodeHostKeymapSnapshot,
   findIncompatibleCentralStyleForBongoCat,
   getSharpMipDisplayCatalog,
+  isCentralStyleAvailable,
   isDisplayPresetAvailable,
   SHARP_MIP_BONGO_CAT_PRESET_ID,
   type DisplayConfigPatch,
@@ -77,9 +79,9 @@ export async function publishKeymap(
     let patch: DisplayConfigPatch | undefined
     if (staged) {
       const report = editor.displayConfig
-      const { centralPresetId, peripheralPresetId, options } = staged
+      const { centralPresetId, peripheralPresetId, centralStyle, options } = staged
       const presetId = peripheralPresetId ?? centralPresetId
-      if (sourceAtStart !== 'github' || !report?.supported || !report.confPath || !presetId) {
+      if (sourceAtStart !== 'github' || !report?.supported || !report.confPath || (!presetId && !centralStyle)) {
         throw new Error('Cannot publish this staged display configuration.')
       }
 
@@ -90,16 +92,39 @@ export async function publishKeymap(
       ))) {
         throw new Error('Cannot publish an unavailable display preset.')
       }
-      if (centralPresetId === SHARP_MIP_BONGO_CAT_PRESET_ID &&
-          findIncompatibleCentralStyleForBongoCat(catalog, report.confLines ?? [])) {
-        editor.applySaveFailure({ errors: [BONGO_CAT_STYLE_REQUIREMENT] })
-        return false
+      if (centralStyle) {
+        const style = catalog.centralStyles?.find(entry => entry.id === centralStyle.styleId)
+        if (!style || !isCentralStyleAvailable(style)) {
+          throw new Error('Cannot publish an unavailable central display style.')
+        }
+        emitCentralStyleKconfig(style, {
+          addonIds: centralStyle.addonIds,
+          styleOptions: centralStyle.styleOptions,
+          addonOptions: centralStyle.addonOptions,
+          inverted: !presetId ? options.inverted : undefined,
+          rotate180: !presetId ? options.rotate180 : undefined
+        })
+      }
+      if (centralPresetId === SHARP_MIP_BONGO_CAT_PRESET_ID) {
+        const effectiveConf = centralStyle
+          ? [`${catalog.centralStyles?.find(entry => entry.id === centralStyle.styleId)?.kconfigSymbol ?? ''}=y`]
+          : (report.confLines ?? [])
+        if (findIncompatibleCentralStyleForBongoCat(catalog, effectiveConf)) {
+          editor.applySaveFailure({ errors: [BONGO_CAT_STYLE_REQUIREMENT] })
+          return false
+        }
       }
 
       patch = {
         confPath: report.confPath,
-        presetId,
+        ...(presetId ? { presetId } : {}),
         ...(peripheralPresetId && centralPresetId ? { centralPresetId } : {}),
+        ...(centralStyle ? {
+          centralStyleId: centralStyle.styleId,
+          ...(centralStyle.addonIds.length > 0 ? { centralAddonIds: centralStyle.addonIds } : {}),
+          ...(centralStyle.styleOptions ? { centralStyleOptions: centralStyle.styleOptions } : {}),
+          ...(centralStyle.addonOptions ? { centralAddonOptions: centralStyle.addonOptions } : {})
+        } : {}),
         ...options
       }
     }

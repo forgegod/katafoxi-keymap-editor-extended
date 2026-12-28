@@ -6,6 +6,7 @@ import {
   emitCentralStyleKconfig,
   emitDisplayPresetKconfig,
   getCentralStylePreviewTransform,
+  getManagedCentralDisplayKconfigSymbols,
   isCentralAddonAvailable,
   isCentralAddonCompatible,
   isCentralStyleAvailable,
@@ -16,6 +17,7 @@ import {
   MAX_DISPLAY_DURATION_MS,
   MIN_DISPLAY_DURATION_MS,
   type CentralAddon,
+  type CentralOptionValue,
   type CentralStyle,
   type CentralStyleOption,
   type DeclaredDisplayState,
@@ -106,13 +108,19 @@ export interface DisplayKconfigDiffLine {
 export interface DisplaySelectionInput {
   centralPresetId?: string | null
   peripheralPresetId?: string | null
+  centralStyle?: CentralStyleSelection | null
   inverted?: boolean
   rotate180?: boolean
   durationMs?: number
   previousLines?: readonly string[]
 }
 
-type CentralOptionValue = CentralStyleOption['default']
+export interface StagedCentralStyleConfig {
+  styleId: string
+  addonIds: string[]
+  styleOptions?: Record<string, CentralOptionValue>
+  addonOptions?: Record<string, CentralOptionValue>
+}
 
 export interface CentralStyleSelection {
   styleId: string
@@ -128,14 +136,112 @@ export const DEFAULT_CENTRAL_STYLE_SELECTION: CentralStyleSelection = {
   optionValues: {}
 }
 
+function parseKconfigOptionValue(
+  raw: string,
+  option: CentralStyleOption
+): CentralOptionValue | undefined {
+  const value = raw.trim()
+  if (option.type === 'bool') {
+    if (value === 'y') return true
+    if (value === 'n') return false
+    return undefined
+  }
+  if (option.type === 'int') {
+    if (!/^-?\d+$/.test(value)) return undefined
+    const parsed = Number(value)
+    if (!Number.isSafeInteger(parsed)) return undefined
+    if (option.min !== undefined && parsed < option.min) return undefined
+    if (option.max !== undefined && parsed > option.max) return undefined
+    return parsed
+  }
+  const match = /^"((?:[^"\\\r\n]|\\[^\r\n])*)"$/.exec(value)
+  if (!match) return undefined
+  const unescaped = match[1].replace(/\\([\\"])/g, '$1')
+  return /[\r\n]/.test(unescaped) ? undefined : unescaped
+}
+
+function readKconfigAssignments(lines: readonly string[]): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const raw of lines) {
+    const trimmed = raw.trim()
+    const notSet = /^#\s*(CONFIG_[A-Z0-9_]+)\s+is not set$/.exec(trimmed)
+    if (notSet) {
+      map.set(notSet[1], 'n')
+      continue
+    }
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const eq = trimmed.indexOf('=')
+    if (eq === -1) continue
+    const key = trimmed.slice(0, eq).trim()
+    let rest = trimmed.slice(eq + 1).trim()
+    if (rest.startsWith('"')) {
+      const quoted = /^("(?:[^"\\\r\n]|\\[^\r\n])*")(?:\s*#.*)?$/.exec(rest)
+      if (!quoted) continue
+      rest = quoted[1]
+    } else {
+      rest = rest.split('#')[0].trim()
+    }
+    map.set(key, rest)
+  }
+  return map
+}
+
 export function seedCentralStyleSelection(
   catalog: DisplayCatalog | null,
-  activeSymbols: ReadonlySet<string>
+  activeSymbols: ReadonlySet<string>,
+  kconfigLines: readonly string[] = [],
+  stagedCentral?: StagedCentralStyleConfig | null
 ): CentralStyleSelection {
-  const style = catalog?.centralStyles?.find(entry =>
-    activeSymbols.has(entry.kconfigSymbol) && isCentralStyleAvailable(entry)
-  )
-  return style ? { ...DEFAULT_CENTRAL_STYLE_SELECTION, styleId: style.id } : DEFAULT_CENTRAL_STYLE_SELECTION
+  if (!catalog) return DEFAULT_CENTRAL_STYLE_SELECTION
+  if (stagedCentral) {
+    const style = catalog.centralStyles?.find(
+      entry => entry.id === stagedCentral.styleId && isCentralStyleAvailable(entry)
+    )
+    if (style) {
+      const addons = availableCentralAddons(catalog, style)
+        .filter(addon => stagedCentral.addonIds.includes(addon.id))
+      const optionValues: Record<string, CentralOptionValue> = {}
+      for (const option of style.options) {
+        const val = stagedCentral.styleOptions?.[option.id]
+        if (val !== undefined) optionValues[option.kconfigSymbol] = val
+      }
+      for (const addon of addons) {
+        for (const option of addon.subOptions) {
+          const val = stagedCentral.addonOptions?.[option.id]
+          if (val !== undefined) optionValues[option.kconfigSymbol] = val
+        }
+      }
+      return {
+        styleId: style.id,
+        explicit: true,
+        addonIds: addons.map(addon => addon.id),
+        optionValues
+      }
+    }
+  }
+
+  const style =
+    catalog.centralStyles?.find(entry => activeSymbols.has(entry.kconfigSymbol) && isCentralStyleAvailable(entry)) ??
+    catalog.centralStyles?.find(entry => entry.id === 'default' && isCentralStyleAvailable(entry))
+  if (!style) return DEFAULT_CENTRAL_STYLE_SELECTION
+
+  const addons = availableCentralAddons(catalog, style)
+    .filter(addon => activeSymbols.has(addon.kconfigSymbol))
+  const assignments = readKconfigAssignments(kconfigLines)
+  const optionValues: Record<string, CentralOptionValue> = {}
+  for (const option of [...style.options, ...addons.flatMap(addon => addon.subOptions)]) {
+    const raw = assignments.get(option.kconfigSymbol)
+    if (raw === undefined) continue
+    const parsed = parseKconfigOptionValue(raw, option)
+    if (parsed !== undefined) optionValues[option.kconfigSymbol] = parsed
+  }
+
+  return {
+    styleId: style.id,
+    explicit: false,
+    addonIds: addons.map(addon => addon.id),
+    optionValues
+  }
 }
 
 export function centralStyleAvailability(style: CentralStyle) {
@@ -312,6 +418,7 @@ export interface StagedDisplayConfig {
   options: EmitDisplayPresetKconfigOptions
   centralPresetId: string | null
   peripheralPresetId: string | null
+  centralStyle?: StagedCentralStyleConfig
   inverted: boolean
   rotate180: boolean
   durationMs: number | null
@@ -552,13 +659,49 @@ export function stageDisplayCombination(
     selectedPresets.push(peripheralPreset)
   }
 
-  if (selectedPresets.length === 0) {
+  const explicitCentralStyle = selection.centralStyle?.explicit ? selection.centralStyle : null
+  if (selectedPresets.length === 0 && !explicitCentralStyle) {
     throw new Error('Select at least one display preset to stage.')
+  }
+
+  let resolvedCentralStyle: CentralStyle | undefined
+  let stagedCentralStyle: StagedCentralStyleConfig | undefined
+  let resolvedCentralStyleOptions: Record<string, CentralOptionValue> | undefined
+  let resolvedCentralAddonOptions: Record<string, CentralOptionValue> | undefined
+  if (explicitCentralStyle) {
+    resolvedCentralStyle = resolveCentralStyle(catalog, explicitCentralStyle)
+    if (!resolvedCentralStyle) {
+      throw new Error('The selected central style is unavailable.')
+    }
+    const addons = availableCentralAddons(catalog, resolvedCentralStyle)
+      .filter(addon => explicitCentralStyle.addonIds.includes(addon.id))
+    if (explicitCentralStyle.addonIds.some(id => !addons.some(addon => addon.id === id))) {
+      throw new Error('A selected central add-on is unavailable or incompatible.')
+    }
+    function pickOverrides(definitions: readonly CentralStyleOption[]): Record<string, CentralOptionValue> {
+      return Object.fromEntries(definitions.flatMap(option => {
+        const value = explicitCentralStyle!.optionValues[option.kconfigSymbol]
+        return value === undefined ? [] : [[option.id, value]]
+      }))
+    }
+    resolvedCentralStyleOptions = pickOverrides(resolvedCentralStyle.options)
+    resolvedCentralAddonOptions = pickOverrides(addons.flatMap(addon => addon.subOptions))
+    stagedCentralStyle = {
+      styleId: resolvedCentralStyle.id,
+      addonIds: addons.map(addon => addon.id),
+      ...(Object.keys(resolvedCentralStyleOptions).length > 0
+        ? { styleOptions: resolvedCentralStyleOptions }
+        : {}),
+      ...(Object.keys(resolvedCentralAddonOptions).length > 0
+        ? { addonOptions: resolvedCentralAddonOptions }
+        : {})
+    }
   }
 
   const supportsRotate180 = catalog.capability.rotation_supported.includes(180)
   const rotate180 = supportsRotate180 && Boolean(selection.rotate180)
-  const anySupportsInvert = selectedPresets.some(p => p.supportsInvert)
+  const anySupportsInvert =
+    selectedPresets.some(p => p.supportsInvert) || Boolean(resolvedCentralStyle?.supportsInvert)
   const inverted = anySupportsInvert && Boolean(selection.inverted)
   const anySupportsDuration = selectedPresets.some(p => presetSupportsDuration(p))
   const validDuration =
@@ -590,6 +733,21 @@ export function stageDisplayCombination(
     }
   }
 
+  if (resolvedCentralStyle && stagedCentralStyle) {
+    const emitted = emitCentralStyleKconfig(resolvedCentralStyle, {
+      addonIds: stagedCentralStyle.addonIds,
+      styleOptions: resolvedCentralStyleOptions,
+      addonOptions: resolvedCentralAddonOptions,
+      inverted: resolvedCentralStyle.supportsInvert && selection.inverted !== undefined ? inverted : undefined,
+      rotate180: resolvedCentralStyle.supportsRotate180 && supportsRotate180 && selection.rotate180 !== undefined
+        ? rotate180
+        : undefined
+    })
+    for (const line of emitted) {
+      merged.set(kconfigKey(line), line)
+    }
+  }
+
   const lines = [...merged.entries()]
     .sort(([a], [b]) => codeUnitSort(a, b))
     .map(([, line]) => line)
@@ -602,6 +760,11 @@ export function stageDisplayCombination(
   const removableSymbols = new Set<string>()
   for (const preset of catalog.presets) {
     if (changedRoles.has(preset.role)) removableSymbols.add(preset.kconfigSymbol)
+  }
+  if (resolvedCentralStyle) {
+    for (const symbol of getManagedCentralDisplayKconfigSymbols(catalog)) {
+      removableSymbols.add(symbol)
+    }
   }
   for (const raw of selection.previousLines ?? []) {
     const trimmed = raw.trim()
@@ -622,7 +785,9 @@ export function stageDisplayCombination(
     durationMsSymbol: durSym,
     removableSymbols
   })
-  const reflashRequired = selectedPresets.some(p => p.reflashRequired)
+  const reflashRequired =
+    selectedPresets.some(p => p.reflashRequired) ||
+    Boolean(resolvedCentralStyle && (resolvedCentralStyle.reflashRequired || (stagedCentralStyle?.addonIds.length ?? 0) > 0))
 
   return {
     options: {
@@ -632,6 +797,7 @@ export function stageDisplayCombination(
     },
     centralPresetId: centralPreset?.id ?? null,
     peripheralPresetId: peripheralPreset?.id ?? null,
+    ...(stagedCentralStyle ? { centralStyle: stagedCentralStyle } : {}),
     inverted,
     rotate180,
     durationMs: validDuration,

@@ -163,6 +163,42 @@ describe('validateDisplayPatch', () => {
       expect(() => validateDisplayPatch({ ...patch, ...invalid })).toThrow(/Unavailable central display preset/)
     }
   })
+
+  it('accepts standalone central style + Raw HID add-on patches and rejects invalid or incompatible combinations', () => {
+    const rawHidPatch = {
+      confPath: 'config/device.conf',
+      centralStyleId: 'compact',
+      centralAddonIds: ['raw_hid_telemetry', 'modifiers'],
+      centralAddonOptions: { time: true, volume: false, layout: true, layouts: 'DE,US' },
+      inverted: true,
+      rotate180: true
+    }
+    expect(validateDisplayPatch(rawHidPatch)).toEqual(rawHidPatch)
+
+    const combinedPatch = {
+      confPath: 'config/device.conf',
+      presetId: 'static_mountain',
+      centralStyleId: 'default',
+      centralAddonIds: ['raw_hid_telemetry']
+    }
+    expect(validateDisplayPatch(combinedPatch)).toEqual(combinedPatch)
+
+    expect(() => validateDisplayPatch({ confPath: 'config/device.conf' })).toThrow(/Invalid display config/)
+    expect(() => validateDisplayPatch({ confPath: 'config/device.conf', centralAddonIds: ['raw_hid_telemetry'] })).toThrow(/Invalid display config/)
+    expect(() => validateDisplayPatch({ confPath: 'config/device.conf', centralStyleId: 'default', durationMs: 1200 })).toThrow(/Invalid display config/)
+    expect(() => validateDisplayPatch({ confPath: 'config/device.conf', centralStyleId: 'gem' })).toThrow(/Unavailable central display style/)
+    expect(() => validateDisplayPatch({
+      confPath: 'config/device.conf',
+      centralStyleId: 'strata',
+      centralAddonIds: ['raw_hid_telemetry']
+    })).toThrow(/Invalid central display options/)
+    expect(() => validateDisplayPatch({
+      confPath: 'config/device.conf',
+      centralStyleId: 'default',
+      centralAddonIds: ['raw_hid_telemetry'],
+      centralAddonOptions: { layouts: 'EN\nCONFIG_BAD=y' }
+    })).toThrow(/Invalid central display options/)
+  })
 })
 
 describe('detectDisplayCapabilityState', () => {
@@ -512,6 +548,43 @@ describe('applyKconfigDisplayPatch', () => {
       ).content
     ).toBe(
       '# CONFIG_SHARP_MIP_DISPLAY_PRESET_OLD=y\nCONFIG_SHARP_MIP_CENTRAL_KEEP=y\nCONFIG_SHARP_MIP_DISPLAY_PRESET_NEW=y\n'
+    )
+
+    expect(
+      applyKconfigDisplayPatch(
+        [
+          '# keep',
+          'CONFIG_OTHER=y',
+          'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+          'CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y',
+          'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS="EN,DE"',
+          ''
+        ].join('\r\n'),
+        {
+          setAssignments: {
+            CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA: 'y',
+            CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND: 'n'
+          },
+          managedSymbols: [
+            'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT',
+            'CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA',
+            'CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND',
+            'CONFIG_SHARP_MIP_CENTRAL_RAW_HID',
+            'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS'
+          ]
+        }
+      ).content
+    ).toBe(
+      [
+        '# keep',
+        'CONFIG_OTHER=y',
+        '# CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+        '# CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y',
+        '# CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS="EN,DE"',
+        'CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=y',
+        'CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND=n',
+        ''
+      ].join('\r\n')
     )
     expect(
       detectDisplayCapabilityState({
