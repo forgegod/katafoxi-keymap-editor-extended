@@ -931,10 +931,16 @@
 
   .key-editor-main .firmware-panel:not([hidden]) {
     display: flex;
-    flex: 1 1 auto;
-    min-height: 0;
+    flex-grow: 1;
     flex-direction: column;
     gap: 8px;
+  }
+
+  /* Only the value grid scrolls independently. Otherwise keep the full form
+     height so the main scroll area includes its bottom padding. */
+  .firmware-panel:has(> .key-editor-values) {
+    flex-shrink: 1;
+    min-height: 0;
   }
 
   .key-editor-tabs code,

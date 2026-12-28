@@ -447,3 +447,19 @@ for (const theme of ['light', 'dark'] as const) {
     })
   }
 }
+
+for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
+  test(`Keycode grid still scrolls after leaving Unicode at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    const dialog = await editUnicode(page)
+    await dialog.getByRole('button', { name: '&kp', exact: true }).click()
+    const grid = dialog.locator('.key-editor-values')
+    const last = grid.getByRole('button').last()
+    await last.scrollIntoViewIfNeeded()
+    await expect(grid).toHaveCSS('overflow-y', 'auto')
+    expect(await grid.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+    await expect(last).toBeInViewport({ ratio: 1 })
+    await expect(dialog.locator('.modal-content')).toBeInViewport({ ratio: 1 })
+    await expect(dialog.locator('.key-editor-footer')).toBeInViewport({ ratio: 1 })
+  })
+}
