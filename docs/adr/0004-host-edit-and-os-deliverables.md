@@ -21,10 +21,24 @@ ZMK already has a visible chrome pipeline (Source → draft → Write files / Gi
 
 ### Chrome and export amendment (2026-12-27)
 
-1. **ZMK** lane: Source, then draft status (**Draft**, or a dot whose tooltip is **Up to date with repo** / **disk**), undo/redo, then Write files / Commit and **Latest** in that same cluster. Spare width stays after that cluster, before the Host divider. **Discard draft** sits beside **Draft** and restores the last loaded keymap. On GitHub, **Latest** is the branch’s Actions firmware build: neutral until a firmware artifact can be downloaded, then filled, with no commit hash in the label. A successful run with a firmware artifact downloads the zip through the API; the browser never sees the installation token. Any other finished state opens the Actions page. An unpublished binding washes that layer’s row until publish. The OS Characters panel’s first line is `Was …`, and the ZMK / Windows / Linux identifiers stay on the next line. Layer add, rename, and remove stay **Draft** without a per-key mark. Undo only walks the in-memory stack.
+1. The top bar groups source, publication status, recovery and discard controls, undo/redo and the source’s write action. On GitHub, **Latest** is the branch’s Actions firmware build: neutral until a firmware artifact can be downloaded, then filled, with no commit hash in the label. A successful run with a firmware artifact downloads the zip through the API; the browser never sees the installation token. Any other finished state opens the Actions page. An unpublished binding washes that layer’s row until publish. The OS Characters panel’s first line is `Was …`, and the ZMK / Windows / Linux identifiers stay on the next line. Adding, renaming or removing a layer changes the firmware draft without a per-key mark. Undo only walks the in-memory stack.
 2. **Host** owns language visibility, profiles, modifier levels, **+ Lang**, **Differences**, **Stack** and **Pairs**. English remains column zero even with its eye off. At three or more languages, Stack can show every language on L0 and mute the higher layer pills. Differences names the compared keycap pair on the keyboard stage. On narrow screens the explanation expands there.
 3. **Layer** owns firmware visibility, Colors and the two-column **Manage layers & rules** drawer. The Layer table contains no host sample. Colors applies to the pills, keycaps, table rows, KeyEditor tabs and encoder rows. **View** contains Scheme and Combos.
-4. **Host → Export** is the single install entry point. Select a profile in its language menu first. The Linux, Windows and macOS buttons open their respective sheets and remain available for reinstall. Each gets the same green wash only while `isHostDirty` is true. GitHub compares the host snapshot independently through `isHostRepoDirty` for publication and **Discard host changes**. Profile menus retain import and profile management. The Linux-only download action is retired.
+4. **Host → Export** is the single install entry point. Select a profile in its language menu first. The Linux, Windows and macOS buttons open their respective sheets and remain available for reinstall. Each gets the same green wash only while `isHostDirty` is true. GitHub compares the host snapshot independently through `isHostRepoDirty` for publication. Profile menus retain import and profile management. The Linux-only download action is retired.
+
+### Unified discard and recovery amendment (`946863b`)
+
+The top-bar **Discard changes** control replaced **Discard draft** and the
+separate **Discard host changes** button in Host. Its confirmation lists any
+unpublished firmware, stored firmware draft and GitHub host changes at risk.
+Pending firmware recovery also offers **Restore draft**. On GitHub the same
+confirmation covers browser-local host edits when the server omits host writes
+([ADR 0005](0005-host-keymap-github-snapshot.md)).
+
+Outside GitHub, browser-only host edits survive firmware discard. Filesystem
+**Save .keymap** writes only firmware. Discard leaves disk files untouched,
+and neither restore nor discard resolves a pending save attempt. Use
+**Reconcile save** to check the file.
 
 ### OS deliverables
 

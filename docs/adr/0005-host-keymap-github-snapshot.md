@@ -72,24 +72,24 @@ must not be hand-edited as the round-trip path.
 
 ### Commit
 
-- The SPA builds the current snapshot **and** current host deliverable files from
-  the live legend + registered layouts and sends both with the keyboard-files
-  POST body.
+- When host writes are enabled, the SPA builds the snapshot and deliverables
+  from the live legend and registered layouts and sends both with the
+  keyboard-files POST body.
 - Every Commit that includes a snapshot writes/updates `host_keymap/snapshot.json`
   and the matching `linux/`, `macos/` and `windows/` deliverables in the same git tree as
   the ZMK files.
-- Commit is enabled when the ZMK draft is dirty **or** the live host snapshot
-  differs from the last loaded/committed repo baseline (`isHostRepoDirty`).
-- Default Commit always closes out dirty host together with ZMK when both (or
-  only host) need publishing. There is no “firmware only” checkbox in this ADR.
+- Once recovery is resolved and draft controls are idle, unpublished firmware
+  or a publishable host difference (`isHostRepoDirty`) enables Commit. Commit
+  includes both when both need publishing. The server decides whether remote
+  host state permits host writes.
 
 ### Load
 
 - `GET` keyboard-files returns `hostSnapshot` when the file exists and parses;
   otherwise `hostSnapshot: null` (missing file is normal for older repos).
-- When `hostSnapshot` is present, it **wins** over IndexedDB for that
-  repo/branch/keyboard: register layouts, set the legend view, mirror into
-  IndexedDB as cache.
+- On a clean load with a compatible snapshot, register its layouts, set the
+  legend view and mirror it into IndexedDB. Pending recovery for the same
+  selected file takes precedence as described in the CHG-004 amendment.
 - When absent, keep today’s IndexedDB restore for that identity.
 - IndexedDB remains draft/offline cache and the SoT for Demo / non-GitHub
   sources. After a successful GitHub Commit or Load-with-snapshot, the repo is
@@ -99,8 +99,10 @@ must not be hand-edited as the round-trip path.
 
 | Signal | Meaning |
 |--------|---------|
-| ZMK **Draft** / Commit ready | Unpublished ZMK **and/or** host snapshot vs repo baseline |
-| Host **Changed** / **Saved** / **Ready** | OS install lane only ([ADR 0004](0004-host-edit-and-os-deliverables.md)); not git dirty |
+| **Changed** / **Host changed** | Unpublished firmware or a publishable host-only change |
+| **Recovery** | A stored firmware draft awaits a decision |
+| **Browser-local** | Host work cannot be committed under omission. Pending firmware recovery takes display priority. |
+| Host **Custom (export for OS)** / **Changed** / **Ready** | OS delivery status, independent of GitHub publication ([ADR 0004](0004-host-edit-and-os-deliverables.md)) |
 
 ### Assemblies
 
@@ -114,13 +116,9 @@ origin so Option labels survive even when the source table is absent.
 ## CHG-004 amendment — owned snapshots and safe omission
 
 This amendment records the operator-approved persistence/recovery boundary for
-CHG-004; the original acceptance date remains unchanged. The selected-file picker
-and destructive recovery UI are implemented. [CAP-002](../product/capabilities/CAP-002-keymap-sources-and-persistence.md)
-and [CAP-003](../product/capabilities/CAP-003-host-layouts-and-legends.md) state
-their current behavior; [CHG-004](../changes/active/CHG-004-select-keymap-file-within-repository.md)
-keeps concise completed-phase evidence. The following rules supersede shared-path/
-invalid-load defaults above for selected GitHub files, not for Demo, Clipboard or
-Local.
+CHG-004. The original acceptance date remains unchanged. The following rules
+supersede the shared path and load defaults above for selected GitHub files.
+Demo, Clipboard and Local keep their existing behavior.
 
 - Ownership mode follows ADR 0002. Legacy mode retains `host_keymap/`. Scoped
   mode owns only `host_keymap/keymaps/<full-keymap-filename>/`, containing
@@ -153,20 +151,37 @@ Local.
   verified baseline permits standard English fallback; a completed explicit reset
   takes precedence over historical baselines. Identity-owned host tables must
   not overwrite other identities or global profiles.
-- The implemented recovery UI keeps omitted-write host edits usable but explicitly
-  browser-local and unpublishable. Same-keymap Reload is not discard. Confirmed
-  `Discard local host edits` atomically resets only the named identity's host
-  working/recovery records to standard English, preserving firmware and remote
-  files. Cancellation/failure preserves recovery. This action is required before
-  transitions only when omitted writes coexist with local host work, not for clean
-  sessions or after compatible publication. Firmware protection is independent.
-  CAP-002/CAP-003 and CHG-004 provide the bounded behavior and evidence; they are
-  not full transaction/transition oracles.
+- Under omission, the editor labels local host edits as browser-local and
+  unpublishable. Same-file Reload preserves them. They block switching until
+  discarded. Clean sessions and successful publication need no host reset.
 - A deliberate Create-branch carry validates the same selected file and copied
   baseline. Under omission with no host work it carries firmware only, not source
   host recovery or historical host origin. Ordinary branch selection never
-  migrates drafts. GitHub keep-on-decline recovery does not change non-GitHub
-  decline-discards-firmware behavior.
+  migrates drafts.
+
+### Unified discard and recovery amendment (`946863b`)
+
+The top-bar **Discard changes** control replaced the separate Host-lane
+**Discard local host edits** action. For a selected file, one confirmation
+names the repository, branch and path and lists the affected firmware draft,
+pending firmware recovery and host work. **Restore draft** is available for
+pending firmware recovery. Cancelling discard keeps all work.
+
+When a user declines to restore a draft on reload, GitHub and Filesystem
+keep recovery pending, while other sources discard the stored draft.
+
+Confirmed discard handles any firmware changes first, restoring the loaded
+baseline and removing pending firmware drafts. If the firmware reset fails,
+the editor stops before changing host state. Publishable host changes revert
+to the repository baseline, or system English if none exists.
+
+Under omission, one host database transaction resets only the selected
+identity’s working view and recovery to system English and clears its private
+layouts and remembered assemblies.
+It retains the verified repository baseline, other identities and global profiles.
+If the host reset fails after firmware discard, the editor reports that firmware
+was discarded and host changes were kept. The reset affects only browser state.
+The server still omits all host writes when the remote snapshot is unsafe.
 
 ## Consequences
 
