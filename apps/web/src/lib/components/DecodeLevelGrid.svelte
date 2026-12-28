@@ -218,8 +218,9 @@
   .slot-cell .slot {
     flex: 1;
     min-height: 36px;
+    overflow: hidden;
     padding: 2px;
-    font: var(--font-lg) var(--glyph-font);
+    font: var(--font-lg)/1.2 var(--glyph-font);
   }
   .slot[aria-pressed=true] {
     box-shadow: inset 0 0 0 2px var(--accent);

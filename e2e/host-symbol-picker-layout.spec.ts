@@ -40,6 +40,10 @@ async function expectNoOverflow(dialog: Locator) {
   }
 }
 
+async function height(locator: Locator) {
+  return locator.evaluate(el => el.getBoundingClientRect().height)
+}
+
 test('the inline picker stays inside KeyEditor and uses ordinary Tab navigation at 360px', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 })
   const { dialog, host, os, catalog } = await openOsCharacters(page)
@@ -60,6 +64,60 @@ test('the inline picker stays inside KeyEditor and uses ordinary Tab navigation 
 
 for (const theme of ['light', 'dark']) {
   for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
+    test(`tall math symbols stay contained in ${theme} at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await page.addInitScript(scheme => localStorage.setItem('color-scheme-preference', scheme), theme)
+      const { dialog, catalog } = await openOsCharacters(page)
+      await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
+      const chrome = catalog.locator('.picker-chrome')
+      const preview = chrome.locator('bdi')
+      const slot = dialog.locator('.slot[aria-pressed=true]')
+      const paren = catalog.getByRole('button', { name: '⎛ topleftparens', exact: true })
+      const brace = catalog.getByRole('button', { name: '⎨ leftmiddlecurlybrace', exact: true })
+      await page.evaluate(() => document.fonts.ready)
+      const tileHeight = await height(catalog.getByRole('button', { name: '! exclam', exact: true }))
+      const restingHeight = await height(chrome)
+      const slotHeight = await height(slot)
+      expect(restingHeight).toBe(40)
+
+      // Simulate oversized fallback font metrics even on hosts with compact math glyphs.
+      await page.addStyleTag({ content: `
+        .catalog .glyph[aria-label$=" topleftparens"],
+        .catalog .glyph[aria-label$=" leftmiddlecurlybrace"],
+        .picker-chrome bdi, .slot[data-keysym="topleftparens"] bdi { font-size-adjust: 1; }
+      ` })
+      for (const tile of [paren, brace]) {
+        const size = await tile.evaluate(el => {
+          const { width, height } = el.getBoundingClientRect()
+          return { width, height }
+        })
+        expect(size.width).toBeGreaterThanOrEqual(24)
+        expect(size.height).toBeGreaterThanOrEqual(24)
+        expect(Math.abs(size.height - tileHeight)).toBeLessThanOrEqual(1)
+        await expect(tile).toHaveCSS('overflow', /^(hidden|clip)$/)
+
+        await tile.evaluate(el => el.scrollIntoView({ block: 'center' }))
+        await tile.hover()
+        await expect(preview).toHaveText(await tile.innerText())
+        await expect(preview).toHaveCSS('overflow', /^(hidden|clip)$/)
+        expect(await height(preview)).toBeLessThanOrEqual(restingHeight)
+        expect(Math.abs(await height(chrome) - restingHeight)).toBeLessThanOrEqual(1)
+        await expectNoOverflow(dialog)
+      }
+
+      await page.mouse.move(0, 0)
+      await expect(preview).toHaveCount(0)
+      await paren.focus()
+      await expect(preview).toHaveText('⎛')
+      expect(Math.abs(await height(chrome) - restingHeight)).toBeLessThanOrEqual(1)
+      await paren.press('Enter')
+      await expect(slot).toHaveAttribute('data-keysym', 'topleftparens')
+      await expect(slot).toBeFocused()
+      await expect(slot).toHaveCSS('overflow', /^(hidden|clip)$/)
+      expect(Math.abs(await height(slot) - slotHeight)).toBeLessThanOrEqual(1)
+      await expectNoOverflow(dialog)
+    })
+
     test(`the catalog header covers scrolled glyphs in ${theme} at ${viewport.width}x${viewport.height}`, async ({ page }) => {
       await page.setViewportSize(viewport)
       await page.addInitScript(scheme => localStorage.setItem('color-scheme-preference', scheme), theme)

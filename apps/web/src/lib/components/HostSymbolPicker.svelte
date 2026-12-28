@@ -72,6 +72,7 @@
   /* Leave room for focus rings while the sticky surface spans the full scrollport. */
   .host-symbol-picker { padding: 0 4px 4px; }
   .picker-chrome {
+    --preview-height: 40px;
     position: sticky;
     top: 0;
     z-index: 1;
@@ -80,16 +81,22 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 40px;
+    min-height: var(--preview-height);
     background: var(--paper);
   }
   .picker-chrome span {
     display: flex;
     align-items: center;
     gap: 5px;
+    max-height: var(--preview-height);
+    overflow: hidden;
     font-size: var(--font-xs);
   }
   bdi {
-    font: 26px var(--glyph-font);
+    min-width: 1em;
+    height: var(--preview-height);
+    overflow: hidden;
+    text-align: center;
+    font: 26px/var(--preview-height) var(--glyph-font);
   }
 </style>

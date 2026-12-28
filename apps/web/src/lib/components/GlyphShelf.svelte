@@ -114,8 +114,12 @@
   }
 
   .glyph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     min-width: 24px;
     max-width: 100%;
+    overflow: hidden;
     overflow-wrap: anywhere;
     min-height: 26px;
     margin: 0;
