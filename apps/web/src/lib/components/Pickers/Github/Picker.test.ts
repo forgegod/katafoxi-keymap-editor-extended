@@ -726,7 +726,11 @@ describe('Github Picker', () => {
     flushSync()
     clickButton('Create')
     expect(create).not.toHaveBeenCalled()
-    await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toContain('Discard local host edits'))
+    await vi.waitFor(() => {
+      const alert = target.querySelector('[role="alert"]')?.textContent
+      expect(alert).toContain('Discard changes in the top bar to discard unpublished firmware and host changes together before creating a branch')
+      expect(alert).not.toContain('Discard local host edits')
+    })
     expect(onSelect).toHaveBeenCalledOnce()
     expect(editor.currentDraftIdentity()).toEqual(identity)
     expect(JSON.stringify(editor.draftKeymap)).toBe(live)

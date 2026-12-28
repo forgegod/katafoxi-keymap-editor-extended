@@ -436,7 +436,7 @@
     const from = selectedBranchName
     if (!repository || !from || creatingBranch) return
     if (editor.source === 'github' && editor._omitHostKeymapSnapshotOnCommit && editor.hasLocalHostRecovery) {
-      branchError = 'Host edits are browser-local and unpublishable to GitHub. Use Discard local host edits before creating a branch; firmware is protected separately.'
+      branchError = 'Host edits are browser-local and unpublishable to GitHub. Commit cannot save them. Use Discard changes in the top bar to discard unpublished firmware and host changes together before creating a branch. Reload preserves your work.'
       return
     }
     creatingBranch = true
