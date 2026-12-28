@@ -188,7 +188,7 @@
   .unicode-tabs button, .unicode-aliases button {
     box-sizing: border-box;
     min-width: 0;
-    min-height: 22px;
+    min-height: 24px;
     padding: 2px 7px;
     font: inherit;
     line-height: 1.2;
