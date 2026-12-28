@@ -723,10 +723,6 @@
     font-size: var(--font-xs);
   }
 
-  .chrome-draft :global(.discard-changes:not(:disabled)) {
-    border-color: var(--danger-ink);
-  }
-
   .chrome-draft :global(.restore-draft) {
     height: var(--chrome-h);
   }

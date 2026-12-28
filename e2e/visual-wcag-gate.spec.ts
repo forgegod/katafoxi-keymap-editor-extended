@@ -735,6 +735,12 @@ for (const theme of ['light', 'dark'] as const) {
       await audit(recovery, 'ZMKee recovery', info)
       await noPageOverflow(page, 'ZMKee recovery')
       await capture(page, directory, '05b-firmware-recovery')
+      await discard.hover()
+      expect(await discard.evaluate(el => el.matches('.chrome-draft .discard-changes:hover'))).toBe(true)
+      await audit(discard, 'ZMKee recovery · Discard changes hover', info)
+      await page.mouse.move(0, 0)
+      await focusWithKeyboard(page, discard)
+      await audit(discard, 'ZMKee recovery · Discard changes keyboard focus', info)
       await page.evaluate(async editorModule => {
         const { editor } = await import(editorModule)
         editor.hasPendingFirmwareRecovery = false

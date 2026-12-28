@@ -24,7 +24,7 @@ async function controlStyle(control: Locator, kind: 'outline' | 'danger' | 'acce
     element.parentElement!.appendChild(probe)
     probe.style.backgroundColor = kind.includes('danger') ? 'transparent' : kind === 'accent' ? 'var(--accent)' : ['field', 'disabled', 'disabled-field'].includes(kind) ? 'var(--surface-sunken)' : 'var(--surface)'
     probe.style.color = kind.startsWith('disabled') ? 'var(--text-disabled)' : kind === 'danger' ? 'var(--danger-ink)' : kind === 'accent' ? 'var(--on-accent)' : 'var(--text)'
-    probe.style.borderColor = kind === 'danger' ? 'var(--danger-border)' : kind === 'disabled-danger' ? 'var(--border-soft)' : kind.startsWith('disabled') ? 'var(--border-subtle)' : 'var(--border)'
+    probe.style.borderColor = kind === 'danger' ? 'var(--danger-ink)' : kind === 'disabled-danger' ? 'var(--border-soft)' : kind.startsWith('disabled') ? 'var(--border-subtle)' : 'var(--border)'
     const expected = getComputedStyle(probe)
     const result = {
       font: style.fontFamily, expectedFont: getComputedStyle(document.documentElement).fontFamily,
@@ -448,7 +448,7 @@ for (const theme of ['light', 'dark'] as const) {
         await controlStyle(action(`Use &${label}`))
         await controlStyle(action(`Delete &${label}`), 'danger')
         await action(`Delete &${label}`).hover()
-        await stateColors(action(`Delete &${label}`), 'danger-ink', 'danger-border', 'danger-wash')
+        await stateColors(action(`Delete &${label}`), 'danger-ink', 'danger-ink', 'danger-wash')
         await inspectState(page, dialog, info, 'behavior-populated-list')
         await action(`Edit &${label}`).click()
         await controlStyle(field('Behavior type'), 'disabled-field')

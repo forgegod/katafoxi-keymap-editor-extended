@@ -118,14 +118,14 @@
   .ui-btn[data-variant='danger'] {
     background: transparent;
     color: var(--danger-ink);
-    border-color: var(--danger-border);
+    border-color: var(--danger-ink);
     border-radius: 5px;
     box-shadow: none;
   }
 
   .ui-btn[data-variant='danger']:hover:not(:disabled) {
     background: var(--danger-wash);
-    border-color: var(--danger-border);
+    border-color: var(--danger-ink);
     color: var(--danger-ink);
   }
 
