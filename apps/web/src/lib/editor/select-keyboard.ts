@@ -22,7 +22,7 @@ import {
   type GithubHostCache
 } from '../host-layout-store'
 import { displayConfigFromInfo } from '../display-combinations'
-import { deriveSensorMetadata, sensorSlotCount } from '../sensor-metadata'
+import { sensorMetadataForKeymap } from '../sensor-metadata'
 import { formatKeymapSaveWarningNotices } from '../keymap-save-warnings.js'
 import { adoptHoldTaps, adoptSensorBindings, cloneLayout, cloneParsedKeymap } from './keymap-clone'
 import type { EditorState } from './state.svelte'
@@ -292,7 +292,11 @@ export async function selectKeyboard(this: EditorState, event: KeyboardSelection
   this.activeComboId = null
   this.comboNotice = null
   const km = event.keymap ?? null
-  this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(km), event.info)
+  if (keepLiveDraft && km && event.source !== 'usb') {
+    this.refreshSensorMetadata(km, { info: event.info })
+  } else {
+    this.sensorMetadata = event.source === 'usb' ? [] : sensorMetadataForKeymap(km, event.info)
+  }
   if (!keepLiveDraft) {
     this.conditionalLayersUnparsed = event.warnings?.includes('conditional_layers_unparsed') ?? false
     this.layerOperationSnapshot = km ? initialLayerSnapshot(km, this.clipboardOriginalSource) : null
@@ -410,8 +414,8 @@ export async function _preserveGithubSession(this: EditorState,
     this.layout = event.layout
     this.baselineLayout = cloneLayout(event.layout)
   }
+  this.refreshSensorMetadata(km, { info: event.info })
   this.baselineKeymap = cloneParsedKeymap(km)
-  this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(km), event.info)
   const adopted = adoptSensorBindings(
     adoptHoldTaps(this.draftKeymap, this.baselineKeymap),
     this.baselineKeymap
@@ -502,8 +506,8 @@ async function preserveSelectedGithubSession(this: EditorState, event: GithubKey
   this.hasStaleGithubBaseline = false
   this.saveNotice = loadBranchDisplayConfig(this, event.displayConfig)
   this._dropUnavailableHostLayouts()
+  this.refreshSensorMetadata(event.keymap, { info: event.info })
   this.baselineKeymap = cloneParsedKeymap(event.keymap)
-  this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(event.keymap), event.info)
   this.layout = cloneLayout(event.layout)
   this.baselineLayout = cloneLayout(event.layout)
   this._handledDraftIdentityKey = nextKey

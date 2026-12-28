@@ -1,7 +1,7 @@
 import { assertLayerKeyCounts, buildFilesystemKeymap, isUserKeymapFilename, parseDtsKeymap, parseKeymap } from '@keymap-editor/keymap-core'
 import { buildDraftIdentity, loadStoredDraft, saveStoredDraft, type FilesystemAttempt, type FilesystemBaseline, type FilesystemRecovery, type StoredDraft } from '../draft-storage'
 import { displayConfigFromInfo } from '../display-combinations'
-import { deriveSensorMetadata, sensorSlotCount } from '../sensor-metadata'
+import { sensorMetadataForKeymap } from '../sensor-metadata'
 import { validateGeometryJson } from '../filesystem-access'
 import { formatKeymapSaveWarnings } from '../keymap-save-warnings'
 import { cloneParsedKeymap, cloneLayout } from './keymap-clone'
@@ -127,7 +127,7 @@ export async function selectFilesystemKeyboard(this: EditorState, event: Filesys
   this.conditionalLayersUnparsed = conditionalLayersUnparsed
   this.loadDisplayConfig(displayConfigFromInfo(info))
   this.legendHover = null
-  this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(recovery.baseline.keymap), info)
+  this.sensorMetadata = sensorMetadataForKeymap(recovery.baseline.keymap, info)
   this.filesystemDocumentId = event.filesystem.documentId
   this.filesystemRecovery = recovery
   this._filesystemRow = row
@@ -504,6 +504,7 @@ export async function acceptFilesystemReceipt(this: EditorState, input: Filesyst
         const sameDraft = stillCurrent()
         this._filesystemRow = row
         this.filesystemRecovery = recovery
+        this.refreshSensorMetadata(presentation)
         this.baselineKeymap = cloneParsedKeymap(presentation)
         this._baselineLayerIds = [...recovery.display!.layerIds]
         this.baselineLayout = cloneLayout(baseline.layout)
@@ -630,6 +631,7 @@ export async function reloadFilesystemKeyboard(this: EditorState, input: Filesys
         this._filesystemRow = row
         this.filesystemRecovery = recovery
         this.conditionalLayersUnparsed = conditionalLayersUnparsed
+        this.refreshSensorMetadata(presentation, stillCurrent ? { info } : undefined)
         this.baselineKeymap = cloneParsedKeymap(presentation)
         this.baselineLayout = cloneLayout(baseline.layout)
         this._baselineLayerIds = [...snapshot.ids]
@@ -645,7 +647,6 @@ export async function reloadFilesystemKeyboard(this: EditorState, input: Filesys
           this.layout = cloneLayout(baseline.layout)
           this.loadDisplayConfig(displayConfigFromInfo(info))
           this.legendHover = null
-          this.sensorMetadata = deriveSensorMetadata(sensorSlotCount(presentation), info)
         } else {
           // Commit is authoritative, but newer work owns its snapshot/history.
           // Never replace that metadata with the disk model's layer identities.

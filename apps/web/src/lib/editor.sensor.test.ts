@@ -1,6 +1,7 @@
-import { buildKeymapCode, parseKeyBinding } from '@keymap-editor/keymap-core'
+import { buildKeymapCode, diffKeymaps, parseKeyBinding } from '@keymap-editor/keymap-core'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { editor } from './editor.svelte.js'
+import { declaredSensorCount } from './sensor-metadata'
 
 const vol = {
   value: '&inc_dec_kp',
@@ -21,6 +22,59 @@ describe('editor encoders', () => {
     }
     editor.baselineKeymap = structuredClone(keymap)
     editor.draftKeymap = structuredClone(keymap)
+  })
+
+  it('counts declared slots, falling back to discovery only without a nonempty sensors array', () => {
+    const discovery = { sensorLabels: ['right', 'left'] }
+    expect(declaredSensorCount()).toBe(0)
+    expect(declaredSensorCount({ sensors: [], discovery: { sensorLabels: [] } })).toBe(0)
+    expect(declaredSensorCount({ sensors: 'invalid', discovery: { sensorLabels: 2 } })).toBe(0)
+    expect(declaredSensorCount({ sensors: [], discovery })).toBe(2)
+    expect(declaredSensorCount({ sensors: [{}], discovery })).toBe(1)
+  })
+
+  it('configures a discovered encoder from an omitted property and reverts without a diff', async () => {
+    const keymap = { layers: [[parseKeyBinding('&kp A')], [parseKeyBinding('&kp B')]] }
+    await editor.selectKeyboard({
+      source: 'clipboard', layout: editor.layout, keymap,
+      info: { discovery: { sensorLabels: ['right', 'left'] } }
+    })
+    expect(editor.sensorMetadata.map(sensor => sensor.label)).toEqual(['left', 'right'])
+    expect(editor.draftKeymap?.sensorBindings).toBeUndefined()
+    const trans = parseKeyBinding('&trans')
+    editor.updateSensorBinding(1, 1, vol)
+    expect(editor.draftKeymap?.sensorBindings).toEqual([[], [trans, vol]])
+    editor.updateSensorBinding(1, 1, trans)
+    expect(editor.draftKeymap?.sensorBindings).toEqual([[], []])
+    expect(diffKeymaps(keymap, editor.draftKeymap!)).toEqual([])
+    expect(editor.isDirty).toBe(false)
+  })
+
+  it('drops previous sensor metadata on a board without encoders and refuses edits', async () => {
+    await editor.selectKeyboard({ source: 'local', keymap: editor.draftKeymap })
+    expect(editor.sensorMetadata).toHaveLength(1)
+    await editor.selectKeyboard({ source: 'local', keymap: { layers: [[parseKeyBinding('&kp A')]] }, userInitiated: true })
+    expect(editor.sensorMetadata).toEqual([])
+    editor.updateSensorBinding(0, 0, vol)
+    expect(editor.draftKeymap?.sensorBindings).toBeUndefined()
+    expect(editor.undoStack).toHaveLength(0)
+  })
+
+  it('ignores declared and bound sensors in USB Studio sessions', async () => {
+    await editor.selectKeyboard({
+      source: 'usb', layout: editor.layout!, keymap: editor.draftKeymap!, info: { sensors: ['Left'] },
+      usb: { deviceName: 'Test', isCurrent: () => true },
+      studio: {
+        layerIds: [0], behaviors: [], physicalLayouts: { activeLayoutIndex: 0, layouts: [] },
+        availableLayers: 1, maxLayerNameLength: 16
+      }
+    })
+    expect(editor.source).toBe('usb')
+    expect(editor.sensorMetadata).toEqual([])
+    expect(editor.resolvedSensorCount(editor.draftKeymap)).toBe(0)
+    editor.updateSensorBinding(0, 0, parseKeyBinding('&trans'))
+    expect(editor.draftKeymap?.sensorBindings).toEqual([[vol]])
+    expect(editor.undoStack).toHaveLength(0)
   })
 
   it('copies encoder turns onto a new layer and drops them with the layer', () => {

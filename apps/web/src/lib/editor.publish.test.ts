@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { addHostLanguage, cloneHostLegendView, type ParsedKeymap } from '@keymap-editor/keymap-core'
+import {
+  addHostLanguage, buildKeymapCode, cloneHostLegendView, parseDtsKeymap, parseKeyBinding, parseKeymap,
+  type ParsedKeymap
+} from '@keymap-editor/keymap-core'
 import * as draftStorage from './draft-storage'
 import {
   buildDraftIdentity,
@@ -140,6 +143,37 @@ describe('editor publish / draft persistence', () => {
       editor.resetForTests()
       await deleteStoredDraft(identity)
     }
+  })
+
+  it.each(['local', 'clipboard'] as const)('retains the last sensor width across a cleared %s receipt', async source => {
+    const originalSource = `/ { keymap {
+      compatible = "zmk,keymap";
+      base {
+        bindings = <&kp A>;
+        sensor-bindings = <&trans &inc_dec_kp A B>;
+      };
+    }; };`
+    const layout = [{ x: 0, y: 0, row: 0, col: 0 }]
+    const keymap = parseKeymap(parseDtsKeymap(originalSource))
+    await editor.selectKeyboard({ source, layout, keymap, info: { sensors: ['Right', 'Left'] } })
+    // A session without matching labels must recover the width from the old baseline.
+    if (source === 'local') editor.sensorMetadata = []
+    editor.updateSensorBinding(0, 1, parseKeyBinding('&trans'))
+    const sent = editor.draftKeymap!
+    const cleared = buildKeymapCode(layout, sent, { originalSource }).code
+    expect(cleared).not.toContain('sensor-bindings')
+    const reloaded = parseKeymap(parseDtsKeymap(cleared))
+    if (source === 'clipboard') editor.applyClipboardCopied(reloaded, sent)
+    else editor.applyPublished(reloaded, undefined, sent)
+    expect(editor.draftKeymap?.sensorBindings).toBeUndefined()
+    expect(editor.isDirty).toBe(false)
+    expect(editor.sensorMetadata.map(sensor => sensor.label)).toEqual(
+      source === 'local' ? ['Encoder 1', 'Encoder 2'] : ['Left', 'Right']
+    )
+    editor.updateSensorBinding(0, 1, parseKeyBinding('&inc_dec_kp Q W'))
+    const saved = buildKeymapCode(layout, editor.draftKeymap!, { originalSource: cleared }).code
+    expect(saved).toContain('sensor-bindings = <&trans &inc_dec_kp Q W>;')
+    expect(parseKeymap(parseDtsKeymap(saved)).sensorBindings).toEqual(editor.draftKeymap?.sensorBindings)
   })
 
   it('tracks dirty vs baseline and clears on applyPublished', async () => {
@@ -444,7 +478,7 @@ describe('editor publish / draft persistence', () => {
       keymap: km('A')
     }
 
-    await editor.selectKeyboard(selection)
+    await editor.selectKeyboard({ ...selection, info: { sensors: ['Dial'] } })
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(editor.draftKeymap!.layers[0][0].params[0].value).toBe('Z')
 
@@ -456,6 +490,7 @@ describe('editor publish / draft persistence', () => {
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(editor.draftKeymap!.layers[0][0].params[0].value).toBe('M')
     expect(editor.isDirty).toBe(true)
+    expect(editor.sensorMetadata.map(sensor => sensor.label)).toEqual(['Dial'])
 
     confirm.mockRestore()
   })
@@ -668,6 +703,36 @@ describe('editor publish / draft persistence', () => {
     expect(editor.draftKeymap).toEqual(km('C', 'clipboard'))
     expect(editor.isDirty).toBe(true)
     expect(editor.saveNotice).toBeNull()
+  })
+
+  it.each(['legacy', 'selected-file'])('keeps cleared encoders editable across a %s GitHub branch change', async mode => {
+    const github = {
+      repository: `acme/encoders-${mode}`, branch: 'main', headSha: 'main-head',
+      ...(mode === 'selected-file' ? { keymapPath: 'config/board.keymap' } : {})
+    }
+    const layout = [{ x: 0, y: 0, row: 0, col: 0 }]
+    const cleared = km('A', 'encoders')
+    const trans = parseKeyBinding('&trans')
+    const turns = parseKeyBinding('&inc_dec_kp A B')
+    await editor.selectKeyboard({
+      source: 'github', github, layout, info: { sensors: ['Right', 'Left'] },
+      keymap: { ...cleared, sensorBindings: [[trans, turns]] }
+    })
+    editor.updateSensorBinding(0, 1, trans)
+    expect(editor.draftKeymap?.sensorBindings).toEqual([[]])
+    editor.applyPublished(cleared)
+    expect(editor.draftKeymap?.sensorBindings).toBeUndefined()
+
+    await editor.selectKeyboard({
+      source: 'github', github: { ...github, branch: 'topic', headSha: 'topic-head' },
+      layout, keymap: cleared, info: null, preserveSession: true
+    })
+    expect(editor.githubMeta?.branch).toBe('topic')
+    expect(editor.resolvedSensorCount(editor.draftKeymap)).toBe(2)
+    expect(editor.sensorMetadata.map(sensor => sensor.label)).toEqual(['Left', 'Right'])
+    editor.updateSensorBindings(1, new Map([[0, turns]]))
+    expect(editor.draftKeymap?.sensorBindings).toEqual([[trans, turns]])
+    expect(editor.isDirty).toBe(true)
   })
 
   it('keeps dirty draft and Host languages when preserveSession retargets the branch', async () => {

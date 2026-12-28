@@ -23,7 +23,7 @@ import {
   type ZmkHoldTap
 } from '@keymap-editor/keymap-core'
 import { cloneLayout, cloneParsedKeymap, cloneSensorBinding } from './keymap-clone'
-import { sensorSlotCount } from '../sensor-metadata'
+import { declaredSensorCount, deriveSensorMetadata, sensorMetadataForKeymap, sensorSlotCount } from '../sensor-metadata'
 import { HISTORY_LIMIT } from './types'
 import type { EditorState } from './state.svelte'
 import { cloneLayerSnapshot, initialLayerSnapshot, remapLayerIdentityView, type LayerOperationSnapshot } from './layer-operation-state'
@@ -272,8 +272,21 @@ function remapKeymapLayerRefsAfterDelete(
 }
 
 /** Clearing the last concrete row removes the draft's only record of sensor width. */
-export function resolvedSensorCount(this: EditorState, km: ParsedKeymap): number {
+export function resolvedSensorCount(this: EditorState, km: ParsedKeymap | null): number {
+  if (this.source === 'usb') return 0
   return sensorSlotCount(km) || sensorSlotCount(this.baselineKeymap) || this.sensorMetadata.length
+}
+
+/** Adopt fresh declarations or retain the session's encoder width before replacing a cleared baseline. */
+export function refreshSensorMetadata(this: EditorState, reloaded: ParsedKeymap, geometry?: { info: unknown }) {
+  if (this.source === 'usb') return
+  const count = this.resolvedSensorCount(this.draftKeymap ?? this.baselineKeymap)
+  const slots = sensorSlotCount(reloaded)
+  if (geometry && (slots || declaredSensorCount(geometry.info))) {
+    this.sensorMetadata = sensorMetadataForKeymap(reloaded, geometry.info)
+  } else if (!slots && count > 0 && this.sensorMetadata.length !== count) {
+    this.sensorMetadata = deriveSensorMetadata(count)
+  }
 }
 
 /** Sensor rows are positional. Only an entirely transparent row can be omitted. */
@@ -283,7 +296,7 @@ export function updateSensorBindings(
   changes: ReadonlyMap<number, KeyBindingNode>
 ) {
   const km = this.draftKeymap
-  if (!km?.sensorBindings || !changes.size) return
+  if (!km || this.source === 'usb' || !changes.size) return
   const count = this.resolvedSensorCount(km)
   if (!Number.isInteger(sensorIndex) || sensorIndex < 0 || sensorIndex >= count) return
 

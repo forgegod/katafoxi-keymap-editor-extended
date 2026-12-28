@@ -61,11 +61,11 @@ const geometry = {
   ]
 }
 
-async function loadClipboard(page: Page, info: unknown) {
+async function loadClipboard(page: Page, info: unknown, keymap = SOURCE) {
   await openSource(page, 'Clipboard')
   const source = page.getByRole('textbox', { name: /Paste your board \.keymap/ })
   const picker = page.getByRole('dialog').filter({ has: source })
-  await source.fill(SOURCE)
+  await source.fill(keymap)
   await picker.getByRole('textbox', { name: /rectangular board from binding count/ }).fill(JSON.stringify(info))
   await picker.getByRole('button', { name: 'Load', exact: true }).click()
   await expect(picker).toBeHidden()
@@ -345,6 +345,64 @@ for (const theme of ['light', 'dark']) {
     })
   }
 }
+
+test('cleared encoder cards survive copy and reopen, then splice back into the correct slot', async ({ context, page }) => {
+  await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+  await page.goto('/')
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
+  await loadClipboard(page, geometry, `#include <behaviors.dtsi>
+#include <dt-bindings/zmk/keys.h>
+/ {
+  keymap {
+    compatible = "zmk,keymap";
+    base {
+      bindings = <&kp A &mo 1 &kp B &kp C &kp D>;
+      sensor-bindings = <&trans &inc_dec_kp C_VOL_UP C_VOL_DN>;
+    };
+    raise {
+      bindings = <&kp F1 &trans &trans &trans &trans>;
+    };
+  };
+};`)
+  const dock = page.getByRole('region', { name: 'Sensor bindings' })
+  const editor = page.getByRole('dialog', { name: 'Edit encoder', exact: true })
+  const button = (name: string) => editor.getByRole('button', { name, exact: true })
+  const copy = async () => {
+    await page.getByRole('button', { name: 'Copy .keymap', exact: true }).click()
+    const sheet = page.getByRole('dialog', { name: 'Exported keymap' })
+    await expect(sheet.getByRole('status')).toContainText('Copied to the system clipboard')
+    const text = await page.evaluate(() => navigator.clipboard.readText())
+    await sheet.getByRole('button', { name: 'Close', exact: true }).click()
+    return text
+  }
+  const expectEmptyCards = async () => {
+    await expect(dock.getByRole('heading', { level: 3 })).toHaveText(['Left encoder', 'Right encoder'])
+    await expect(dock.getByRole('button', { name: /no binding on/ })).toHaveCount(4)
+  }
+  await dock.getByRole('button', { name: /^CW C_VOL_UP/ }).click()
+  await button('&trans').click()
+  await button('Apply all').click()
+  const cleared = await copy()
+  expect(cleared).not.toContain('sensor-bindings')
+  await expectEmptyCards()
+
+  await loadClipboard(page, { layouts: geometry.layouts }, cleared)
+  await expect(dock).toHaveCount(0)
+  await loadClipboard(page, geometry, cleared)
+  await expectEmptyCards()
+  await dock.getByRole('button', { name: /Edit Left encoder, layer 1, .*no binding/ }).click()
+  await button('&inc_dec_kp').click()
+  await editor.getByPlaceholder('Filter values…').fill('PG_UP')
+  await editor.locator('button[title^="PG_UP —"]').click()
+  await button('Counter-clockwise').click()
+  await editor.getByPlaceholder('Filter values…').fill('PG_DN')
+  await editor.locator('button[title^="PG_DN —"]').click()
+  await button('Apply all').click()
+  const rebound = await copy()
+  expect(rebound.match(/sensor-bindings/g)).toHaveLength(1)
+  expect(rebound).toMatch(/raise\s*\{[^}]*sensor-bindings = <&trans &inc_dec_kp PG_UP PG_DN>;/)
+  await expect(dock.getByRole('button', { name: /^CW PG_UP .*Left encoder, layer 1/ })).toBeVisible()
+})
 
 test('discovery labels and mismatched metadata keep the same card shape', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))

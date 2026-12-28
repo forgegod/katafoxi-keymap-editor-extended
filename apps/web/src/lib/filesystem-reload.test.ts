@@ -51,6 +51,54 @@ async function fixture(options: { edit?: boolean } = {}) {
 
 afterEach(async () => { await editor._draftWrites; editor.resetForTests(); vi.restoreAllMocks() })
 
+describe('filesystem encoder metadata', () => {
+  it('uses the old firmware width when a disk reload removes the only sensor row', async () => {
+    const { baseline } = await fixture({ edit: false })
+    const source = baseSource.replace('base {', 'base { sensor-bindings = <&trans &inc_dec_kp A B>;')
+    const bound = { ...baseline, source, bytes: bytes(source), keymap: parseKeymap(parseDtsKeymap(source)) }
+    expect(await editor.reloadFilesystemKeyboard(bound, editor.captureFilesystemReload())).toBe(true)
+    expect(editor.sensorMetadata).toHaveLength(2)
+    editor.sensorMetadata = []
+    expect(await editor.reloadFilesystemKeyboard(changedBaseline('cleared'), editor.captureFilesystemReload())).toBe(true)
+    expect(editor.draftKeymap?.sensorBindings).toBeUndefined()
+    expect(editor.sensorMetadata.map(sensor => sensor.label)).toEqual(['Encoder 1', 'Encoder 2'])
+  })
+
+  it('adopts updated sensor declarations on a cleared reload and keeps them without geometry', async () => {
+    const { baseline } = await fixture({ edit: false })
+    const withSensors = (sensors: string[]): FilesystemBaseline => ({
+      ...baseline,
+      geometry: { name: 'info.json', bytes: bytes(JSON.stringify({
+        layouts: { default: { layout: [{ x: 0, y: 0 }] } }, sensors
+      })) }
+    })
+    expect(await editor.reloadFilesystemKeyboard(withSensors(['Dial']), editor.captureFilesystemReload())).toBe(true)
+    expect(editor.sensorMetadata.map(sensor => sensor.label)).toEqual(['Dial'])
+    expect(await editor.reloadFilesystemKeyboard(withSensors(['Left', 'Right']), editor.captureFilesystemReload())).toBe(true)
+    expect(editor.draftKeymap?.sensorBindings).toBeUndefined()
+    expect(editor.sensorMetadata.map(sensor => sensor.label)).toEqual(['Left', 'Right'])
+    expect(await editor.reloadFilesystemKeyboard(baseline, editor.captureFilesystemReload())).toBe(true)
+    expect(editor.sensorMetadata.map(sensor => sensor.label)).toEqual(['Left', 'Right'])
+  })
+
+  it('loads declared slots without bindings and retains their labels through a cleared reload', async () => {
+    const baseline = changedBaseline('declared')
+    baseline.geometry = { name: 'info.json', bytes: bytes(JSON.stringify({
+      layouts: { default: { layout: [{ x: 0, y: 0 }] } },
+      discovery: { sensorLabels: ['Right', 'Left'] }
+    })) }
+    await editor.selectKeyboard({ source: 'filesystem', filesystem: { documentId: `fs:1:${crypto.randomUUID()}`, baseline } })
+    expect(editor.sensorMetadata.map(sensor => sensor.label)).toEqual(['Left', 'Right'])
+    editor.updateSensorBinding(0, 1, parseKeyBinding('&inc_dec_kp A B'))
+    expect(editor.isDirty).toBe(true)
+    expect(await editor.reloadFilesystemKeyboard(changedBaseline('cleared'), editor.captureFilesystemReload(), true)).toBe(true)
+    expect(editor.draftKeymap?.sensorBindings).toBeUndefined()
+    expect(editor.sensorMetadata.map(sensor => sensor.label)).toEqual(['Left', 'Right'])
+    editor.updateSensorBinding(0, 1, parseKeyBinding('&inc_dec_kp Q W'))
+    expect(editor.captureFilesystemSave().code).toContain('sensor-bindings = <&trans &inc_dec_kp Q W>;')
+  })
+})
+
 describe('filesystem conditional layer ownership', () => {
   const block = `conditional_layers {
     compatible = "zmk,conditional-layers";

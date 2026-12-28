@@ -427,6 +427,15 @@ describe('Keyboard layers', () => {
     expectRaiseHighlight(true)
   })
 
+  function configureSecondEncoder(dock: Element) {
+    clickButton(dock, '[data-encoder="1"] .sensor-empty')
+    clickChip(modalRoot, '&inc_dec_kp')
+    clickButton(modalRoot, '.key-editor-choice[title^="Q —"]')
+    clickButton(modalRoot, 'button[aria-label="Counter-clockwise"]')
+    clickButton(modalRoot, '.key-editor-choice[title^="W —"]')
+    clickButton(modalRoot, '.key-editor-ok')
+  }
+
   it.each([0, 1, 2])('keeps both encoder slots after clearing the final binding with %i metadata entries', count => {
     const keymap = {
       ...twinAKeymap,
@@ -444,20 +453,36 @@ describe('Keyboard layers', () => {
     expect(target.querySelector('.encoder-bar')).toBe(dock)
     expect(dock.querySelectorAll('.sensor-card')).toHaveLength(2)
 
-    clickButton(dock, '[data-encoder="1"] .sensor-empty')
-    clickChip(modalRoot, '&inc_dec_kp')
-    clickButton(modalRoot, '.key-editor-choice[title^="Q —"]')
-    clickButton(modalRoot, 'button[aria-label="Counter-clockwise"]')
-    clickButton(modalRoot, '.key-editor-choice[title^="W —"]')
-    clickButton(modalRoot, '.key-editor-ok')
+    configureSecondEncoder(dock)
     expect(harness.getKeymap().sensorBindings).toEqual([
       ['&trans', '&inc_dec_kp Q W'].map(parseKeyBinding)
     ])
   })
 
-  it('keeps the dock hidden when the keymap has no sensor binding field', () => {
-    editor.sensorMetadata = deriveSensorMetadata(2)
+  it('keeps named cards editable after copying a keymap without the last binding', () => {
+    const keymap = { ...twinAKeymap, sensorBindings: [['&trans', '&inc_dec_kp A B'].map(parseKeyBinding)] }
+    editor.source = 'clipboard'
+    editor.baselineKeymap = clone(keymap)
+    editor.sensorMetadata = deriveSensorMetadata(2, { sensors: ['Right', 'Left'] })
+    const harness = open(keymap)
+    flushSync(() => editor.updateSensorBinding(0, 1, parseKeyBinding('&trans')))
+    flushSync(() => editor.applyClipboardCopied(twinAKeymap, harness.getKeymap()))
+    expect(harness.getKeymap().sensorBindings).toBeUndefined()
+    const dock = target.querySelector('.encoder-bar')!
+    expect([...dock.querySelectorAll('h3')].map(el => el.textContent?.trim())).toEqual(['Left', 'Right'])
+    expect(dock.querySelectorAll('.sensor-empty')).toHaveLength(2)
+    configureSecondEncoder(dock)
+    expect(harness.getKeymap().sensorBindings).toEqual([['&trans', '&inc_dec_kp Q W'].map(parseKeyBinding)])
+  })
+
+  it('keeps the dock hidden on boards without encoders', () => {
     open(twinAKeymap)
+    expect(target.querySelector('.encoder-bar')).toBeNull()
+  })
+
+  it('keeps the dock hidden on USB even with sensor slots', () => {
+    editor.source = 'usb'
+    open({ ...twinAKeymap, sensorBindings: [[parseKeyBinding('&inc_dec_kp A B')]] })
     expect(target.querySelector('.encoder-bar')).toBeNull()
   })
 

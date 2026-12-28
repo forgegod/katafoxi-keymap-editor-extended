@@ -70,6 +70,7 @@ export function applyPublished(
   const publishedLayer = (sentDraft ? this._layerHistory.get(sentDraft) : liveLayer) ?? initialLayerSnapshot(reloaded, this.clipboardOriginalSource)
   this._baselineLayerIds = [...publishedLayer.ids]
   this._baselineClipboardSource = this.source === 'clipboard' ? this.clipboardOriginalSource : null
+  this.refreshSensorMetadata(reloaded)
   this.baselineKeymap = cloneParsedKeymap(reloaded)
   // Copy publishes firmware only; optional discovery must not replace the loaded rectangle.
   const sessionOnlyLayout = this.source === 'clipboard' && this.layoutDiscoveryInput?.explicit === false

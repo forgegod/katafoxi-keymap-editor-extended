@@ -15,6 +15,18 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? value as Record<string, unknown> : {}
 }
 
+export function declaredSensorCount(info?: unknown): number {
+  const { sensors, discovery } = record(info)
+  if (Array.isArray(sensors) && sensors.length) return sensors.length
+  const labels = record(discovery).sensorLabels
+  return Array.isArray(labels) ? labels.length : 0
+}
+
+/** Firmware positions take precedence over a possibly mismatched layout declaration. */
+export function sensorMetadataForKeymap(keymap: ParsedKeymap | null, info?: unknown) {
+  return deriveSensorMetadata(sensorSlotCount(keymap) || declaredSensorCount(info), info)
+}
+
 function nonemptyText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }

@@ -16,8 +16,9 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-async function fixture(options: { directory?: boolean; geometry?: boolean } = {}) {
-  const disk = { bytes: bytes(source) }
+async function fixture(options: { directory?: boolean; geometry?: boolean; initialSource?: string } = {}) {
+  const initial = options.initialSource ?? source
+  const disk = { bytes: bytes(initial) }
   const read = vi.fn(async () => {
     const snapshot = [...disk.bytes]
     return { name: 'a.keymap', size: snapshot.length, lastModified: 0, arrayBuffer: async () => new Uint8Array(snapshot).buffer }
@@ -48,7 +49,7 @@ async function fixture(options: { directory?: boolean; geometry?: boolean } = {}
   const directory: FilesystemDirectoryHandleLike = { kind: 'directory', name: 'config', entries: async function* () {},
     getFileHandle: vi.fn(async (name: string) => name === 'a.keymap' ? accepted : geometry),
     createWritable: vi.fn(async () => { throw new Error('Never write directory') }) }
-  const baseline: FilesystemBaseline = { bytes: bytes(source), source, keymap: parseKeymap(parseDtsKeymap(source)), layout: [{ x: 0, y: 0, row: 0, col: 0 }],
+  const baseline: FilesystemBaseline = { bytes: bytes(initial), source: initial, keymap: parseKeymap(parseDtsKeymap(initial)), layout: [{ x: 0, y: 0, row: 0, col: 0 }],
     route: options.directory ? { kind: 'directory', entryName: 'a.keymap' } : { kind: 'file' },
     ...(options.geometry ? { geometry: { name: 'a.json', bytes: [...geometryDisk.bytes] } } : {}) }
   const documentId = `fs:1:${crypto.randomUUID()}`
@@ -63,6 +64,19 @@ async function fixture(options: { directory?: boolean; geometry?: boolean } = {}
 afterEach(async () => { await editor._draftWrites; editor.resetForTests(); vi.restoreAllMocks() })
 
 describe('filesystem one-file save domain', () => {
+  it('retains the firmware width after clearing and saving the last encoder row', async () => {
+    const f = await fixture({ initialSource: source.replace('base {', 'base { sensor-bindings = <&trans &inc_dec_kp A B>;') })
+    editor.sensorMetadata = []
+    editor.updateSensorBinding(0, 1, parseKeyBinding('&trans'))
+    expect(await saveFilesystemKeymap(editor, f.env, f.handles)).toBe(true)
+    expect(editor.filesystemRecovery?.baseline.source).not.toContain('sensor-bindings')
+    expect(editor.draftKeymap?.sensorBindings).toBeUndefined()
+    expect(editor.resolvedSensorCount(editor.draftKeymap!)).toBe(2)
+    editor.updateSensorBinding(0, 0, parseKeyBinding('&inc_dec_kp Q W'))
+    expect(await saveFilesystemKeymap(editor, f.env, f.handles)).toBe(true)
+    expect(new TextDecoder().decode(new Uint8Array(f.disk.bytes))).toContain('sensor-bindings = <&inc_dec_kp Q W &trans>;')
+  })
+
   it('exposes Grant access only for the same prepared draft after a prompt outcome', async () => {
     const f = await fixture()
     expect(filesystemSave.canGrantFilesystemSaveAccess).toBeTypeOf('function')

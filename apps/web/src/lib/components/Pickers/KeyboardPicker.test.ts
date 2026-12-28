@@ -210,7 +210,7 @@ describe('KeyboardPicker', () => {
     expect(loadKeymap).not.toHaveBeenCalled()
   })
 
-  it('passes GitHub info.json sensors to the editor in display order', async () => {
+  it.each([true, false])('passes GitHub info.json sensors in display order with sensor-bindings present: %s', async bound => {
     localStorage.setItem('selectedSource', 'github')
     github.authorized = true
     github.installations = [{ id: 1 }]
@@ -236,7 +236,7 @@ describe('KeyboardPicker', () => {
         },
         keymap: {
           layers: [[{ value: '&none', params: [] }]],
-          sensorBindings: [[binding, binding]]
+          ...(bound ? { sensorBindings: [[binding, binding]] } : {})
         },
         keymapPath: 'config/board.keymap',
         ownershipMode: 'scoped',
