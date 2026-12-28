@@ -11,6 +11,7 @@ import { flushSync, mount, tick, unmount } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { editor } from '../../editor.svelte.js'
 import { deriveSensorMetadata } from '../../sensor-metadata'
+import EncoderBar from './EncoderBar.svelte'
 import Harness from './KeyboardHarness.svelte'
 
 // happy-dom comment nodes are not `instanceof Comment`. Svelte skips empty
@@ -156,6 +157,14 @@ describe('EncoderBar', () => {
     target?.remove()
     editor.resetForTests()
     vi.restoreAllMocks()
+  })
+
+  it('uses the natural scale when mounted without keyboard measurements', () => {
+    const keymap = keymapWithSensors([[volPair('A', 'B')], [], []])
+    view = mount(EncoderBar, { target, props: { keymap } })
+    flushSync()
+    const dock = target.querySelector<HTMLElement>('.encoder-bar')!
+    expect(dock.style.getPropertyValue('--encoder-scale')).toBe('1')
   })
 
   function open(sensorBindings: KeyBindingNode[][]) {

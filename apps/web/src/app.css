@@ -285,6 +285,23 @@ code {
   line-height: 1.4;
 }
 
+@media (width > 1600px) {
+  #app-root {
+    /* Keep a 1280px window's control space, excluding the two 8px gutters. */
+    --chrome-width: max(1264px, var(--board-width, 100%));
+    --gutter: max(8px, (100% - var(--chrome-width)) / 2);
+    grid-template-columns: var(--gutter) minmax(0, 1fr) auto var(--gutter);
+    grid-template-areas:
+      '. intro corner .'
+      'body body body body'
+      'footer footer footer footer';
+  }
+
+  .site-intro {
+    padding-left: 0;
+  }
+}
+
 .site-intro h1,
 .site-intro p {
   display: inline;

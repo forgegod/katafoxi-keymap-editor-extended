@@ -421,3 +421,134 @@ test('discovery labels and mismatched metadata keep the same card shape', async 
     await expect(dock.locator('.sensor-card').first()).toHaveCSS('border-radius', '8px')
   }
 })
+
+test('sensor cards follow the board on tall and wide screens without resizing in a loop', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+  await page.goto('/')
+  await loadClipboard(page, geometry)
+  await page.evaluate(() => document.fonts.ready)
+  const dock = page.locator('section.encoder-bar')
+  await expect(dock).toBeVisible()
+
+  const measure = () => dock.evaluate(async el => {
+    const column = el.parentElement!
+    const stage = el.previousElementSibling!
+    const fit = stage.querySelector('.keyboard-fit')!
+    const cards = el.querySelector('.sensor-cards')!
+    const turn = el.querySelector('.turn-btn')!
+    const frames = new Set<string>()
+    for (let i = 0; i < 6; i++) {
+      await new Promise<number>(resolve => requestAnimationFrame(resolve))
+      frames.add([fit.getBoundingClientRect().width, cards.getBoundingClientRect().width,
+        el.getBoundingClientRect().top, el.getBoundingClientRect().height].join())
+    }
+    const board = fit.getBoundingClientRect()
+    const bar = el.getBoundingClientRect()
+    const grid = cards.getBoundingClientRect()
+    const header = document.querySelector('.app-top')!
+    const root = document.documentElement
+    const nodes = [root, header, column, stage, el, cards, ...el.querySelectorAll('.sensor-card, .sensor-row, .turn-btn, code')]
+    return {
+      stable: frames.size === 1,
+      headerWidth: header.querySelector('.chrome-editor')!.clientWidth,
+      dictionaryBottom: el.nextElementSibling!.getBoundingClientRect().bottom,
+      gap: bar.top - board.bottom,
+      adjacent: stage.getBoundingClientRect().bottom === bar.top &&
+        bar.bottom === el.nextElementSibling!.getBoundingClientRect().top,
+      contained: grid.left >= board.left - 1 && grid.right <= board.right + 1 &&
+        board.top >= column.getBoundingClientRect().top && bar.bottom <= column.getBoundingClientRect().bottom,
+      overflow: nodes.filter(node => node.scrollWidth > node.clientWidth).map(node => node.className),
+      clipped: [...el.querySelectorAll('.sensor-card, .sensor-row, .turn-btn, code')]
+        .filter(node => node.scrollHeight > node.clientHeight + 1).map(node => node.textContent),
+      width: grid.width,
+      font: parseFloat(getComputedStyle(turn).fontSize),
+      target: turn.getBoundingClientRect().height
+    }
+  })
+
+  async function settledLayout() {
+    await expect.poll(measure).toMatchObject({
+      stable: true, adjacent: true, contained: true, overflow: [], clipped: []
+    })
+    const layout = await measure()
+    expect(layout.stable).toBe(true)
+    expect(layout.gap).toBeGreaterThanOrEqual(0)
+    expect(layout.gap).toBeLessThanOrEqual(13)
+    expect(layout.dictionaryBottom).toBeLessThanOrEqual(page.viewportSize()!.height)
+    return layout
+  }
+
+  const baseline = await settledLayout()
+  for (const viewport of [{ width: 1440, height: 1400 }, { width: 2560, height: 1080 }]) {
+    await page.setViewportSize(viewport)
+    const dictionary = page.getByRole('button', { name: /Chord dictionary/ })
+    for (const open of [true, false]) {
+      if (await dictionary.getAttribute('aria-expanded') !== String(open)) await dictionary.click()
+      await expect(dictionary).toHaveAttribute('aria-expanded', String(open))
+      const layout = await settledLayout()
+      if (viewport.width === 2560) {
+        // Even when the five-key board is tiny, the controls have room to stay on one row.
+        expect(layout.headerWidth).toBeGreaterThanOrEqual(baseline.headerWidth)
+        expect(layout.width).toBeGreaterThan(baseline.width)
+        expect(layout.font).toBeGreaterThan(baseline.font)
+        expect(layout.target).toBeGreaterThan(baseline.target)
+      }
+    }
+  }
+  expect(errors).toEqual([])
+})
+
+test('two encoder cards fit side by side when a four-row board shrinks below their minimum width', async ({ page }) => {
+  const layout = Array.from({ length: 48 }, (_, index) => ({ x: index % 12, y: Math.floor(index / 12) }))
+  const layers = Array.from({ length: 4 }, (_, index) => `layer_${index} {
+    bindings = <${layout.map(() => '&kp A').join(' ')}>;
+    sensor-bindings = <&inc_dec_kp PG_UP PG_DN &inc_dec_kp C_VOL_UP C_VOL_DN>;
+  };`)
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+  await page.goto('/')
+  await loadClipboard(page, { ...geometry, layouts: { default: { layout } } },
+    `/ { keymap { compatible = "zmk,keymap"; ${layers.join('\n')} }; };`)
+  const dock = page.locator('section.encoder-bar')
+  await expect(dock.locator('.sensor-card')).toHaveCount(2)
+  await expect(dock.locator('.sensor-row')).toHaveCount(8)
+  await page.evaluate(() => document.fonts.ready)
+
+  // This height-limited board fits between the old and new header width floors.
+  await expect.poll(() => page.evaluate(() => {
+    const fit = document.querySelector('.keyboard-fit')!.getBoundingClientRect()
+    const editor = document.querySelector('.chrome-editor')!.getBoundingClientRect()
+    const intro = document.querySelector('.site-intro')!.getBoundingClientRect()
+    const corner = document.querySelector('.chrome-corner')!.getBoundingClientRect()
+    return fit.width > 1264 && fit.width < 1584 &&
+      Math.abs(intro.left - fit.left) <= 1 && Math.abs(corner.right - fit.right) <= 1 &&
+      Math.abs(editor.left - fit.left) <= 1 && Math.abs(editor.right - fit.right) <= 1
+  })).toBe(true)
+
+  await page.getByRole('button', { name: 'Manage layers & rules' }).click()
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
+    await page.setViewportSize(viewport)
+    const board = page.locator('.keyboard-fit')
+    await expect.poll(() => board.evaluate(el => el.clientWidth)).toBeLessThan(308)
+    await dock.scrollIntoViewIfNeeded()
+    await expect.poll(() => dock.evaluate(el => {
+      const [left, right] = Array.from(el.querySelectorAll('.sensor-card'), card => card.getBoundingClientRect())
+      const column = el.parentElement!.getBoundingClientRect()
+      const bar = el.getBoundingClientRect()
+      const nodes = [el, ...el.querySelectorAll('.sensor-cards, .sensor-card, .sensor-row, .turn-btn, code')]
+      const header = document.querySelector('.app-top')!
+      const root = document.documentElement
+      return {
+        sideBySide: left.right < right.left && left.top === right.top,
+        fits: bar.top >= column.top - 1 && bar.bottom <= column.bottom + 1 &&
+          left.left >= column.left && right.right <= column.right,
+        overflow: root.scrollWidth > root.clientWidth || header.scrollWidth > header.clientWidth,
+        clipped: nodes.filter(node => node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight + 1)
+          .map(node => node.className)
+      }
+    })).toEqual({ sideBySide: true, fits: true, overflow: false, clipped: [] })
+  }
+})

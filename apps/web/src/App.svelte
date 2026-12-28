@@ -46,6 +46,7 @@
   })
 
   let buildRefresh = $state(0)
+  let boardWidth = $state(0)
   let openSourceRequest = $state<string | null>(null)
   let tourExpandLegend = $state(false)
   let tourRestartKey = $state(0)
@@ -96,6 +97,13 @@
   })
 
   // The intro is rendered by index.html and stays mounted alongside the editor.
+  $effect(() => {
+    const root = document.getElementById('app-root')
+    if (!root || !editor.draftKeymap || !editor.layout || !boardWidth) return
+    root.style.setProperty('--board-width', `${boardWidth}px`)
+    return () => root.style.removeProperty('--board-width')
+  })
+
   function placeDemoStatus(node: HTMLElement) {
     document.querySelector('#app-root > .site-intro')?.appendChild(node)
   }
@@ -539,6 +547,7 @@
       <Keyboard
         layout={editor.layout}
         keymap={editor.draftKeymap}
+        onBoardWidth={width => (boardWidth = width)}
         onUpdate={next => editor.updateKeymap(next)}
         hostView={editor.hostLegend}
         layerView={editor.layerView}
@@ -607,6 +616,8 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    max-width: var(--chrome-width, 100%);
+    margin-inline: auto;
   }
 
   .chrome-corner {
@@ -620,6 +631,12 @@
     justify-content: flex-end;
     gap: 6px;
     margin: 4px 8px 4px 0;
+  }
+
+  @media (width > 1600px) {
+    .chrome-corner {
+      margin-right: 0;
+    }
   }
 
   .chrome-corner :global(.tour-reopen) {

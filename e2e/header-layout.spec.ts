@@ -151,3 +151,36 @@ for (const viewport of viewports) {
     }
   })
 }
+
+test('both header rows follow the fitted keyboard on an ultrawide screen', async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1080 })
+  await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+  await page.goto('/')
+  const manage = page.getByRole('button', { name: 'Manage layers & rules' })
+  await expect(manage).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+
+  // Expanding the layer table switches the fit from width-limited to height-limited.
+  for (const expanded of [false, true, false]) {
+    if (await manage.getAttribute('aria-expanded') !== String(expanded)) await manage.click()
+    await expect(manage).toHaveAttribute('aria-expanded', String(expanded))
+    await expect.poll(() => page.evaluate(() => {
+      const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+      const board = box('.keyboard-fit')
+      const editor = box('.app-top .chrome-editor')
+      const header = document.querySelector('.app-top')!
+      const root = document.documentElement
+      return {
+        heightLimited: board.left > 50,
+        fullStage: box('.board-stack').width === root.clientWidth,
+        aligned: Math.max(
+          Math.abs(box('.site-intro').left - board.left),
+          Math.abs(box('.chrome-corner').right - board.right),
+          Math.abs(editor.left - board.left),
+          Math.abs(editor.right - board.right)
+        ) <= 1,
+        overflow: header.scrollWidth > header.clientWidth || root.scrollWidth > root.clientWidth
+      }
+    })).toEqual({ heightLimited: expanded, fullStage: true, aligned: true, overflow: false })
+  }
+})

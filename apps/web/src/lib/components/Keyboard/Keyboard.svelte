@@ -47,6 +47,7 @@
     layout: LayoutKey[]
     keymap: ParsedKeymap
     onUpdate: (keymap: ParsedKeymap) => void
+    onBoardWidth?: (width: number) => void
     hostView?: HostLegendView
     layerView?: LayerView
     legendHover?: LegendHover | null
@@ -65,6 +66,7 @@
     layout,
     keymap,
     onUpdate,
+    onBoardWidth,
     hostView,
     layerView,
     legendHover = null,
@@ -238,103 +240,104 @@
     }
   })
 
-  let stageEl: HTMLDivElement | undefined = $state()
-  let marksEl: HTMLElement | undefined = $state()
-  let marksH = $state(0)
-  let stageW = $state(0)
-  let stageH = $state(0)
-  let measureRaf = 0
-
-  function measureStage(contentW?: number, contentH?: number) {
-    const el = stageEl
-    if (!el) return
-    let w = contentW
-    let h = contentH
-    if (w == null || h == null) {
-      // clientWidth includes padding; subtract so stage inset is real fit margin.
-      const styles = getComputedStyle(el)
-      const padX =
-        (parseFloat(styles.paddingLeft) || 0) +
-        (parseFloat(styles.paddingRight) || 0)
-      const padY =
-        (parseFloat(styles.paddingTop) || 0) +
-        (parseFloat(styles.paddingBottom) || 0)
-      w = el.clientWidth - padX
-      h = el.clientHeight - padY
-    }
-    if (stageW === w && stageH === h) return
-    stageW = w
-    stageH = h
-  }
-
-  function cancelMeasureRaf() {
-    if (measureRaf === 0) return
-    cancelAnimationFrame(measureRaf)
-    measureRaf = 0
-  }
-
-  function scheduleMeasure() {
-    if (measureRaf !== 0) return
-    measureRaf = requestAnimationFrame(() => {
-      measureRaf = 0
-      measureStage()
-    })
-  }
+  const KEY_SHADOW = 10
+  const boardHeight = $derived(bounds.height + KEY_SHADOW)
+  let columnEl = $state<HTMLDivElement>()
+  let stageEl = $state<HTMLDivElement>()
+  let marksEl = $state<HTMLElement>()
+  let dockEl = $state<HTMLElement>()
+  let dictionaryEl = $state<HTMLDivElement>()
+  let scale = $state(1)
+  let encoderLimit = $state(1)
+  let minimumStack = $state(0)
 
   $effect(() => {
-    const el = stageEl
+    const width = bounds.width
+    if (width <= 0) {
+      scale = 1
+      encoderLimit = 1
+      minimumStack = 0
+      onBoardWidth?.(0)
+      return
+    }
+
+    const column = columnEl
+    const stage = stageEl
     const marks = marksEl
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(entries => {
-      cancelMeasureRaf()
-      const entry = entries[0]
-      if (!entry) {
-        measureStage()
+    const dock = dockEl
+    const dictionary = dictionaryEl
+    const height = boardHeight
+    if (!column || !stage || typeof ResizeObserver === 'undefined') return
+
+    const measure = () => {
+      const styles = getComputedStyle(stage)
+      const padX = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0)
+      const padY = (parseFloat(styles.paddingTop) || 0) + (parseFloat(styles.paddingBottom) || 0)
+      const availableWidth = stage.getBoundingClientRect().width - padX
+      const availableHeight = column.getBoundingClientRect().height - padY -
+        (dictionary?.getBoundingClientRect().height ?? 0)
+      if (!(availableWidth > 0) || !(availableHeight > 0)) return
+      const marksHeight = marks ? marks.getBoundingClientRect().height + 6 : 0
+      const across = availableWidth / width
+      const room = availableHeight - marksHeight
+      if (!dock) {
+        const usable = Math.max(Math.min(88, availableHeight), room)
+        scale = Math.min(across, Math.max(1, usable) / height)
         return
       }
-      const box = Array.isArray(entry.contentBoxSize)
-        ? entry.contentBoxSize[0]
-        : entry.contentBoxSize
-      if (box) {
-        measureStage(box.inlineSize, box.blockSize)
-      } else {
-        measureStage(entry.contentRect.width, entry.contentRect.height)
-      }
+
+      // Reserve the original 112px stage (including padding) on short scrollports.
+      const minimum = Math.min(across, (112 - padY) / height)
+      const base = measureDock(dock, 1, width)
+      minimumStack = padY + marksHeight + height * minimum + base
+
+      // Solve for a common scale using the unscaled dock, independent of the last
+      // frame. Cap growth for tiny boards, then give spare height back to the keys.
+      const joint = room / (height + base)
+      const limit = Math.max(1, Math.min(2, column.clientWidth / 1280, across, joint))
+      encoderLimit = limit
+      const dockHeight = limit === 1 ? base : measureDock(dock, limit, width)
+      scale = Math.min(across, Math.max(minimum, (room - dockHeight) / height))
+    }
+
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(measure)
     })
-    observer.observe(el)
-    const marksObserver = marks ? new ResizeObserver(() => (marksH = marks.offsetHeight)) : null
-    if (marks && marksObserver) marksObserver.observe(marks)
-    marksH = marks?.offsetHeight ?? 0
-    measureStage()
+    for (const element of [column, marks, dock, dictionary]) {
+      if (element) observer.observe(element)
+    }
+    measure()
     return () => {
       observer.disconnect()
-      marksObserver?.disconnect()
-      cancelMeasureRaf()
+      cancelAnimationFrame(frame)
     }
   })
 
-  // Panel mount/unmount changes stage width; remeasure after layout.
+  // The cards keep their natural size when the keys shrink. Use the same
+  // width for measurement and layout so the grid wraps at the same point.
+  function dockWidthAt(width: number, factor: number) {
+    return width * Math.max(1, factor)
+  }
+
+  function measureDock(dock: HTMLElement, factor: number, width: number) {
+    const previous = dock.style.cssText
+    dock.style.setProperty('--encoder-scale', String(factor))
+    dock.style.setProperty('--fit-width', `${dockWidthAt(width, factor)}px`)
+    const height = dock.getBoundingClientRect().height
+    dock.style.cssText = previous
+    return height
+  }
+
+  const boardWidth = $derived(bounds.width * scale)
+  const dockWidth = $derived(bounds.width > 0 ? dockWidthAt(bounds.width, scale) : undefined)
   $effect(() => {
-    void comboMode
-    void dictionaryOpen
-    if (!stageEl) return
-    scheduleMeasure()
-    return cancelMeasureRaf
-  })
-
-  const KEY_SHADOW = 10
-
-  const scale = $derived.by(() => {
-    if (bounds.width <= 0 || bounds.height <= 0) return 1
-    if (stageW < 8 || stageH < 8) return 1
-    const availableHeight = marksEl
-      ? Math.max(Math.min(88, stageH), stageH - marksH - 6)
-      : stageH
-    return Math.min(stageW / bounds.width, availableHeight / (bounds.height + KEY_SHADOW))
+    if (isReady && boardWidth > 0) onBoardWidth?.(boardWidth)
   })
 
   const fitStyle = $derived(
-    `width:${bounds.width * scale}px;height:${(bounds.height + KEY_SHADOW) * scale}px`
+    `width:${boardWidth}px;height:${boardHeight * scale}px`
   )
   const canvasStyle = $derived(
     `width:${bounds.width}px;height:${bounds.height}px;transform-origin:0 0;transform:scale(${scale}) translate(${-bounds.minX}px,${-bounds.minY}px)`
@@ -432,7 +435,7 @@
   {#if comboMode}
     <ComboPanel bind:this={panel} {usedKeycodes} {usedRevision} {usedLayerLabels} />
   {/if}
-  <div class="keyboard-column" class:with-sensors={hasEncoders}>
+  <div class="keyboard-column" class:with-sensors={hasEncoders} bind:this={columnEl}>
     <div class="keyboard-stage" bind:this={stageEl}>
       <div class="keyboard-fit" style={fitStyle}>
         <div class="keyboard-canvas" style={canvasStyle} onclickcapture={captureKey}>
@@ -494,11 +497,16 @@
     </div>
     {#if hasEncoders}
       {#key editor.sensorMetadata}
-        <EncoderBar {keymap} {layerView} />
+        <EncoderBar {keymap} {layerView} {scale} {encoderLimit} {dockWidth} bind:dock={dockEl} />
       {/key}
     {/if}
     {#if offerDictionary}
-      <div class="dictionary-slot" class:open={dictionaryOpen}>
+      <div
+        class="dictionary-slot"
+        class:open={dictionaryOpen}
+        bind:this={dictionaryEl}
+        style:--minimum-stack={`${minimumStack}px`}
+      >
         <ComboDictionary
           {layout}
           combos={boardCombos}
@@ -577,7 +585,7 @@
   }
 
   .with-sensors .keyboard-stage {
-    min-height: 112px;
+    flex: none;
   }
 
   @media (max-width: 40rem) {
@@ -617,12 +625,12 @@
   }
 
   .dictionary-slot.open {
-    flex: 1 1 46%;
-    max-height: 48%;
+    flex: 0 0 46%;
   }
 
   .with-sensors .dictionary-slot.open {
     min-height: 108px;
+    max-height: calc(100% - var(--minimum-stack));
   }
 
   .dictionary-slot :global(.combo-dictionary) {

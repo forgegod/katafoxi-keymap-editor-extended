@@ -14,7 +14,16 @@
   import { deriveSensorMetadata } from '../../sensor-metadata'
   import KeyEditorHost from '../KeyEditorHost.svelte'
 
-  let { keymap, layerView }: { keymap: ParsedKeymap; layerView?: LayerView } = $props()
+  interface Props {
+    keymap: ParsedKeymap
+    layerView?: LayerView
+    scale?: number
+    encoderLimit?: number
+    dockWidth?: number
+    dock?: HTMLElement
+  }
+
+  let { keymap, layerView, scale = 1, encoderLimit = 1, dockWidth, dock = $bindable() }: Props = $props()
 
   const rows = $derived(keymap.sensorBindings ?? [])
   const shownLayers = $derived(effectiveShownLayers(layerView ?? editor.layerView, keymap.layers.length))
@@ -23,7 +32,6 @@
     ? editor.sensorMetadata
     : deriveSensorMetadata(sensorCount))
   const headingId = $props.id()
-  let dock: HTMLElement
   let editing = $state.raw<EncoderContext & { sensorIndex: number; opener: HTMLButtonElement }>()
   let hoveredLayer: number | null = null
   let focusedLayer: number | null = null
@@ -93,7 +101,13 @@
   }
 </script>
 
-<section bind:this={dock} class="encoder-bar" aria-labelledby={headingId}>
+<section
+  bind:this={dock}
+  class="encoder-bar"
+  aria-labelledby={headingId}
+  style:--encoder-scale={Math.max(1, Math.min(scale, encoderLimit))}
+  style:--fit-width={dockWidth ? `${dockWidth}px` : '100%'}
+>
   <h2 id={headingId}>Sensor bindings</h2>
   <div class="sensor-cards" style:--dock-width={`${sensors.length * 244}px`}>
     {#each sensors as { sensorIndex, label, side, rotary } (sensorIndex)}
@@ -183,23 +197,23 @@
 <style>
   .encoder-bar {
     flex: none;
-    padding: 0 8px 5px;
+    padding: 0 calc(8px * var(--encoder-scale)) calc(5px * var(--encoder-scale));
     color: var(--text);
-    font-size: var(--font-xs);
+    font-size: calc(var(--font-xs) * var(--encoder-scale));
     line-height: 1.1;
   }
 
   h2 {
-    margin: 0 0 4px;
-    font-size: var(--font-sm);
+    margin: 0 0 calc(4px * var(--encoder-scale));
+    font-size: calc(var(--font-sm) * var(--encoder-scale));
     text-align: center;
   }
 
   .sensor-cards {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
-    gap: 8px;
-    max-width: var(--dock-width);
+    gap: calc(8px * var(--encoder-scale));
+    max-width: min(var(--fit-width), calc(var(--dock-width) * var(--encoder-scale)));
     margin-inline: auto;
   }
 
@@ -207,8 +221,8 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    padding: 5px;
+    gap: calc(4px * var(--encoder-scale));
+    padding: calc(5px * var(--encoder-scale));
     border: 1px solid var(--border-soft);
     border-radius: 8px;
     background: var(--key-face);
@@ -218,31 +232,33 @@
   h3 {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: calc(5px * var(--encoder-scale));
     margin: 0;
-    padding-inline: 3px;
-    font-size: var(--font-sm);
+    padding-inline: calc(3px * var(--encoder-scale));
+    font-size: calc(var(--font-sm) * var(--encoder-scale));
   }
 
   .rotary-icon {
     flex: none;
+    width: calc(13px * var(--encoder-scale));
+    height: calc(13px * var(--encoder-scale));
   }
 
   .sensor-rows {
     flex: 1;
     display: grid;
     grid-auto-rows: 1fr;
-    gap: 3px;
+    gap: calc(3px * var(--encoder-scale));
   }
 
   .sensor-row {
     display: grid;
     align-content: center;
-    gap: 1px;
+    gap: calc(1px * var(--encoder-scale));
     min-width: 0;
-    min-height: 44px;
+    min-height: calc(44px * var(--encoder-scale));
     box-sizing: border-box;
-    padding: 2px 4px;
+    padding: calc(2px * var(--encoder-scale)) calc(4px * var(--encoder-scale));
     border-inline-start: 3px solid var(--layer-tone, var(--border-strong));
     border-radius: 4px;
     background: color-mix(in srgb, var(--layer-tone, var(--key-face)) 4%, var(--key-face));
@@ -256,7 +272,7 @@
   .sensor-summary {
     display: flex;
     align-items: baseline;
-    gap: 5px;
+    gap: calc(5px * var(--encoder-scale));
     min-width: 0;
   }
 
@@ -273,7 +289,7 @@
   .turns {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px;
+    gap: calc(4px * var(--encoder-scale));
   }
 
   .turn-btn {
@@ -282,9 +298,9 @@
     align-content: center;
     align-items: center;
     justify-content: center;
-    gap: 0 4px;
-    min-width: 24px;
-    min-height: 24px;
+    gap: 0 calc(4px * var(--encoder-scale));
+    min-width: calc(24px * var(--encoder-scale));
+    min-height: calc(24px * var(--encoder-scale));
     border: 1px solid color-mix(in srgb, var(--text) 20%, var(--border-strong));
     border-radius: 4px;
     background: var(--key-face);
@@ -292,7 +308,7 @@
     font: inherit;
     overflow-wrap: anywhere;
     cursor: pointer;
-    padding: 0 3px;
+    padding: 0 calc(3px * var(--encoder-scale));
   }
 
   .turn-btn:hover {

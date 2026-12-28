@@ -501,6 +501,37 @@ describe('App chrome', () => {
     expect(target.querySelector('.discard-changes')).toBeNull()
   })
 
+  it('shares a loaded keyboard width with the intro and clears it on unmount', async () => {
+    target.id = 'app-root'
+    const app = await renderApp()
+    const width = () => target.style.getPropertyValue('--board-width')
+    expect(width()).toBe('')
+    await loadKeyboard(localSelection())
+    const fit = target.querySelector<HTMLElement>('.keyboard-fit')!
+    expect(parseFloat(width())).toBeGreaterThan(0)
+    expect(width()).toBe(fit.style.width)
+    await unmount(app)
+    view = undefined
+    expect(width()).toBe('')
+  })
+
+  it('clears the previous board width and lets the sensor dock use the column when all keys are absent', async () => {
+    target.id = 'app-root'
+    await renderApp()
+    await loadKeyboard(localSelection())
+    expect(parseFloat(target.style.getPropertyValue('--board-width'))).toBeGreaterThan(0)
+    await loadKeyboard({
+      source: 'local',
+      layout: [{ ...oneKeyLayout[0], absent: true }],
+      keymap: { ...km('A'), sensorBindings: [[{ value: '&trans', params: [] }]] }
+    })
+    expect(target.style.getPropertyValue('--board-width')).toBe('')
+    expect(target.querySelector<HTMLElement>('.keyboard-fit')!.style.width).toBe('0px')
+    const dock = target.querySelector<HTMLElement>('.encoder-bar')!
+    expect(dock.style.getPropertyValue('--encoder-scale')).toBe('1')
+    expect(dock.style.getPropertyValue('--fit-width')).toBe('100%')
+  })
+
   it('keeps the Demo status in the site intro and symbol marks below the keys', async () => {
     target.id = 'app-root'
     const intro = document.createElement('main')
