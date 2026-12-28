@@ -69,9 +69,14 @@
 </section>
 
 <style>
+  /* Leave room for focus rings while the sticky surface spans the full scrollport. */
+  .host-symbol-picker { padding: 0 4px 4px; }
   .picker-chrome {
     position: sticky;
     top: 0;
+    z-index: 1;
+    margin-inline: -4px;
+    padding-inline: 4px;
     display: flex;
     align-items: center;
     gap: 8px;

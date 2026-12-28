@@ -181,9 +181,11 @@
     {/if}
   </div>
   {#if target && armed}
-    <div class="catalog">
+    <div class="catalog-panel">
       <strong>Edit {target.name} {target.labels[armed.level]} · {zmk}</strong>
-      <HostSymbolPicker language={target.language} onPick={pick} />
+      <div class="catalog">
+        <HostSymbolPicker language={target.language} onPick={pick} />
+      </div>
     </div>
   {/if}
 </div>
@@ -232,10 +234,15 @@
   .slot small { display: block; font-size: var(--font-xs); }
   .arrows button, .revert { width: 28px; padding: 0; font-size: var(--font-icon); }
   select { width: 100%; }
-  .catalog {
+  .catalog-panel {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
     max-height: 340px;
-    padding: 4px;
+    padding: 4px 0;
+  }
+  .catalog-panel > strong { padding-inline: 4px; }
+  .catalog {
     overflow-y: auto;
     scroll-padding-top: 48px;
   }

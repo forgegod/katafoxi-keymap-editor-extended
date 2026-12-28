@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { openSource } from './helpers'
 
 const SOURCE = `#include <behaviors.dtsi>
@@ -15,8 +15,7 @@ async function loadClipboard(page: Page) {
   await expect(picker).toBeHidden()
 }
 
-test('the inline picker stays inside KeyEditor and uses ordinary Tab navigation at 360px', async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 640 })
+async function openOsCharacters(page: Page) {
   await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
   await page.goto('/')
   await loadClipboard(page)
@@ -32,6 +31,18 @@ test('the inline picker stays inside KeyEditor and uses ordinary Tab navigation 
   await expect(dialog.locator('[aria-modal=true]')).toHaveCount(0)
   const catalog = dialog.getByRole('region', { name: 'Host symbol catalog' })
   await expect(catalog).toBeVisible()
+  return { dialog, host, os, catalog }
+}
+
+async function expectNoOverflow(dialog: Locator) {
+  for (const selector of ['.key-editor-main', '.decode-table', '.catalog']) {
+    expect(await dialog.locator(selector).evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  }
+}
+
+test('the inline picker stays inside KeyEditor and uses ordinary Tab navigation at 360px', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 })
+  const { dialog, host, os, catalog } = await openOsCharacters(page)
   await os.press('Tab')
   await expect(dialog.getByLabel('Left language column')).toBeFocused()
   const tap = dialog.getByRole('button', { name: /^Edit English tap/ })
@@ -41,10 +52,64 @@ test('the inline picker stays inside KeyEditor and uses ordinary Tab navigation 
   await expect(dialog.locator('.key-editor-count')).toContainText('1 OS character staged')
   await catalog.getByRole('button', { name: 'Clear level' }).click()
   await expect(tap).toHaveAttribute('data-keysym', 'NoSymbol')
-  for (const selector of ['.key-editor-main', '.decode-table', '.catalog']) {
-    expect(await dialog.locator(selector).evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
-  }
+  await expectNoOverflow(dialog)
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await expect(host.getByRole('button', { name: 'Profile English: System · OS built-in' })).toBeVisible()
 })
+
+for (const theme of ['light', 'dark']) {
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
+    test(`the catalog header covers scrolled glyphs in ${theme} at ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await page.addInitScript(scheme => localStorage.setItem('color-scheme-preference', scheme), theme)
+      const { dialog } = await openOsCharacters(page)
+      await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
+      const scrollport = dialog.locator('.catalog')
+      const result = await scrollport.evaluate(async el => {
+        await document.fonts.ready
+        const chrome = el.querySelector('.picker-chrome')!
+        const glyph = el.querySelector('.glyph')!
+        // The entire catalog is taller than the editor's visible area on mobile.
+        chrome.scrollIntoView({ block: 'center' })
+        const port = el.getBoundingClientRect()
+        el.scrollTop = 1
+        const firstGap = chrome.getBoundingClientRect().top - port.top
+
+        // Put a real button across the scrollport edge, even if the row height changes.
+        const row = glyph.getBoundingClientRect()
+        el.scrollTop += row.top + row.height / 2 - port.top
+        const tile = glyph.getBoundingClientRect()
+        const header = chrome.getBoundingClientRect()
+        const x = tile.left + tile.width / 2
+        return {
+          firstGap,
+          gap: header.top - port.top,
+          crossesEdge: tile.top < port.top && tile.bottom > port.top + 4,
+          covered: [1, 3].map(dy => chrome.contains(document.elementFromPoint(x, port.top + dy))),
+          background: getComputedStyle(chrome).backgroundColor,
+          paper: getComputedStyle(el.closest('.key-editor-main')!).backgroundColor
+        }
+      })
+      expect(result.crossesEdge).toBe(true)
+      expect(result.gap).toBeLessThanOrEqual(0.5)
+      expect(result.covered).toEqual([true, true])
+      expect(result.firstGap).toBeLessThanOrEqual(0.5)
+      expect(result.background).toBe(result.paper)
+      expect(result.background).toMatch(/^rgb\(/)
+
+      // Tabbing from the sticky controls must reveal the hidden row and its focus ring.
+      await scrollport.getByRole('button', { name: 'Clear level' }).press('Tab')
+      const firstGlyph = scrollport.locator('.glyph').first()
+      await expect(firstGlyph).toBeFocused()
+      const clearance = await firstGlyph.evaluate(el => {
+        const header = el.closest('.catalog')!.querySelector('.picker-chrome')!
+        const style = getComputedStyle(el)
+        const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)
+        return el.getBoundingClientRect().top - ring - header.getBoundingClientRect().bottom
+      })
+      expect(clearance).toBeGreaterThanOrEqual(0)
+      await expectNoOverflow(dialog)
+    })
+  }
+}
