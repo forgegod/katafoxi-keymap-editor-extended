@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { getSharpMipDisplayCatalog } from '@keymap-editor/keymap-core'
-  import { onMount, tick } from 'svelte'
+  import { getSharpMipDisplayCatalog, studioBoardKeymap } from '@keymap-editor/keymap-core'
+  import { onMount, setContext, tick } from 'svelte'
+  import { USB_LIMITS, USB_PICKER, type UsbPickerBridge } from './lib/usb-studio'
   import * as config from './lib/config'
   import { setDefinitionsContext } from './lib/context'
   import { editor } from './lib/editor.svelte.js'
@@ -48,6 +49,39 @@
   let buildRefresh = $state(0)
   let boardWidth = $state(0)
   let openSourceRequest = $state<string | null>(null)
+  const usbPicker = $state<UsbPickerBridge>({ pending: false })
+  setContext(USB_PICKER, usbPicker)
+  const usb = $derived(editor.source === 'usb')
+  const boardKeymap = $derived(usb && editor.usbSelection && editor.draftKeymap
+    ? studioBoardKeymap(editor.draftKeymap, editor.usbSelection.studio, usbPicker.unicodeId)
+    : editor.draftKeymap)
+  // Carry the physical position through the shared canvas even if layout order changes.
+  const boardLayout = $derived(usb
+    ? editor.layout?.map((key, index) => ({ ...key, label: String(index) }))
+    : editor.layout)
+
+  function selectUsbKey(event: MouseEvent) {
+    if (!usb || !(event.target instanceof Element)) return
+    const slot = event.target.closest<HTMLElement>('.layer-slot[data-layer]')
+    const position = slot?.closest<HTMLElement>('.key')?.dataset.label
+    if (!slot || position == null) return
+    event.stopPropagation()
+    if (editor.usbStatus?.busy) return
+    openSourceRequest = 'usb'
+    usbPicker.select?.(Number(slot.dataset.layer), Number(position))
+  }
+
+  // The shared layer strip also owns visibility and colors. Gate only its
+  // management disclosure and remount it closed at the USB boundary.
+  function restrictLayerManagement(node: HTMLElement) {
+    if (!usb) return
+    const manage = node.querySelector<HTMLButtonElement>('[aria-controls="layer-details-area"]')
+    if (manage) {
+      manage.disabled = true
+      manage.setAttribute('aria-describedby', 'usb-limits')
+    }
+  }
+
   let tourExpandLegend = $state(false)
   let tourRestartKey = $state(0)
   let clipboardExport = $state<ClipboardCopySheet | null>(null)
@@ -291,6 +325,11 @@
   </div>
 
   <div class="app-body">
+    {#if usb || usbPicker.pending}
+      <p class="usb-limits" id="usb-limits" role="note">
+        <strong>USB Studio limits.</strong> {USB_LIMITS}
+      </p>
+    {/if}
     <div class="app-top">
       <div class="chrome-editor">
       <!-- Pipeline chrome: buttons use Common/Button (not #actions descendant styles). -->
@@ -369,27 +408,33 @@
 
             {#if editor.draftKeymap}
               <div class="chrome-group firmware-tools">
-                <MacroPanel />
-                <BehaviorPanel />
-                <LayoutDiscovery />
-                {#key editor.source}
-                  {#key editor.displayConfig}
-                    <DisplayCombinationsPanel
-                      catalog={getSharpMipDisplayCatalog()}
-                      declared={editor.declaredDisplay}
-                      source={editor.source}
-                      exportName={editor.draftKeymap.keyboard ?? editor.draftKeymap.layout}
-                      unavailableReason={editor.displayUnavailableReason}
-                      currentKconfigLines={editor.displayConfLines}
-                      staged={editor.stagedDisplayConfig}
-                      stageBlocker={editor.firmwareEditBlocker()}
-                      previewOnly={editor.source !== 'github' || !editor.displayConfig?.confPath}
-                      saving={editor.saving}
-                      onStage={staged => editor.stageDisplayConfig(staged)}
-                      onCancel={() => editor.stageDisplayConfig(null)}
-                    />
+                {#if usb}
+                  {#each ['Macros', 'Behaviors', 'Combos', 'Displays', 'Encoders'] as tool}
+                    <Button disabled aria-describedby="usb-limits">{tool}</Button>
+                  {/each}
+                {:else}
+                  <MacroPanel />
+                  <BehaviorPanel />
+                  <LayoutDiscovery />
+                  {#key editor.source}
+                    {#key editor.displayConfig}
+                      <DisplayCombinationsPanel
+                        catalog={getSharpMipDisplayCatalog()}
+                        declared={editor.declaredDisplay}
+                        source={editor.source}
+                        exportName={editor.draftKeymap.keyboard ?? editor.draftKeymap.layout}
+                        unavailableReason={editor.displayUnavailableReason}
+                        currentKconfigLines={editor.displayConfLines}
+                        staged={editor.stagedDisplayConfig}
+                        stageBlocker={editor.firmwareEditBlocker()}
+                        previewOnly={editor.source !== 'github' || !editor.displayConfig?.confPath}
+                        saving={editor.saving}
+                        onStage={staged => editor.stageDisplayConfig(staged)}
+                        onCancel={() => editor.stageDisplayConfig(null)}
+                      />
+                    {/key}
                   {/key}
-                {/key}
+                {/if}
               </div>
             {/if}
 
@@ -482,7 +527,13 @@
           </div>
 
           {#if editor.draftKeymap}
-            <HostLegendView />
+            {#if usb}
+              <Button class="usb-scheme" aria-pressed={editor.schemeMode} onclick={() => editor.schemeMode = !editor.schemeMode}>
+                {editor.schemeMode ? 'Hide matrix scheme' : 'Show matrix scheme'}
+              </Button>
+            {:else}
+              <HostLegendView />
+            {/if}
           {/if}
         </div>
 
@@ -534,19 +585,21 @@
           <div class="chrome-group chrome-host" role="group" aria-label="What the OS types">
             <HostPipeline />
           </div>
-          <div class="host-legend-wrap">
-            <HostLegendPicker forceOpen={tourExpandLegend} />
-          </div>
+          {#key usb}
+            <div class="host-legend-wrap" use:restrictLayerManagement>
+              <HostLegendPicker forceOpen={!usb && tourExpandLegend} />
+            </div>
+          {/key}
         </div>
       {/if}
     </div>
   </div>
 
-  <div class="board-stack">
-    {#if editor.definitions && editor.layout && editor.draftKeymap}
+  <div class="board-stack" class:usb onclickcapture={selectUsbKey}>
+    {#if editor.definitions && boardLayout && boardKeymap}
       <Keyboard
-        layout={editor.layout}
-        keymap={editor.draftKeymap}
+        layout={boardLayout}
+        keymap={boardKeymap}
         onBoardWidth={width => (boardWidth = width)}
         onUpdate={next => editor.updateKeymap(next)}
         hostView={editor.hostLegend}
@@ -598,6 +651,33 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
+  }
+
+  .usb-limits {
+    flex: none;
+    margin: 0;
+    padding: 6px 12px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: var(--font-sm);
+    line-height: 1.4;
+    border-inline-start: 4px solid var(--accent);
+  }
+
+  .app-body :global(button[aria-describedby="usb-limits"]) {
+    opacity: 1;
+    color: var(--text);
+    background: var(--surface-sunken);
+    border: 1px dashed var(--text-muted);
+    cursor: not-allowed;
+  }
+
+  .app-body :global(.usb-scheme) {
+    border-color: var(--text-muted);
+  }
+
+  .board-stack.usb :global(.layer-slot .code) {
+    color: var(--key-ink);
   }
 
   .app-top {

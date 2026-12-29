@@ -380,3 +380,90 @@ describe('buildStudioSetLayerBinding', () => {
       .toMatchObject({ status: 'refused', reason: 'macro-definitions' })
   })
 })
+
+describe('Studio metadata projections', () => {
+  const hid = { name: 'Key', hidUsage: { keyboardMax: 0xe7, consumerMax: 0x224 } }
+  const numeric = { min: 0, max: 0x10ffff }
+  function fixture(displayName: string, param1: core.StudioParameterValue[], param2: core.StudioParameterValue[] = []) {
+    const session: core.StudioRpcSessionResponses = sessionFixture()
+    session.getBehaviorDetails[0].behaviors.getBehaviorDetails = { id: 37, displayName, metadata: [{ param1, param2 }] }
+    session.getKeymap.keymap.getKeymap.layers[1].name = 'Raise'
+    return session
+  }
+  function project(session: core.StudioRpcSessionResponses, param1: number, param2 = 0) {
+    const wire = { behaviorId: 37, param1, param2 }
+    session.getKeymap.keymap.getKeymap.layers[0].bindings[0] = wire
+    const mapped = core.mapStudioRpcSession(session)
+    if (mapped.status !== 'ready') throw new Error(JSON.stringify(mapped))
+    const { keymap, studio } = mapped.selection
+    const view = core.studioBoardKeymap(keymap, studio)
+    expect(core.buildStudioSetLayerBinding(session, 0, 0, keymap.layers[0][0])).toMatchObject({
+      request: { keymap: { setLayerBinding: { binding: wire } } }
+    })
+    return view.layers[0][0]
+  }
+
+  it('uses the active host columns and keeps shortcuts and page-specific keycodes distinct', () => {
+    const session = fixture('Key press', [hid])
+    const binding = project(session, 0x7001c)
+    const hostView = core.addHostLanguage(core.standardHostLegendView(), 'de')
+    const legend = core.composeKey({ binding, hostView })!
+    expect(core.formatKeycapFace(core.keycapFace(legend))).toMatch(/^yY..zZ/u)
+    expect(core.encodeKeyBinding(project(session, 0x02070004))).toBe('LS(A)')
+    expect(core.encodeKeyBinding(project(session, 0x810c00e9))).toBe('LC(RG(C_VOL_UP))')
+    expect(core.encodeKeyBinding(project(session, 0x0c0224))).toBe('C_AC_BACK')
+    expect(core.encodeKeyBinding(project(session, 0x0c0001))).toBe('0xc0001')
+  })
+
+  it('round-trips every modifier mask without admitting invalid pages or out-of-range usage IDs', () => {
+    const session = fixture('Key press', [hid])
+    const validate = (value: number) => core.buildValidatedStudioSetLayerBinding(session, 0, 0, {
+      value: 37, params: [{ value, params: [] }, { value: 0, params: [] }]
+    })
+    for (let mask = 0; mask <= 255; mask++) {
+      const value = mask * 0x1000000 + 0x70004
+      const { usage, modifiers } = core.decodeStudioHid(value)
+      expect(core.encodeStudioHid(usage, modifiers)).toBe(value)
+      expect(validate(value)).toMatchObject({ status: 'encoded', request: { keymap: { setLayerBinding: { binding: { param1: value } } } } })
+    }
+    for (const invalid of [0xff070000, 0xff0700e8, 0xff0c0225, 0xff0d0001, -1, 0x100070004]) {
+      expect(validate(invalid).status).toBe('refused')
+    }
+    expect(core.studioKeycodeChoices([hid]).every(({ usage }) => validate(usage).status === 'encoded')).toBe(true)
+  })
+
+  it('resolves non-sequential layer IDs, constants including zero and nil badges', () => {
+    expect(project(fixture('Layer', [{ name: '', layerId: {} }]), 2).value).toBe('Raise')
+    expect(project(fixture('Output', [{ name: 'OUT_TOG', constant: 0 }]), 0).value).toBe('OUT_TOG')
+    expect(project(fixture('Transparent', [{ name: '', nil: {} }]), 0).value).toBe('▽')
+    expect(project(fixture('None', []), 0).value).toBe('✕')
+    expect(project(fixture('Bootloader', []), 0).value).toBe('Bootloader')
+  })
+
+  it('keeps literal digits, spaces, supplementary characters and an empty Shift distinct', () => {
+    expect(core.expandStudioUnicodeBinding(core.studioCharacterBinding('1', ' ')!)).toEqual({ param1: 49, param2: 32 })
+    expect(core.expandStudioUnicodeBinding(core.studioCharacterBinding('🙂', '')!)).toEqual({ param1: 0x1f642, param2: 0 })
+    expect(core.studioCharacterBinding('ab', '')).toBeNull()
+    expect(core.studioCharacterBinding('a', '\ud800')).toBeNull()
+  })
+
+  it('only offers second parameters belonging to the chosen first cell', () => {
+    const details = fixture('Command', [{ name: 'Select', constant: 1 }], [hid])
+      .getBehaviorDetails[0].behaviors.getBehaviorDetails
+    details.metadata.push({ param1: [{ name: 'Clear', constant: 2 }], param2: [] })
+    expect(core.studioCellOptions(details, [], 1)[1]).toEqual([hid])
+    expect(core.studioCellOptions(details, [], 2)[1]).toEqual([{ name: 'Unused', nil: {} }])
+    expect(core.studioCellOptions(details, [], 3)[1]).toEqual([])
+  })
+
+  it('only shows Unicode for supported scalar pairs in one accepting numeric set', () => {
+    const session = fixture('&uc', [{ name: '', range: numeric }], [{ name: '', range: numeric }])
+    expect(project(session, 94, 176).value).toBe('^ °')
+    expect(project(session, 0xe4, 0xc4).value).toBe('ä Ä')
+    expect(project(session, 0x1f642, 0).value).toBe('🙂')
+    expect(project(session, 0xd800, 0).value).toBe('55296 0')
+    session.getBehaviorDetails[0].behaviors.getBehaviorDetails.displayName = 'Duration'
+    expect(project(session, 94, 176).value).toBe('94 176')
+    expect(project(fixture('Unicode', [hid]), 0x70004).params[0].value).toBe('A')
+  })
+})

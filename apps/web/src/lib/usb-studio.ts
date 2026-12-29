@@ -3,6 +3,16 @@ import { call_rpc, create_rpc_connection, type RpcConnection, type Notification 
 import { connect as serial_connect } from '@zmkfirmware/zmk-studio-ts-client/transport/serial'
 import type { UsbKeyboardSelection } from './editor/types'
 
+// The source picker stays mounted while its menu is closed.
+export const USB_PICKER = Symbol('USB picker')
+export interface UsbPickerBridge {
+  pending: boolean
+  select?: (layer: number, position: number) => void
+  unicodeId?: number
+}
+
+export const USB_LIMITS = 'ZMK Studio RPC can only read and patch individual compiled layer bindings. To change macros, combos, layer structure, conditional layers, custom behaviors or hold-taps, rotary encoder bindings or Kconfig (display styles and Raw HID telemetry), edit .keymap or .conf and reflash.'
+
 export type UsbStudioStatus = {
   state: 'unavailable' | 'disconnected' | 'connecting' | 'locked' | 'unlocked'
   deviceName?: string
@@ -105,9 +115,11 @@ export class UsbStudio {
       const response = await this.request(session, encoded.request)
       this.assertWritable(session, version)
       if (response.keymap?.setLayerBinding !== 0) throw new Error('Keyboard refused the binding; no saved baseline changed.')
-      const readback = await this.readSettings(session, version)
+      const readback = await this.readSettings(session, version, responses)
       if (JSON.stringify(readback.keymap.layers[layerIndex]?.[keyPosition]) !== JSON.stringify(candidate)) throw new Error('USB binding readback failed; saved baseline unchanged.')
-      session.responses = { ...readback.responses, getBehaviorDetails: responses.getBehaviorDetails }
+      session.responses = readback.responses
+      // Refresh display metadata only after an acknowledged write and matching readback.
+      session.selection!.studio.behaviors = readback.behaviors
       session.snapshot = { keymap: readback.keymap, baseline: session.snapshot!.baseline }
       this.report(session, 'Keyboard binding changed, not saved. Save keyboard settings explicitly.', session.snapshot)
       return true
@@ -169,21 +181,21 @@ export class UsbStudio {
     }
   }
 
-  private async readSettings(session: Session, version: number) {
+  private async readSettings(session: Session, version: number, previous = session.responses) {
     const getPhysicalLayouts = await this.request(session, { keymap: { getPhysicalLayouts: true } })
     this.assertWritable(session, version)
     const getKeymap = await this.request(session, { keymap: { getKeymap: true } })
     this.assertWritable(session, version)
     const getLockState = await this.request(session, { core: { getLockState: true } })
     this.assertWritable(session, version)
-    const responses = { ...session.responses, getPhysicalLayouts, getKeymap, getLockState }
+    const responses = { ...previous, getPhysicalLayouts, getKeymap, getLockState }
     const mapped = mapStudioRpcSession(responses)
     if (mapped.status !== 'ready') throw new Error('Keyboard readback unavailable; reconnect before editing.')
     if (JSON.stringify(mapped.selection.layout) !== JSON.stringify(session.selection!.layout) ||
         JSON.stringify(mapped.selection.studio.layerIds) !== JSON.stringify(session.selection!.studio.layerIds)) {
       throw new Error('Keyboard layout changed; reconnect to load its new positions before editing.')
     }
-    return { responses, keymap: mapped.selection.keymap }
+    return { responses, keymap: mapped.selection.keymap, behaviors: mapped.selection.studio.behaviors }
   }
 
   disconnect(): void {
