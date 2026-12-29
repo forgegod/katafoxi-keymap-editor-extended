@@ -6,7 +6,9 @@ import {
   findIncompatibleCentralStyleForBongoCat,
   getManagedCentralDisplayKconfigSymbols,
   getSharpMipDisplayCatalog,
+  isKconfigSymbolEnabled,
   SHARP_MIP_BONGO_CAT_PRESET_ID,
+  SHARP_MIP_BONGO_CAT_SYMBOL,
   encodeHostKeymapSnapshot,
   HOST_KEYMAP_SNAPSHOT_PATH,
   isRepositoryKeymapPath,
@@ -615,7 +617,7 @@ export async function commitChanges(
     if (slots.length && ([...requiredRoles].some(role => !slots.some(slot => slot.role === role)) ||
         slots.some(slot => slot.width_px !== catalog.capability.width_px || slot.height_px !== catalog.capability.height_px ||
           slot.orientation !== catalog.capability.orientation || !catalog.capability.rotation_supported.includes(slot.rotation_deg)))) {
-      throw new RepositorySelectionError('Display preset does not match the declared slots')
+      throw new RepositorySelectionError('Display configuration does not match the declared slots')
     }
     let setAssignments: Record<string, string> | undefined
     let managedSymbols: string[] | undefined
@@ -638,7 +640,8 @@ export async function commitChanges(
       inverted: patch.inverted, rotate180: patch.rotate180,
       durationMs: patch.durationMs ?? primaryPreset?.defaultDurationMs
     })
-    if (presets.some(preset => preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID) &&
+    if ((presets.some(preset => preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID) ||
+        isKconfigSymbolEnabled(result.content, SHARP_MIP_BONGO_CAT_SYMBOL)) &&
         findIncompatibleCentralStyleForBongoCat(catalog, result.content)) {
       throw new RepositorySelectionError(BONGO_CAT_STYLE_REQUIREMENT)
     }

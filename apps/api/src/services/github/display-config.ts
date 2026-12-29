@@ -368,7 +368,27 @@ export function detectDisplayShieldInBuildYaml(
 }
 
 function splitAssignmentAndComment(lineText: string): { code: string; trailing: string } {
-  const hashIndex = lineText.indexOf('#')
+  let inQuotes = false
+  let hashIndex = -1
+  for (let i = 0; i < lineText.length; i++) {
+    const ch = lineText[i]
+    if (inQuotes) {
+      if (ch === '\\') {
+        i++
+        continue
+      }
+      if (ch === '"') inQuotes = false
+      continue
+    }
+    if (ch === '"') {
+      inQuotes = true
+      continue
+    }
+    if (ch === '#') {
+      hashIndex = i
+      break
+    }
+  }
   if (hashIndex === -1) return { code: lineText, trailing: '' }
   const before = lineText.slice(0, hashIndex)
   const code = before.trimEnd()
@@ -665,7 +685,10 @@ export function detectDisplayCapabilityState(
 function isCentralOptionValueRecord(value: unknown): value is Record<string, CentralOptionValue> {
   if (!isPlainRecord(value)) return false
   return Object.values(value).every(
-    entry => typeof entry === 'boolean' || typeof entry === 'number' || typeof entry === 'string'
+    entry =>
+      typeof entry === 'boolean' ||
+      (typeof entry === 'number' && Number.isFinite(entry)) ||
+      typeof entry === 'string'
   )
 }
 
@@ -717,10 +740,14 @@ export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
   }
 
   const catalog = getSharpMipDisplayCatalog()
+  const preset = hasPreset ? catalog.presets.find(p => p.id === value.presetId) : undefined
+  const centralStyleObj = hasCentralStyle
+    ? catalog.centralStyles?.find(entry => entry.id === value.centralStyleId)
+    : undefined
+
   let presetId: string | undefined
   let centralPresetId: string | undefined
   if (hasPreset) {
-    const preset = catalog.presets.find(p => p.id === value.presetId)
     if (!preset || !isDisplayPresetAvailable(preset)) {
       throw new RepositorySelectionError('Unavailable display preset')
     }
@@ -733,7 +760,7 @@ export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
     }
     try {
       emitDisplayPresetKconfig(catalog, preset.id, {
-        inverted: value.inverted,
+        inverted: preset.supportsInvert || !centralStyleObj?.supportsInvert ? value.inverted : undefined,
         rotate180: value.rotate180,
         durationMs: value.durationMs
       })
@@ -749,23 +776,24 @@ export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
   let centralStyleOptions: Record<string, CentralOptionValue> | undefined
   let centralAddonOptions: Record<string, CentralOptionValue> | undefined
   if (hasCentralStyle) {
-    const style = catalog.centralStyles?.find(entry => entry.id === value.centralStyleId)
-    if (!style || !isCentralStyleAvailable(style)) {
+    if (!centralStyleObj || !isCentralStyleAvailable(centralStyleObj)) {
       throw new RepositorySelectionError('Unavailable central display style')
     }
     const addonIds = value.centralAddonIds !== undefined ? [...new Set(value.centralAddonIds)] : undefined
     try {
-      emitCentralStyleKconfig(style, {
+      emitCentralStyleKconfig(centralStyleObj, {
         addonIds,
         styleOptions: value.centralStyleOptions,
         addonOptions: value.centralAddonOptions,
-        inverted: !hasPreset ? value.inverted : undefined,
+        inverted: !hasPreset || (!preset?.supportsInvert && centralStyleObj.supportsInvert)
+          ? value.inverted
+          : undefined,
         rotate180: !hasPreset ? value.rotate180 : undefined
       })
     } catch {
       throw new RepositorySelectionError('Invalid central display options')
     }
-    centralStyleId = style.id
+    centralStyleId = centralStyleObj.id
     centralAddonIds = addonIds
     centralStyleOptions = value.centralStyleOptions ? { ...value.centralStyleOptions } : undefined
     centralAddonOptions = value.centralAddonOptions ? { ...value.centralAddonOptions } : undefined

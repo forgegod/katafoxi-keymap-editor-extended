@@ -937,7 +937,7 @@
                         class="display-diff-line"
                         class:is-add={line.kind === 'add'}
                         class:is-remove={line.kind === 'remove'}
-                      >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}{:else}Select a preset to preview Kconfig changes.{/if}</pre>
+                      >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}{:else}Select a style, add-on, or preset to preview Kconfig changes.{/if}</pre>
                 {#if centralPreview?.error}
                   <p role="alert">{centralPreview.error}</p>
                 {:else if centralPreview?.config && (sandbox || previewOnly)}

@@ -198,6 +198,21 @@ describe('validateDisplayPatch', () => {
       centralAddonIds: ['raw_hid_telemetry'],
       centralAddonOptions: { layouts: 'EN\nCONFIG_BAD=y' }
     })).toThrow(/Invalid central display options/)
+
+    for (const invalidOptions of [
+      { timeout_ms: Number.NaN },
+      { timeout_ms: Number.POSITIVE_INFINITY },
+      { timeout_ms: 499 },
+      { timeout_ms: 10001 },
+      { unknown_option: true }
+    ]) {
+      expect(() => validateDisplayPatch({
+        confPath: 'config/device.conf',
+        centralStyleId: 'default',
+        centralAddonIds: ['raw_hid_telemetry'],
+        centralAddonOptions: invalidOptions
+      })).toThrow(/Invalid display config|Invalid central display options/)
+    }
   })
 })
 
@@ -548,6 +563,42 @@ describe('applyKconfigDisplayPatch', () => {
       ).content
     ).toBe(
       '# CONFIG_SHARP_MIP_DISPLAY_PRESET_OLD=y\nCONFIG_SHARP_MIP_CENTRAL_KEEP=y\nCONFIG_SHARP_MIP_DISPLAY_PRESET_NEW=y\n'
+    )
+
+    expect(
+      applyKconfigDisplayPatch(
+        [
+          '# keep',
+          'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y',
+          'CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y',
+          'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS="EN#1,DE"  # layout comment',
+          'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIMEOUT_MS=5000 # ms',
+          ''
+        ].join('\r\n'),
+        {
+          setAssignments: {
+            CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT: 'y',
+            CONFIG_SHARP_MIP_CENTRAL_RAW_HID: 'y',
+            CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS: '"DE,US"',
+            CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIMEOUT_MS: '2500'
+          },
+          managedSymbols: [
+            'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT',
+            'CONFIG_SHARP_MIP_CENTRAL_RAW_HID',
+            'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS',
+            'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIMEOUT_MS'
+          ]
+        }
+      ).content
+    ).toBe(
+      [
+        '# keep',
+        'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS="DE,US"  # layout comment',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIMEOUT_MS=2500 # ms',
+        ''
+      ].join('\r\n')
     )
 
     expect(

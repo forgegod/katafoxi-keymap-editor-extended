@@ -4,10 +4,13 @@ import {
   emitCentralStyleKconfig,
   encodeHostKeymapSnapshot,
   findIncompatibleCentralStyleForBongoCat,
+  getManagedCentralDisplayKconfigSymbols,
   getSharpMipDisplayCatalog,
   isCentralStyleAvailable,
   isDisplayPresetAvailable,
+  isKconfigSymbolEnabled,
   SHARP_MIP_BONGO_CAT_PRESET_ID,
+  SHARP_MIP_BONGO_CAT_SYMBOL,
   type DisplayConfigPatch,
   type HostKeymapSnapshot,
   type LayoutKey,
@@ -92,27 +95,36 @@ export async function publishKeymap(
       ))) {
         throw new Error('Cannot publish an unavailable display preset.')
       }
+      let emittedCentralLines: string[] = []
       if (centralStyle) {
         const style = catalog.centralStyles?.find(entry => entry.id === centralStyle.styleId)
         if (!style || !isCentralStyleAvailable(style)) {
           throw new Error('Cannot publish an unavailable central display style.')
         }
-        emitCentralStyleKconfig(style, {
+        const primaryPreset = presetId ? catalog.presets.find(preset => preset.id === presetId) : undefined
+        emittedCentralLines = emitCentralStyleKconfig(style, {
           addonIds: centralStyle.addonIds,
           styleOptions: centralStyle.styleOptions,
           addonOptions: centralStyle.addonOptions,
-          inverted: !presetId ? options.inverted : undefined,
+          inverted: !presetId || (!primaryPreset?.supportsInvert && style.supportsInvert) ? options.inverted : undefined,
           rotate180: !presetId ? options.rotate180 : undefined
         })
       }
-      if (centralPresetId === SHARP_MIP_BONGO_CAT_PRESET_ID) {
-        const effectiveConf = centralStyle
-          ? [`${catalog.centralStyles?.find(entry => entry.id === centralStyle.styleId)?.kconfigSymbol ?? ''}=y`]
-          : (report.confLines ?? [])
-        if (findIncompatibleCentralStyleForBongoCat(catalog, effectiveConf)) {
-          editor.applySaveFailure({ errors: [BONGO_CAT_STYLE_REQUIREMENT] })
-          return false
-        }
+      const managedCentral = centralStyle ? new Set(getManagedCentralDisplayKconfigSymbols(catalog)) : null
+      const baseConfLines = (report.confLines ?? []).filter(line => {
+        if (!managedCentral) return true
+        const match = /^\s*(CONFIG_[A-Z0-9_]+)\s*=/.exec(line)
+        return !match || !managedCentral.has(match[1])
+      })
+      const effectiveConf = [
+        ...baseConfLines,
+        ...emittedCentralLines,
+        ...(centralPresetId === SHARP_MIP_BONGO_CAT_PRESET_ID ? [`${SHARP_MIP_BONGO_CAT_SYMBOL}=y`] : [])
+      ]
+      if (isKconfigSymbolEnabled(effectiveConf, SHARP_MIP_BONGO_CAT_SYMBOL) &&
+          findIncompatibleCentralStyleForBongoCat(catalog, effectiveConf)) {
+        editor.applySaveFailure({ errors: [BONGO_CAT_STYLE_REQUIREMENT] })
+        return false
       }
 
       patch = {

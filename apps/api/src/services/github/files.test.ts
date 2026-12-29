@@ -822,6 +822,29 @@ describe('commitChanges', () => {
     })
   })
 
+  it('rejects switching to an incompatible central style when Bongo Cat is already enabled without runtime switch', async () => {
+    const request = mockGithub({
+      ...displayFiles,
+      ...gitCommitEndpoints('main'),
+      [confPath]: displayFiles[confPath] + 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\r\n'
+    })
+    await expect(commitDisplay({ confPath, centralStyleId: 'compact' })).rejects.toThrow(
+      'Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
+    )
+    expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
+  })
+
+  it('allows switching to Compact when Bongo Cat and runtime switching are already enabled', async () => {
+    const conf = displayFiles[confPath] +
+      'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\r\nCONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y\r\n'
+    const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main'), [confPath]: conf })
+    await commitDisplay({ confPath, centralStyleId: 'compact' })
+    expect(treeBlobs(request).tree?.at(-1)).toMatchObject({
+      path: confPath,
+      content: conf + 'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y\r\n'
+    })
+  })
+
   it('rejects Bongo Cat when the selected layout declares only a peripheral slot', async () => {
     const request = mockGithub({
       ...displayFiles,
