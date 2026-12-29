@@ -1,4 +1,5 @@
 import { bindings, defineConfig, defineContainer, exports } from "cf/config";
+import { readBuildMetadata } from "../web/src/lib/build-metadata.js";
 
 const WORKER_NAME = "zmkee";
 
@@ -8,6 +9,7 @@ const keymapContainer = defineContainer({
 		dockerfile: "../../Dockerfile",
 		buildContext: "../..",
 		buildVars: {
+			...readBuildMetadata(),
 			VITE_ENABLE_GITHUB: "true",
 			VITE_ENABLE_LOCAL: "false",
 			VITE_GITHUB_APP_NAME: "zmkee",
