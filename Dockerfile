@@ -17,6 +17,13 @@ RUN pnpm install --frozen-lockfile
 
 FROM deps AS build
 COPY . .
+# Public release metadata from the checkout. The build context excludes .git.
+ARG APP_COMMIT_SHA=
+ARG APP_COMMIT_COUNT=
+ARG APP_BUILD_DATE=
+ENV APP_COMMIT_SHA=$APP_COMMIT_SHA \
+    APP_COMMIT_COUNT=$APP_COMMIT_COUNT \
+    APP_BUILD_DATE=$APP_BUILD_DATE
 # Bake GitHub UI flags into the SPA (not secrets). Override at deploy via --build-arg.
 ARG VITE_ENABLE_GITHUB=true
 ARG VITE_GITHUB_APP_NAME=
