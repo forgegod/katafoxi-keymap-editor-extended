@@ -71,16 +71,24 @@
     usbPicker.select?.(Number(slot.dataset.layer), Number(position))
   }
 
-  // The shared layer strip also owns visibility and colors. Gate only its
-  // management disclosure and remount it closed at the USB boundary.
-  function restrictLayerManagement(node: HTMLElement) {
-    if (!usb) return
-    const manage = node.querySelector<HTMLButtonElement>('[aria-controls="layer-details-area"]')
-    if (manage) {
-      manage.disabled = true
-      manage.setAttribute('aria-describedby', 'usb-limits')
+  // Keep the shared layer strip's visibility and color controls interactive.
+  // Its management button can be replaced or have its attributes reset by
+  // a render. Observe only the USB strip, which remounts on source changes.
+  let layerStrip = $state<HTMLDivElement>()
+  $effect(() => {
+    const strip = layerStrip
+    if (!usb || !strip) return
+    const restrict = () => {
+      const manage = strip.querySelector<HTMLButtonElement>('[aria-controls="layer-details-area"]')
+      if (!manage) return
+      if (!manage.disabled) manage.disabled = true
+      if (manage.getAttribute('aria-describedby') !== 'usb-limits') manage.setAttribute('aria-describedby', 'usb-limits')
     }
-  }
+    restrict()
+    const observer = new MutationObserver(restrict)
+    observer.observe(strip, { subtree: true, childList: true, attributeFilter: ['disabled', 'aria-describedby'] })
+    return () => observer.disconnect()
+  })
 
   let tourExpandLegend = $state(false)
   let tourRestartKey = $state(0)
@@ -586,7 +594,7 @@
             <HostPipeline />
           </div>
           {#key usb}
-            <div class="host-legend-wrap" use:restrictLayerManagement>
+            <div class="host-legend-wrap" bind:this={layerStrip}>
               <HostLegendPicker forceOpen={!usb && tourExpandLegend} />
             </div>
           {/key}
@@ -601,7 +609,7 @@
         layout={boardLayout}
         keymap={boardKeymap}
         onBoardWidth={width => (boardWidth = width)}
-        onUpdate={next => editor.updateKeymap(next)}
+        onUpdate={next => { if (!usb) editor.updateKeymap(next) }}
         hostView={editor.hostLegend}
         layerView={editor.layerView}
         legendHover={editor.legendHover}

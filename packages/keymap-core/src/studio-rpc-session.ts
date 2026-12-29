@@ -399,8 +399,10 @@ function matchesParameter(option: StudioParameterValue, value: number, layers: n
   if (option.hidUsage) {
     // All eight bits of the high byte are independent left/right modifier flags.
     const { page, id } = decodeStudioHid(value)
-    return id > 0 && ((page === 7 && id <= option.hidUsage.keyboardMax) ||
-      (page === 12 && id <= option.hidUsage.consumerMax))
+    // Studio advertises the ordinary key limit separately from the eight
+    // standalone modifier usages, even on keyboards capped at 0x67.
+    if (page === 7) return (id > 0 && id <= option.hidUsage.keyboardMax) || (id >= 0xe0 && id <= 0xe7)
+    return page === 12 && id > 0 && id <= option.hidUsage.consumerMax
   }
   return false
 }
@@ -513,11 +515,11 @@ export function studioUnicodeAliases(details: StudioBehaviorDetails) {
 
 export function studioParameterLegend(
   options: StudioParameterValue[], value: number, layers: number[], names: string[]
-): { label: string; hid?: boolean } {
+): { label: string; hid?: boolean; layer?: boolean } {
   const option = options.find(item => matchesParameter(item, value, layers))
   if (!options.length || option?.nil) return { label: '' }
   if (option?.hidUsage) return { label: decodeStudioHid(value).label, hid: true }
-  if (option?.layerId) return { label: names[layers.indexOf(value)] || `Layer ${value}` }
+  if (option?.layerId) return { label: names[layers.indexOf(value)] || `Layer ${value}`, layer: true }
   if (option?.constant !== undefined && option.name) return { label: option.name }
   return { label: String(value) }
 }

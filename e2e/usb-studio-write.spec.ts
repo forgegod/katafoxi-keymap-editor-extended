@@ -130,20 +130,25 @@ async function measureContrast(target: Locator) {
 // Non-sequential layer IDs and two sets sharing the same behavior exercise
 // the distinction between the selected row, the wire ID and the typed cells.
 const decodedMock = `
-const hid = { name: 'Key', hidUsage: { keyboardMax: 231, consumerMax: 233 } };
+const hid = { name: 'Key', hidUsage: { keyboardMax: 0x67, consumerMax: 233 } };
 const scalar = { min: 0, max: 0x10ffff };
 const details = [
   ['Key Press', [{ param1: [hid], param2: [] }]],
-  ['Layer', [{ param1: [{ name: 'Target', layerId: {} }], param2: [] }]],
+  ['Momentary Layer', [{ param1: [{ name: 'Target', layerId: {} }], param2: [] }]],
   ['Bluetooth', [0, 5].map(constant => ({ param1: [{ name: constant ? 'BT_CLR' : 'BT_NXT', constant }], param2: [] }))],
   ['Transparent', [{ param1: [{ name: '', nil: {} }], param2: [] }]],
   ['None', []],
-  ['Unicode', [{ param1: [{ name: 'Normal', range: scalar }], param2: [{ name: 'Shift', range: scalar }] }]]
+  ['Unicode', [{ param1: [{ name: 'Normal', range: scalar }], param2: [{ name: 'Shift', range: scalar }] }]],
+  ['Mod-Tap', [{ param1: [hid], param2: [hid] }]],
+  ['Layer-Tap', [{ param1: [{ name: 'Target', layerId: {} }], param2: [hid] }]],
+  ['Toggle Layer', [{ param1: [{ name: 'Target', layerId: {} }], param2: [] }]],
+  ['Sticky Key', [{ param1: [hid], param2: [] }]]
 ].map(([displayName, metadata], id) => ({ id, displayName, metadata }));
-const row = [[0, 0x70004], [0, 0x2070005], [0, 0xc00e9], [1, 21], [2, 5], [3], [4], [5, 94, 176]]
+const row = [[0, 0x70004], [0, 0x2070005], [0, 0xc00e9], [1, 21], [2, 5], [3], [4], [5, 94, 176],
+  [0, 0x700e1], [0, 0x700e0], [0, 0x700e7], [6, 0x700e1, 0x70004], [7, 21, 0x7001c], [8, 21], [9, 0x70004]]
   .map(([behaviorId, param1 = 0, param2 = 0]) => ({ behaviorId, param1, param2 }));
 const layers = [{ id: 8, name: 'Base', bindings: row }, { id: 21, name: 'Raise', bindings: structuredClone(row) }];
-const keys = row.map((_, i) => ({ x: i * 100, y: 0, width: 100, height: 100, r: 0, rx: 0, ry: 0 }));
+const keys = row.map((_, i) => ({ x: (i % 8) * 100, y: Math.floor(i / 8) * 100, width: 100, height: 100, r: 0, rx: 0, ry: 0 }));
 window.writes = [];
 export async function connect() {
   await new Promise(resolve => window.finishConnecting = resolve);
@@ -194,9 +199,14 @@ for (const theme of ['light', 'dark']) {
       await expect(button).toHaveAccessibleDescription(/individual compiled layer bindings.*reflash/)
     }
     const key = (position: number, layer = 0) => page.locator(`.key[data-label="${position}"] .layer-slot[data-layer="${layer}"]`)
-    for (const [i, label] of ['aA', 'LS(B)', 'C_VOL_UP', 'Raise', 'BT_CLR', '▽', '✕', '^ °'].entries()) {
+    for (const [i, label] of [
+      'aA', 'LS(B)', 'C_VOL_UP', 'mo Raise', 'BT_CLR', '▽', '✕', '^ °',
+      'LSHFT', 'LCTRL', 'RGUI', 'aA', 'yY', 'tog Raise', 'sk A'
+    ].entries()) {
       await expect(key(i)).toContainText(label)
     }
+    await expect(key(11).locator('.hold')).toHaveText('⧗⇧')
+    await expect(key(12).locator('.hold')).toHaveText('⧗Raise')
     await page.screenshot({ path: info.outputPath('usb-board.png') })
     const panel = page.getByRole('region', { name: 'USB keyboard' })
     const write = panel.getByRole('button', { name: 'Write binding' })
@@ -206,6 +216,12 @@ for (const theme of ['light', 'dark']) {
       await page.keyboard.press('Escape')
       await expect(panel).toBeHidden()
     }
+    await key(6).click()
+    await expect(write).toBeDisabled()
+    await expect(write).toHaveAccessibleDescription(/no editable parameter metadata/)
+    await panel.getByLabel('USB binding format').selectOption('raw')
+    await expect(write).toBeDisabled()
+    await page.keyboard.press('Escape')
     await key(1, 1).press('Enter')
     await expect(panel.getByLabel('USB layer', { exact: true })).toBeFocused()
     await expect(panel.getByLabel('USB layer', { exact: true })).toHaveValue('1')
@@ -221,6 +237,10 @@ for (const theme of ['light', 'dark']) {
     console.log(theme, 'USB contrast ratios', { control, disabled, message })
     expect(Math.min(control.text, disabled.text, message.text)).toBeGreaterThanOrEqual(4.5)
     expect(Math.min(control.edge, disabled.edge, control.focus)).toBeGreaterThanOrEqual(3)
+    for (const modifier of ['LSHFT', 'LCTRL', 'RGUI']) {
+      await expect(code.getByRole('option', { name: modifier, exact: true })).toHaveCount(1)
+    }
+    await expect(code.getByRole('option', { name: 'F13', exact: true })).toHaveCount(0)
     await code.selectOption({ label: 'A' })
     await panel.getByRole('button', { name: 'RG' }).press('Space')
     await apply(1, 'LS(RG(A))')
@@ -244,12 +264,32 @@ for (const theme of ['light', 'dark']) {
     await panel.getByLabel('Shift character').fill('Ö')
     await apply(7, 'ö Ö')
     await expect(key(7)).toContainText('^ °')
+    await key(8, 1).click()
+    await code.selectOption({ label: 'RGUI' })
+    await apply(8, 'RGUI')
+    await key(9, 1).click()
+    await panel.getByLabel('USB behavior', { exact: true }).selectOption({ label: 'Mod-Tap (ID 6)' })
+    await code.selectOption({ label: 'LSHFT' })
+    await panel.getByLabel('Parameter 2 keycode').selectOption({ label: 'A' })
+    await apply(9, 'aA')
+    await expect(key(9, 1).locator('.hold')).toHaveText('⧗⇧')
+    await key(10, 1).click()
+    await panel.getByLabel('USB binding format').selectOption('raw')
+    await panel.getByLabel('Parameter 1', { exact: true }).fill(String(0x70068))
+    await write.click()
+    await expect(panel).toContainText('metadata-refusal')
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Layer colors' }).click()
+    await expect(manage).toBeDisabled()
+    await expect(manage).toHaveAccessibleDescription(/individual compiled layer bindings/)
     const writes = await page.evaluate(() => (window as unknown as { writes: unknown[] }).writes)
     expect(writes).toEqual([
       { layerId: 21, keyPosition: 1, binding: { behaviorId: 0, param1: 0x82070004, param2: 0 } },
       { layerId: 21, keyPosition: 3, binding: { behaviorId: 1, param1: 8, param2: 0 } },
       { layerId: 21, keyPosition: 4, binding: { behaviorId: 2, param1: 0, param2: 0 } },
-      { layerId: 21, keyPosition: 7, binding: { behaviorId: 5, param1: 246, param2: 214 } }
+      { layerId: 21, keyPosition: 7, binding: { behaviorId: 5, param1: 246, param2: 214 } },
+      { layerId: 21, keyPosition: 8, binding: { behaviorId: 0, param1: 0x700e7, param2: 0 } },
+      { layerId: 21, keyPosition: 9, binding: { behaviorId: 6, param1: 0x700e1, param2: 0x70004 } }
     ])
   })
 }

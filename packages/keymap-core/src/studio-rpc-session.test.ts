@@ -382,7 +382,7 @@ describe('buildStudioSetLayerBinding', () => {
 })
 
 describe('Studio metadata projections', () => {
-  const hid = { name: 'Key', hidUsage: { keyboardMax: 0xe7, consumerMax: 0x224 } }
+  const hid = { name: 'Key', hidUsage: { keyboardMax: 0x67, consumerMax: 0x224 } }
   const numeric = { min: 0, max: 0x10ffff }
   function fixture(displayName: string, param1: core.StudioParameterValue[], param2: core.StudioParameterValue[] = []) {
     const session: core.StudioRpcSessionResponses = sessionFixture()
@@ -413,6 +413,65 @@ describe('Studio metadata projections', () => {
     expect(core.encodeKeyBinding(project(session, 0x810c00e9))).toBe('LC(RG(C_VOL_UP))')
     expect(core.encodeKeyBinding(project(session, 0x0c0224))).toBe('C_AC_BACK')
     expect(core.encodeKeyBinding(project(session, 0x0c0001))).toBe('0xc0001')
+  })
+
+  it('maps every standard keyboard key and standalone modifier with a boot keyboard maximum', () => {
+    const choices = new Map(core.studioKeycodeChoices([hid]).map(item => [item.usage, item.code]))
+    for (let id = 4; id <= 0x67; id++) expect(choices.has(0x70000 + id)).toBe(true)
+    const session = fixture('Key Press', [hid])
+    for (const [id, code] of [
+      [0x28, 'ENTER'], [0x2c, 'SPACE'], [0x39, 'CAPS'], [0x64, 'NON_US_BSLH'],
+      [0xe0, 'LCTRL'], [0xe1, 'LSHFT'], [0xe2, 'LALT'], [0xe3, 'LGUI'],
+      [0xe4, 'RCTRL'], [0xe5, 'RSHFT'], [0xe6, 'RALT'], [0xe7, 'RGUI']
+    ] as const) {
+      const usage = 0x70000 + id
+      expect(choices.get(usage)).toBe(code)
+      expect(core.encodeKeyBinding(project(session, usage))).toBe(code)
+      expect(core.buildValidatedStudioSetLayerBinding(session, 0, 0, {
+        value: 37, params: [{ value: usage, params: [] }, { value: 0, params: [] }]
+      })).toMatchObject({ status: 'encoded', request: { keymap: { setLayerBinding: { binding: { param1: usage } } } } })
+    }
+    for (let id = 0x68; id <= 0xdf; id++) {
+      const usage = 0x70000 + id
+      expect(choices.has(usage)).toBe(false)
+      expect(core.buildValidatedStudioSetLayerBinding(session, 0, 0, {
+        value: 37, params: [{ value: usage, params: [] }, { value: 0, params: [] }]
+      })).toMatchObject({ status: 'refused', reason: 'metadata-refusal' })
+    }
+    const limited = { ...hid, hidUsage: { keyboardMax: 0x97, consumerMax: 0x67 } }
+    const usages = core.studioKeycodeChoices([limited]).map(item => item.usage)
+    expect(usages).toContain(0x70097)
+    expect(usages).toContain(0x700e7)
+    expect(usages).not.toContain(0xc00e2)
+  })
+
+  it('composes the HID tap on both German and English while preserving the hold legend', () => {
+    const hostView = core.addHostLanguage(core.standardHostLegendView(), 'de')
+    const modTap = fixture('Mod-Tap', [hid], [hid])
+    const layerTap = fixture('Layer-Tap', [{ name: 'Layer', layerId: {} }], [hid])
+    for (const [binding, hold] of [
+      [project(modTap, 0x700e0, 0x7001c), '⧗⌃'],
+      [project(layerTap, 2, 0x7001c), '⧗Raise']
+    ] as const) {
+      const face = core.keycapFace(core.composeKey({ binding, hostView })!)
+      expect(core.formatKeycapFace(face)).toMatch(/^yY..zZ/u)
+      expect(face.hold).toBe(hold)
+    }
+    const shiftA = project(modTap, 0x700e1, 0x70004)
+    expect(core.formatKeycapFace(core.keycapFace(core.composeKey({ binding: shiftA })!))).toBe('aAˬˬ ⧗⇧')
+    expect(core.buildValidatedStudioSetLayerBinding(modTap, 0, 0, {
+      value: 37, params: [{ value: 0x700e1, params: [] }, { value: 0x70004, params: [] }]
+    })).toMatchObject({ status: 'encoded' })
+  })
+
+  it('distinguishes behaviors using the same layer or key parameter', () => {
+    const layer = [{ name: 'Target', layerId: {} }]
+    for (const [name, cue] of [['Momentary Layer', 'mo'], ['To Layer', 'to'], ['Toggle Layer', 'tog'], ['Sticky Layer', 'sl']]) {
+      expect(project(fixture(name, layer), 2).value).toBe(cue + ' Raise')
+    }
+    expect(project(fixture('Sticky Key', [hid]), 0x70004).value).toBe('sk A')
+    expect(project(fixture('Key Toggle', [hid]), 0x70004).value).toBe('kt A')
+    expect(core.encodeKeyBinding(project(fixture('Key Press', [hid]), 0x70004))).toBe('A')
   })
 
   it('round-trips every modifier mask without admitting invalid pages or out-of-range usage IDs', () => {

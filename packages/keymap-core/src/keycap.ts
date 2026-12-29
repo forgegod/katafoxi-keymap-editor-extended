@@ -83,10 +83,13 @@ export function isComplex(
   return isLongSymbol || isMultiParam || isNestedParam
 }
 
-/**
- * A throwaway board projection. Only a single HID parameter enters host
- * composition. Other legends are literal badges, never Devicetree aliases.
- */
+// Display cues only. Behavior IDs and write authorization come from the session.
+const studioCues = new Map([
+  ['momentarylayer', 'mo'], ['tolayer', 'to'], ['togglelayer', 'tog'], ['stickylayer', 'sl'],
+  ['stickykey', 'sk'], ['keytoggle', 'kt'], ['togglekey', 'kt']
+])
+
+/** Display-only projection for the shared host composer and raw legend rows. */
 export function studioBoardKeymap(
   keymap: ParsedKeymap, studio: StudioRpcSelection['studio'], unicodeId?: number
 ): ParsedKeymap {
@@ -108,7 +111,16 @@ export function studioBoardKeymap(
         studioParameterLegend(options, value, studio.layerIds, keymap.layer_names ?? [])
       const first = label(set.param1, param1)
       const second = label(set.param2, param2)
+      if (second.hid && (first.hid || first.layer)) {
+        // A bare ampersand invokes the composer's unnamed hold-tap shape
+        // without assigning a Devicetree alias to this firmware behavior.
+        const hold = first.layer && /^L?\d+$/i.test(first.label) ? 'Layer ' + first.label : first.label
+        return { value: '&', params: [badge(hold), badge(second.label)] }
+      }
       const visible = [first, second].filter(item => item.label)
+      const token = name.toLowerCase().replace(/[& _-]/g, '')
+      const cue = studioCues.get(token) ?? (/^(mo|to|tog|sl|sk|kt)$/.test(token) ? token : '')
+      if (cue && visible.length === 1) return badge(`${cue} ${visible[0].label}`)
       if (visible.length === 1 && visible[0].hid) {
         // A raw tap without a behavior token lets composeLayerRows resolve host columns.
         return { value: '', params: [badge(visible[0].label)] }

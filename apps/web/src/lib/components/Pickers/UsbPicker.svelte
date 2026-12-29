@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getContext, onDestroy, tick } from 'svelte'
+  import { getContext, onDestroy, tick, untrack } from 'svelte'
   import {
     decodeStudioHid, encodeStudioHid, encodeKeyBinding, expandStudioUnicodeBinding, parseKeyBinding,
     STUDIO_MODIFIERS, studioCellOptions, studioCharacterBinding, studioKeycodeChoices, studioUnicodeAliases, studioUnicodePair, unicodeBinding as characterBinding,
@@ -16,11 +16,13 @@
   const available = usbStudioAvailable()
   let status = $state<UsbStudioStatus>({ state: available ? 'disconnected' : 'unavailable' })
   let selection = $state.raw<UsbKeyboardSelection | undefined>()
+  let verifiedDraft: typeof editor.draftKeymap
   const session = new UsbStudio(event => onSelect(event), (next, owner, update) => {
     status = next
     if (bridge) bridge.pending = !owner && ['connecting', 'locked', 'unlocked'].includes(next.state)
     if (owner) selection = owner
     editor.acceptUsbStudioState(next, owner, update)
+    if (update && owner === editor.usbSelection) verifiedDraft = editor.draftKeymap
   }, () => editor.captureUsbLoadGuard(), owner => editor.source === 'usb' && editor.usbSelection === owner)
   let layer = $state(0)
   let position = $state(0)
@@ -48,10 +50,9 @@
       return undefined
     }
   })
-  const aliases = $derived.by(() => {
-    const selected = behaviors.find(item => item.id === unicodeBehavior)
-    return selected ? studioUnicodeAliases(selected) : []
-  })
+  const unicodeDetails = $derived(behaviors.find(item => item.id === unicodeBehavior))
+  const aliases = $derived(unicodeDetails ? studioUnicodeAliases(unicodeDetails) : [])
+  const noMetadata = $derived((format === 'unicode' ? unicodeDetails : details)?.metadata.length === 0)
   const preset = $derived(aliases.some(alias => unicodeSource === '&uc ' + alias.code) ? unicodeSource : '')
   const expanded = $derived(unicodeBinding && expandStudioUnicodeBinding(unicodeBinding))
   const writable = $derived(status.state === 'unlocked' && !status.busy && !!selection && editor.usbSelection === selection)
@@ -67,7 +68,13 @@
     behavior = typeof current?.value === 'number' ? current.value : undefined
     cells = current?.params.map(cell => Number(cell.value)) ?? [0, 0]
   }
-  $effect(loadBinding)
+  // Only a verified readback of the chosen Unicode behavior can repopulate
+  // its fields. A new owner or an external snapshot resets the entire form.
+  $effect(() => {
+    const draft = editor.draftKeymap
+    if (!selection || selection !== editor.usbSelection) return
+    untrack(() => editPosition(draft === verifiedDraft && format === 'unicode' && current?.value === unicodeBehavior))
+  })
 
   function setCharacters() {
     const binding = studioCharacterBinding(normal, shift)
@@ -77,14 +84,14 @@
   function showCharacters() {
     const pair = expanded
     normal = pair && pair.param1 <= 0x10ffff ? String.fromCodePoint(pair.param1) : ''
-    shift = normal && pair?.param2 ? String.fromCodePoint(pair.param2) : ''
+    shift = normal && pair?.param2 && pair.param2 <= 0x10ffff ? String.fromCodePoint(pair.param2) : ''
   }
 
-  function editPosition() {
+  function editPosition(decodeUnicode = true) {
     loadBinding()
-    const pair = details && studioUnicodePair(details, {
+    const pair = decodeUnicode && details && studioUnicodePair(details, {
       behaviorId: details.id, param1: cells[0]!, param2: cells[1]!
-    }, bridge?.unicodeId)
+    }, bridge?.unicodeId ?? unicodeBehavior)
     format = pair ? 'unicode' : 'numeric'
     unicodeSource = pair ? encodeKeyBinding(characterBinding(...pair)) : ''
     showCharacters()
@@ -109,6 +116,7 @@
   }
 
   async function writeBinding() {
+    if (!writable || noMetadata) return
     if (format === 'unicode') {
       const id = unicodeBehavior
       if (unicodeBinding && await session.setBinding(layer, position, unicodeBinding, id) && bridge) bridge.unicodeId = id
@@ -244,11 +252,15 @@
           {/if}
         {/each}
       {/if}
-      <Button disabled={!writable} onclick={editPosition}>Cancel edits</Button>
-      <Button variant="accentOutline" disabled={!writable || (format === 'unicode' && !unicodeBinding)} onclick={writeBinding}>Write binding</Button>
+      {#if noMetadata}
+        <p id="usb-no-metadata">Firmware reports no editable parameter metadata for this behavior. Choose another behavior to write a binding.</p>
+      {/if}
+      <Button disabled={!writable} onclick={() => editPosition()}>Cancel edits</Button>
+      <Button variant="accentOutline" aria-describedby={noMetadata ? 'usb-no-metadata' : undefined}
+        disabled={!writable || noMetadata || (format === 'unicode' && !unicodeBinding)} onclick={writeBinding}>Write binding</Button>
     </fieldset>
   {/if}
-  {#if status.message}<p role="status">{status.message}</p>{/if}
+  <p role="status" aria-atomic="true">{status.message ?? ''}</p>
   {#if selection && editor.usbSelection === selection}
     <p>Save and discard apply to all unsaved keyboard settings. Restore stock resets all Studio settings, not only the selected position.</p>
     <div class="usb-actions">
