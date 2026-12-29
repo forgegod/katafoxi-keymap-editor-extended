@@ -96,12 +96,14 @@ export interface DisplayCatalogKconfig {
   rotate180Symbol?: string
 }
 
+export type CentralOptionValue = boolean | number | string
+
 export interface CentralAddonSubOption {
   id: string
   label: string
   kconfigSymbol: string
   type: 'bool' | 'int' | 'string'
-  default: boolean | number | string
+  default: CentralOptionValue
 }
 
 export interface CentralStyleOption extends CentralAddonSubOption {
@@ -187,9 +189,30 @@ export interface EmitDisplayPresetKconfigOptions {
 
 export interface DisplayConfigPatch extends EmitDisplayPresetKconfigOptions {
   confPath: string
-  presetId: string
+  presetId?: string
   /** Optional central preset when presetId selects the peripheral role. */
   centralPresetId?: string
+  /** Optional central status screen style ID (from catalog.centralStyles). */
+  centralStyleId?: string
+  /** Optional enabled central add-on IDs compatible with centralStyleId. */
+  centralAddonIds?: string[]
+  /** Optional central style option overrides keyed by option.id. */
+  centralStyleOptions?: Record<string, CentralOptionValue>
+  /** Optional central add-on sub-option overrides keyed by option.id. */
+  centralAddonOptions?: Record<string, CentralOptionValue>
+}
+
+export function getManagedCentralDisplayKconfigSymbols(catalog: DisplayCatalog): string[] {
+  const symbols = new Set<string>()
+  for (const style of catalog.centralStyles ?? []) {
+    symbols.add(style.kconfigSymbol)
+    for (const option of style.options) symbols.add(option.kconfigSymbol)
+  }
+  for (const addon of catalog.centralAddons ?? []) {
+    symbols.add(addon.kconfigSymbol)
+    for (const option of addon.subOptions) symbols.add(option.kconfigSymbol)
+  }
+  return [...symbols].sort(codeUnitSort)
 }
 
 let sharpMipCatalog: DisplayCatalog | undefined
@@ -207,14 +230,12 @@ export function isCentralStyleAvailable(style: CentralStyle): boolean {
 }
 
 export const SHARP_MIP_BONGO_CAT_PRESET_ID = 'central_bongo_cat'
+export const SHARP_MIP_BONGO_CAT_SYMBOL = 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT'
 const SHARP_MIP_CENTRAL_RUNTIME_SWITCH = 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH'
 export const BONGO_CAT_STYLE_REQUIREMENT =
   `Bongo Cat requires the Default central style or ${SHARP_MIP_CENTRAL_RUNTIME_SWITCH}=y.`
 
-export function findIncompatibleCentralStyleForBongoCat(
-  catalog: DisplayCatalog,
-  conf: string | readonly string[]
-): CentralStyle | null {
+function readEnabledBoolKconfigSymbols(conf: string | readonly string[]): Set<string> {
   const lines = typeof conf === 'string' ? conf.split(/\r\n?|\n/) : conf
   const enabled = new Set<string>()
   for (const line of lines) {
@@ -228,6 +249,18 @@ export function findIncompatibleCentralStyleForBongoCat(
       if (unset) enabled.delete(unset[1])
     }
   }
+  return enabled
+}
+
+export function isKconfigSymbolEnabled(conf: string | readonly string[], symbol: string): boolean {
+  return readEnabledBoolKconfigSymbols(conf).has(symbol)
+}
+
+export function findIncompatibleCentralStyleForBongoCat(
+  catalog: DisplayCatalog,
+  conf: string | readonly string[]
+): CentralStyle | null {
+  const enabled = readEnabledBoolKconfigSymbols(conf)
   if (enabled.has(SHARP_MIP_CENTRAL_RUNTIME_SWITCH)) return null
   return catalog.centralStyles?.find(style => style.id !== 'default' && enabled.has(style.kconfigSymbol)) ?? null
 }

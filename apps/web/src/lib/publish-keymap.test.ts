@@ -129,6 +129,63 @@ describe('publishKeymap', () => {
     expect(editor.isPublishDirty).toBe(false)
   })
 
+  it('publishes standalone central style + Raw HID telemetry and combined peripheral + central selections', async () => {
+    const keymap = km('A')
+    const keymapPath = 'config/a.keymap'
+    const displayConfig = { supported: true, driver: 'sharp_mip', confPath: 'config/a.conf' }
+    await editor.selectKeyboard({
+      source: 'github', github: { repository: 'owner/display', branch: 'main', headSha: 'old', keymapPath },
+      displayConfig, layout, keymap
+    })
+
+    const standalone = stageDisplayCombination(getSharpMipDisplayCatalog(), {
+      centralStyle: {
+        styleId: 'default',
+        explicit: true,
+        addonIds: ['raw_hid_telemetry'],
+        optionValues: { CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS: 'EN,DE' }
+      },
+      inverted: true
+    })
+    editor.stageDisplayConfig(standalone)
+    const write = vi.fn().mockResolvedValue({})
+    const reload = vi.fn().mockResolvedValue({
+      keymap, keymapPath, headSha: 'new-1', displayConfig: { ...displayConfig, confLines: standalone.lines }
+    })
+
+    await expect(publishKeymap(editor, { write, reload })).resolves.toBe(true)
+    expect(write).toHaveBeenCalledWith(keymap, {
+      confPath: displayConfig.confPath,
+      centralStyleId: 'default',
+      centralAddonIds: ['raw_hid_telemetry'],
+      centralAddonOptions: { layouts: 'EN,DE' },
+      inverted: true
+    })
+    expect(editor.stagedDisplayConfig).toBeNull()
+
+    const combined = stageDisplayCombination(getSharpMipDisplayCatalog(), {
+      peripheralPresetId: 'static_mountain',
+      centralStyle: {
+        styleId: 'compact',
+        explicit: true,
+        addonIds: ['raw_hid_telemetry'],
+        optionValues: {}
+      }
+    })
+    editor.stageDisplayConfig(combined)
+    write.mockClear()
+    reload.mockResolvedValueOnce({
+      keymap, keymapPath, headSha: 'new-2', displayConfig: { ...displayConfig, confLines: combined.lines }
+    })
+    await expect(publishKeymap(editor, { write, reload })).resolves.toBe(true)
+    expect(write).toHaveBeenCalledWith(keymap, {
+      confPath: displayConfig.confPath,
+      presetId: 'static_mountain',
+      centralStyleId: 'compact',
+      centralAddonIds: ['raw_hid_telemetry']
+    })
+  })
+
   it.each([
     { peripheralPresetId: 'slideshow_hammerbeam' },
     { centralPresetId: 'static_balloon' },
@@ -173,6 +230,67 @@ describe('publishKeymap', () => {
     expect(write).not.toHaveBeenCalled()
     expect(reload).not.toHaveBeenCalled()
     expect(editor.stagedDisplayConfig).toBe(staged)
+    expect(editor.saveNotice?.messages).toEqual([
+      'Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
+    ])
+  })
+
+  it('allows Bongo Cat with a staged Compact style only when runtime switching is enabled in the conf', async () => {
+    const keymap = km('A')
+    const keymapPath = 'config/a.keymap'
+    const staged = stageDisplayCombination(getSharpMipDisplayCatalog(), {
+      centralPresetId: 'central_bongo_cat',
+      centralStyle: { styleId: 'compact', explicit: true, addonIds: [], optionValues: {} }
+    })
+
+    await editor.selectKeyboard({
+      source: 'github', github: { repository: 'owner/display', branch: 'main', headSha: 'old', keymapPath },
+      displayConfig: { supported: true, driver: 'sharp_mip', confPath: 'config/a.conf', confLines: [] },
+      layout, keymap
+    })
+    editor.stageDisplayConfig(staged)
+    const blockedWrite = vi.fn()
+    await expect(publishKeymap(editor, { write: blockedWrite, reload: vi.fn() })).resolves.toBe(false)
+    expect(blockedWrite).not.toHaveBeenCalled()
+    expect(editor.saveNotice?.messages).toEqual([
+      'Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
+    ])
+
+    editor.resetForTests()
+    await editor.selectKeyboard({
+      source: 'github', github: { repository: 'owner/display', branch: 'main', headSha: 'old', keymapPath },
+      displayConfig: {
+        supported: true, driver: 'sharp_mip', confPath: 'config/a.conf',
+        confLines: ['CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y']
+      },
+      layout, keymap
+    })
+    editor.stageDisplayConfig(staged)
+    const allowedWrite = vi.fn().mockResolvedValue({})
+    const reload = vi.fn().mockResolvedValue({ keymap, keymapPath, headSha: 'new' })
+    await expect(publishKeymap(editor, { write: allowedWrite, reload })).resolves.toBe(true)
+    expect(allowedWrite).toHaveBeenCalledOnce()
+  })
+
+  it('blocks style-only Compact publishing when Bongo Cat is already enabled in the conf without runtime switch', async () => {
+    const keymap = km('A')
+    const keymapPath = 'config/a.keymap'
+    const staged = stageDisplayCombination(getSharpMipDisplayCatalog(), {
+      centralStyle: { styleId: 'compact', explicit: true, addonIds: [], optionValues: {} }
+    })
+
+    await editor.selectKeyboard({
+      source: 'github', github: { repository: 'owner/display', branch: 'main', headSha: 'old', keymapPath },
+      displayConfig: {
+        supported: true, driver: 'sharp_mip', confPath: 'config/a.conf',
+        confLines: ['CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y']
+      },
+      layout, keymap
+    })
+    editor.stageDisplayConfig(staged)
+    const write = vi.fn()
+    await expect(publishKeymap(editor, { write, reload: vi.fn() })).resolves.toBe(false)
+    expect(write).not.toHaveBeenCalled()
     expect(editor.saveNotice?.messages).toEqual([
       'Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
     ])

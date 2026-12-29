@@ -1,8 +1,11 @@
 import {
+  emitCentralStyleKconfig,
   emitDisplayPresetKconfig,
   getSharpMipDisplayCatalog,
+  isCentralStyleAvailable,
   isDisplayPresetAvailable,
   isRepositoryKeymapPath,
+  type CentralOptionValue,
   type DisplayConfigPatch,
   MAX_DISPLAY_DURATION_MS,
   MIN_DISPLAY_DURATION_MS,
@@ -72,6 +75,8 @@ export interface KconfigDisplayPatchUpdates {
   enablePresetSymbol?: string
   enablePresetSymbols?: string[]
   allPresetSymbols?: string[]
+  setAssignments?: Record<string, string>
+  managedSymbols?: readonly string[]
   inverted?: boolean
   durationMs?: number
   rotate180?: boolean
@@ -363,7 +368,27 @@ export function detectDisplayShieldInBuildYaml(
 }
 
 function splitAssignmentAndComment(lineText: string): { code: string; trailing: string } {
-  const hashIndex = lineText.indexOf('#')
+  let inQuotes = false
+  let hashIndex = -1
+  for (let i = 0; i < lineText.length; i++) {
+    const ch = lineText[i]
+    if (inQuotes) {
+      if (ch === '\\') {
+        i++
+        continue
+      }
+      if (ch === '"') inQuotes = false
+      continue
+    }
+    if (ch === '"') {
+      inQuotes = true
+      continue
+    }
+    if (ch === '#') {
+      hashIndex = i
+      break
+    }
+  }
   if (hashIndex === -1) return { code: lineText, trailing: '' }
   const before = lineText.slice(0, hashIndex)
   const code = before.trimEnd()
@@ -657,40 +682,135 @@ export function detectDisplayCapabilityState(
   }
 }
 
+function isCentralOptionValueRecord(value: unknown): value is Record<string, CentralOptionValue> {
+  if (!isPlainRecord(value)) return false
+  return Object.values(value).every(
+    entry =>
+      typeof entry === 'boolean' ||
+      (typeof entry === 'number' && Number.isFinite(entry)) ||
+      typeof entry === 'string'
+  )
+}
+
+const ALLOWED_DISPLAY_PATCH_KEYS = new Set([
+  'confPath',
+  'presetId',
+  'centralPresetId',
+  'centralStyleId',
+  'centralAddonIds',
+  'centralStyleOptions',
+  'centralAddonOptions',
+  'inverted',
+  'rotate180',
+  'durationMs'
+])
+
 // Accept options only. Symbols and defaults always come from the bundled catalog.
 export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
   if (!isPlainRecord(value) ||
-      Object.keys(value).some(key => !['confPath', 'presetId', 'centralPresetId', 'inverted', 'rotate180', 'durationMs'].includes(key)) ||
+      Object.keys(value).some(key => !ALLOWED_DISPLAY_PATCH_KEYS.has(key)) ||
       typeof value.confPath !== 'string' || !value.confPath.endsWith('.conf') ||
       !isRepositoryKeymapPath(value.confPath.slice(0, -5) + '.keymap') ||
+      (value.presetId !== undefined && typeof value.presetId !== 'string') ||
+      (value.centralPresetId !== undefined && typeof value.centralPresetId !== 'string') ||
+      (value.centralStyleId !== undefined && typeof value.centralStyleId !== 'string') ||
+      (value.centralAddonIds !== undefined &&
+        (!Array.isArray(value.centralAddonIds) || value.centralAddonIds.some(id => typeof id !== 'string'))) ||
+      (value.centralStyleOptions !== undefined && !isCentralOptionValueRecord(value.centralStyleOptions)) ||
+      (value.centralAddonOptions !== undefined && !isCentralOptionValueRecord(value.centralAddonOptions)) ||
       (value.inverted !== undefined && typeof value.inverted !== 'boolean') ||
       (value.rotate180 !== undefined && typeof value.rotate180 !== 'boolean') ||
       (value.durationMs !== undefined && typeof value.durationMs !== 'number')) {
     throw new RepositorySelectionError('Invalid display config')
   }
+  const hasPreset = value.presetId !== undefined
+  const hasCentralStyle = value.centralStyleId !== undefined
+  if (!hasPreset && !hasCentralStyle) {
+    throw new RepositorySelectionError('Invalid display config')
+  }
+  if (!hasPreset && (value.centralPresetId !== undefined || value.durationMs !== undefined)) {
+    throw new RepositorySelectionError('Invalid display config')
+  }
+  if (!hasCentralStyle && (
+    value.centralAddonIds !== undefined ||
+    value.centralStyleOptions !== undefined ||
+    value.centralAddonOptions !== undefined
+  )) {
+    throw new RepositorySelectionError('Invalid display config')
+  }
+
   const catalog = getSharpMipDisplayCatalog()
-  const preset = catalog.presets.find(p => p.id === value.presetId)
-  if (!preset || !isDisplayPresetAvailable(preset)) {
-    throw new RepositorySelectionError('Unavailable display preset')
+  const preset = hasPreset ? catalog.presets.find(p => p.id === value.presetId) : undefined
+  const centralStyleObj = hasCentralStyle
+    ? catalog.centralStyles?.find(entry => entry.id === value.centralStyleId)
+    : undefined
+
+  let presetId: string | undefined
+  let centralPresetId: string | undefined
+  if (hasPreset) {
+    if (!preset || !isDisplayPresetAvailable(preset)) {
+      throw new RepositorySelectionError('Unavailable display preset')
+    }
+    const central = value.centralPresetId === undefined
+      ? undefined
+      : catalog.presets.find(p => p.id === value.centralPresetId)
+    if (value.centralPresetId !== undefined &&
+        (!central || !isDisplayPresetAvailable(central) || central.role !== 'central' || preset.role !== 'peripheral')) {
+      throw new RepositorySelectionError('Unavailable central display preset for this combination')
+    }
+    try {
+      emitDisplayPresetKconfig(catalog, preset.id, {
+        inverted: preset.supportsInvert || !centralStyleObj?.supportsInvert ? value.inverted : undefined,
+        rotate180: value.rotate180,
+        durationMs: value.durationMs
+      })
+    } catch {
+      throw new RepositorySelectionError('Invalid display preset options')
+    }
+    presetId = preset.id
+    centralPresetId = central?.id
   }
-  const central = value.centralPresetId === undefined
-    ? undefined
-    : catalog.presets.find(p => p.id === value.centralPresetId)
-  if (value.centralPresetId !== undefined &&
-      (!central || !isDisplayPresetAvailable(central) || central.role !== 'central' || preset.role !== 'peripheral')) {
-    throw new RepositorySelectionError('Unavailable central display preset for this combination')
+
+  let centralStyleId: string | undefined
+  let centralAddonIds: string[] | undefined
+  let centralStyleOptions: Record<string, CentralOptionValue> | undefined
+  let centralAddonOptions: Record<string, CentralOptionValue> | undefined
+  if (hasCentralStyle) {
+    if (!centralStyleObj || !isCentralStyleAvailable(centralStyleObj)) {
+      throw new RepositorySelectionError('Unavailable central display style')
+    }
+    const addonIds = value.centralAddonIds !== undefined ? [...new Set(value.centralAddonIds)] : undefined
+    try {
+      emitCentralStyleKconfig(centralStyleObj, {
+        addonIds,
+        styleOptions: value.centralStyleOptions,
+        addonOptions: value.centralAddonOptions,
+        inverted: !hasPreset || (!preset?.supportsInvert && centralStyleObj.supportsInvert)
+          ? value.inverted
+          : undefined,
+        rotate180: !hasPreset ? value.rotate180 : undefined
+      })
+    } catch {
+      throw new RepositorySelectionError('Invalid central display options')
+    }
+    centralStyleId = centralStyleObj.id
+    centralAddonIds = addonIds
+    centralStyleOptions = value.centralStyleOptions ? { ...value.centralStyleOptions } : undefined
+    centralAddonOptions = value.centralAddonOptions ? { ...value.centralAddonOptions } : undefined
   }
-  const patch: DisplayConfigPatch = {
-    confPath: value.confPath, presetId: preset.id,
-    ...(central ? { centralPresetId: central.id } : {}),
-    inverted: value.inverted, rotate180: value.rotate180, durationMs: value.durationMs
+
+  return {
+    confPath: value.confPath,
+    ...(presetId !== undefined ? { presetId } : {}),
+    ...(centralPresetId !== undefined ? { centralPresetId } : {}),
+    ...(centralStyleId !== undefined ? { centralStyleId } : {}),
+    ...(centralAddonIds !== undefined ? { centralAddonIds } : {}),
+    ...(centralStyleOptions !== undefined ? { centralStyleOptions } : {}),
+    ...(centralAddonOptions !== undefined ? { centralAddonOptions } : {}),
+    ...(value.inverted !== undefined ? { inverted: value.inverted } : {}),
+    ...(value.rotate180 !== undefined ? { rotate180: value.rotate180 } : {}),
+    ...(value.durationMs !== undefined ? { durationMs: value.durationMs } : {})
   }
-  try {
-    emitDisplayPresetKconfig(catalog, preset.id, patch)
-  } catch {
-    throw new RepositorySelectionError('Invalid display preset options')
-  }
-  return patch
 }
 
 function splitLinesPreservingEol(text: string): LineRecord[] {
@@ -797,6 +917,17 @@ export function applyKconfigDisplayPatch(
     }
     targetValues.set(symbol, 'y')
   }
+  if (updates.setAssignments !== undefined) {
+    for (const [symbol, val] of Object.entries(updates.setAssignments)) {
+      if (!KCONFIG_SYMBOL_RE.test(symbol)) {
+        throw new Error(`Invalid Kconfig symbol: ${symbol}`)
+      }
+      if (/[\r\n]/.test(val)) {
+        throw new Error(`Invalid Kconfig value for ${symbol}`)
+      }
+      targetValues.set(symbol, val)
+    }
+  }
   if (updates.inverted !== undefined) {
     targetValues.set(KCONFIG_INVERTED_SYMBOL, updates.inverted ? 'y' : 'n')
   }
@@ -814,6 +945,13 @@ export function applyKconfigDisplayPatch(
     targetValues.set(KCONFIG_ROTATE_180_SYMBOL, updates.rotate180 ? 'y' : 'n')
   }
 
+  const managedSet = new Set<string>()
+  for (const symbol of updates.managedSymbols ?? []) {
+    if (!KCONFIG_SYMBOL_RE.test(symbol)) {
+      throw new Error(`Invalid managed Kconfig symbol: ${symbol}`)
+    }
+    managedSet.add(symbol)
+  }
   const presetSet = new Set(updates.allPresetSymbols ?? [])
   const switchChoicePreset = enabledPresets.some(
     sym => sym.startsWith(KCONFIG_PRESET_PREFIX) || presetSet.has(sym)
@@ -851,6 +989,11 @@ export function applyKconfigDisplayPatch(
       if (currentValue !== nextValue) {
         record.text = `${leading}${symbol}${eq}${nextValue}${trailing}`
       }
+      continue
+    }
+
+    if (managedSet.has(symbol!)) {
+      record.text = `# ${record.text}`
       continue
     }
 

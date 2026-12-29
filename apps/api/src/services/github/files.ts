@@ -2,9 +2,13 @@ import path from 'node:path'
 import {
   BONGO_CAT_STYLE_REQUIREMENT,
   buildKeymapCode,
+  emitCentralStyleKconfig,
   findIncompatibleCentralStyleForBongoCat,
+  getManagedCentralDisplayKconfigSymbols,
   getSharpMipDisplayCatalog,
+  isKconfigSymbolEnabled,
   SHARP_MIP_BONGO_CAT_PRESET_ID,
+  SHARP_MIP_BONGO_CAT_SYMBOL,
   encodeHostKeymapSnapshot,
   HOST_KEYMAP_SNAPSHOT_PATH,
   isRepositoryKeymapPath,
@@ -601,22 +605,46 @@ export async function commitChanges(
     }
     const catalog = getSharpMipDisplayCatalog()
     const presets = catalog.presets.filter(p => p.id === patch.presetId || p.id === patch.centralPresetId)
-    if (presets.some(preset => preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID) &&
-        findIncompatibleCentralStyleForBongoCat(catalog, confText)) {
-      throw new RepositorySelectionError(BONGO_CAT_STYLE_REQUIREMENT)
-    }
-    const primaryPreset = presets.find(p => p.id === patch.presetId)!
+    const primaryPreset = patch.presetId ? presets.find(p => p.id === patch.presetId) : undefined
+    const centralStyle = patch.centralStyleId
+      ? catalog.centralStyles?.find(style => style.id === patch.centralStyleId)
+      : undefined
     const slots = displayConfig.slots ? Object.values(displayConfig.slots) : []
-    if (slots.length && (presets.some(preset => !slots.some(slot => slot.role === preset.role)) ||
+    const requiredRoles = new Set([
+      ...presets.map(preset => preset.role),
+      ...(centralStyle ? (['central'] as const) : [])
+    ])
+    if (slots.length && ([...requiredRoles].some(role => !slots.some(slot => slot.role === role)) ||
         slots.some(slot => slot.width_px !== catalog.capability.width_px || slot.height_px !== catalog.capability.height_px ||
           slot.orientation !== catalog.capability.orientation || !catalog.capability.rotation_supported.includes(slot.rotation_deg)))) {
-      throw new RepositorySelectionError('Display preset does not match the declared slots')
+      throw new RepositorySelectionError('Display configuration does not match the declared slots')
+    }
+    let setAssignments: Record<string, string> | undefined
+    let managedSymbols: string[] | undefined
+    if (centralStyle) {
+      const emitted = emitCentralStyleKconfig(centralStyle, {
+        addonIds: patch.centralAddonIds,
+        styleOptions: patch.centralStyleOptions,
+        addonOptions: patch.centralAddonOptions
+      })
+      setAssignments = Object.fromEntries(emitted.map(line => {
+        const eq = line.indexOf('=')
+        return [line.slice(0, eq), line.slice(eq + 1)]
+      }))
+      managedSymbols = getManagedCentralDisplayKconfigSymbols(catalog)
     }
     const result = applyKconfigDisplayPatch(confText, {
       enablePresetSymbols: presets.map(preset => preset.kconfigSymbol),
+      setAssignments,
+      managedSymbols,
       inverted: patch.inverted, rotate180: patch.rotate180,
-      durationMs: patch.durationMs ?? primaryPreset.defaultDurationMs
+      durationMs: patch.durationMs ?? primaryPreset?.defaultDurationMs
     })
+    if ((presets.some(preset => preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID) ||
+        isKconfigSymbolEnabled(result.content, SHARP_MIP_BONGO_CAT_SYMBOL)) &&
+        findIncompatibleCentralStyleForBongoCat(catalog, result.content)) {
+      throw new RepositorySelectionError(BONGO_CAT_STYLE_REQUIREMENT)
+    }
     if (result.changed) {
       const { mode } = inventory.entries.get(displayConfig.confPath)!
       tree.push({ path: displayConfig.confPath, mode, type: 'blob', content: result.content })

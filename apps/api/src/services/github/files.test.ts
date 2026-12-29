@@ -725,6 +725,59 @@ describe('commitChanges', () => {
     })
   })
 
+  it('commits standalone central style + Raw HID telemetry and comments out obsolete central lines on switch', async () => {
+    const request = mockGithub({
+      ...displayFiles,
+      [confPath]:
+        displayFiles[confPath] +
+        'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y\r\nCONFIG_SHARP_MIP_CENTRAL_MODIFIERS=y\r\n',
+      ...gitCommitEndpoints('main')
+    })
+    await commitDisplay({
+      confPath,
+      centralStyleId: 'default',
+      centralAddonIds: ['raw_hid_telemetry'],
+      centralAddonOptions: { time: true, volume: true, layout: true, layouts: 'DE,US', weather: false, media: false }
+    })
+    expect(treeBlobs(request).tree?.at(-1)).toMatchObject({
+      path: confPath,
+      content: [
+        '# keep',
+        'CONFIG_OTHER=y',
+        'CONFIG_SHARP_MIP_WIDGET_INVERTED=n # polarity',
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y',
+        '# CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+        '# CONFIG_SHARP_MIP_CENTRAL_MODIFIERS=y',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUT=y',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS="DE,US"',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_MEDIA=n',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME=y',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_VOLUME=y',
+        'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_WEATHER=n',
+        'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y',
+        ''
+      ].join('\r\n')
+    })
+  })
+
+  it('combines a peripheral preset with central style and Raw HID in one companion commit', async () => {
+    const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main') })
+    await commitDisplay({
+      confPath,
+      presetId: 'static_mountain',
+      centralStyleId: 'compact',
+      centralAddonIds: ['raw_hid_telemetry'],
+      inverted: true
+    })
+    const content = treeBlobs(request).tree?.at(-1)?.content ?? ''
+    expect(content).toContain('# CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y\r\n')
+    expect(content).toContain('CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y\r\n')
+    expect(content).toContain('CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y\r\n')
+    expect(content).toContain('CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y\r\n')
+    expect(content).toContain('CONFIG_SHARP_MIP_WIDGET_INVERTED=y # polarity\r\n')
+  })
+
   it('applies Bongo Cat and the peripheral selection in the same companion file', async () => {
     const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main') })
     await commitDisplay({ confPath, presetId: 'anim_urchin_loop', centralPresetId: 'central_bongo_cat', durationMs: 1200 })
@@ -766,6 +819,29 @@ describe('commitChanges', () => {
     expect(treeBlobs(request).tree?.at(-1)).toMatchObject({
       path: confPath,
       content: conf + 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\r\n'
+    })
+  })
+
+  it('rejects switching to an incompatible central style when Bongo Cat is already enabled without runtime switch', async () => {
+    const request = mockGithub({
+      ...displayFiles,
+      ...gitCommitEndpoints('main'),
+      [confPath]: displayFiles[confPath] + 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\r\n'
+    })
+    await expect(commitDisplay({ confPath, centralStyleId: 'compact' })).rejects.toThrow(
+      'Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
+    )
+    expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
+  })
+
+  it('allows switching to Compact when Bongo Cat and runtime switching are already enabled', async () => {
+    const conf = displayFiles[confPath] +
+      'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\r\nCONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y\r\n'
+    const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main'), [confPath]: conf })
+    await commitDisplay({ confPath, centralStyleId: 'compact' })
+    expect(treeBlobs(request).tree?.at(-1)).toMatchObject({
+      path: confPath,
+      content: conf + 'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y\r\n'
     })
   })
 

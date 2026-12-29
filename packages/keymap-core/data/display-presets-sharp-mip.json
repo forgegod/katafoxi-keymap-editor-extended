@@ -665,7 +665,7 @@
         "artwork": "none (text-only)",
         "cleared": true
       },
-      "notes": "Clean-room USB HID telemetry against the MIT qmk-hid-host wire format (no code reused from mctechnology17, zmk-raw-hid, or zmk-hid-io). Mounted by default and compact central styles behind opt-in CONFIG_SHARP_MIP_CENTRAL_RAW_HID (default n) as an approved alternative USB HID protocol (omit studio-rpc-usb-uart)."
+      "notes": "Clean-room USB HID telemetry against the MIT qmk-hid-host wire format (no code reused from mctechnology17, zmk-raw-hid, or zmk-hid-io). Mounted by default and compact central styles behind opt-in CONFIG_SHARP_MIP_CENTRAL_RAW_HID (default n); coexists with ZMK Studio USB-UART (studio-rpc-usb-uart + CONFIG_ZMK_STUDIO=y)."
     },
     {
       "id": "rgb_control_overlay",

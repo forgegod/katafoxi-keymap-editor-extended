@@ -209,6 +209,9 @@
   )
 
   const canInvertPresets = $derived(selectedList.some(preset => preset.supportsInvert))
+  const canInvertEffective = $derived(
+    canInvertPresets || Boolean(centralStyleSelection.explicit && centralStyle?.supportsInvert)
+  )
   const canInvert = $derived(canInvertPresets || Boolean(centralStyle?.supportsInvert &&
     (centralStyleSelection.explicit || selectedList.length === 0)))
   const canRotate180 = $derived(
@@ -269,12 +272,14 @@
   )
 
   const previewConfig = $derived.by((): StagedDisplayConfig | null => {
-    if (!catalog || !match.eligible || blockedCentralSelection || selectedList.length === 0) return null
+    if (!catalog || !match.eligible || blockedCentralSelection ||
+      (selectedList.length === 0 && !centralStyleSelection.explicit)) return null
     try {
       return stageDisplayCombination(catalog, {
         centralPresetId: selectedCentral?.id ?? null,
         peripheralPresetId: selectedPeripheral?.id ?? null,
-        inverted: canInvertPresets ? invertedChange : undefined,
+        centralStyle: centralStyleSelection.explicit ? centralStyleSelection : undefined,
+        inverted: canInvertEffective ? invertedChange : undefined,
         rotate180: rotationChange,
         durationMs: supportsDuration ? parsedDurationMs : undefined,
         previousLines: currentKconfigLines
@@ -320,7 +325,7 @@
   })
   const diffLines = $derived([
     ...(previewConfig?.diffLines ?? []),
-    ...(centralPreview?.config?.diffLines ?? []),
+    ...(!previewConfig?.centralStyle ? (centralPreview?.config?.diffLines ?? []) : []),
     ...configuredCentralDiff,
     ...centralControlsDiff
   ])
@@ -351,6 +356,7 @@
     const preview = readDisplayKconfigState(catalog, previewConfig.lines, baseKconfigState)
     return previewConfig.centralPresetId !== stagedResult.centralPresetId ||
       previewConfig.peripheralPresetId !== stagedResult.peripheralPresetId ||
+      JSON.stringify(previewConfig.centralStyle ?? null) !== JSON.stringify(stagedResult.centralStyle ?? null) ||
       preview.invertedVal !== seededKconfigState.invertedVal ||
       (preview.rotateVal ?? effectiveDefaultRotate180) !==
         (seededKconfigState.rotateVal ?? effectiveDefaultRotate180) ||
@@ -359,7 +365,13 @@
 
   function seedDefaults() {
     stagedResult = staged
-    centralStyleSelection = seedCentralStyleSelection(catalog, baseKconfigState.active)
+    const effectiveLines = staged ? [...currentKconfigLines, ...staged.lines] : currentKconfigLines
+    centralStyleSelection = seedCentralStyleSelection(
+      catalog,
+      seededKconfigState.active,
+      effectiveLines,
+      staged?.centralStyle ?? null
+    )
     const compatible = match.compatiblePresets.filter(isDisplayPresetAvailable)
     function initial(role: 'central' | 'peripheral', id: string | null) {
       const presets = compatible.filter(p => p.role === role)
@@ -916,7 +928,7 @@
 
               <div class="display-diff-box" aria-label="Staged Kconfig diff section">
                 <div class="display-diff-header">
-                  <h3>{sandbox || previewOnly || centralPreview?.config || !previewConfig ? 'Kconfig preview' : 'Staged Kconfig diff'}</h3>
+                  <h3>{sandbox || previewOnly || !previewConfig ? 'Kconfig preview' : 'Staged Kconfig diff'}</h3>
                   {#if hasAnyReflash}
                     <span class="display-chip is-warn">Reflash required</span>
                   {/if}
@@ -925,13 +937,13 @@
                         class="display-diff-line"
                         class:is-add={line.kind === 'add'}
                         class:is-remove={line.kind === 'remove'}
-                      >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}{:else}Select a preset to preview Kconfig changes.{/if}</pre>
+                      >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}{:else}Select a style, add-on, or preset to preview Kconfig changes.{/if}</pre>
                 {#if centralPreview?.error}
                   <p role="alert">{centralPreview.error}</p>
-                {:else if centralPreview?.config}
+                {:else if centralPreview?.config && (sandbox || previewOnly)}
                   <p class="display-reflash-notice">Apply central style and add-on changes directly in the firmware <code>.conf</code> file.</p>
                 {/if}
-                {#if canInvert && !canInvertPresets}
+                {#if canInvert && !canInvertEffective}
                   <p class="display-reflash-notice">Apply central screen polarity changes directly in the firmware <code>.conf</code> file using <code>{invertedChange === undefined ? invertedSymbol : `${invertedSymbol}=${invertedChange ? 'y' : 'n'}`}</code>.</p>
                 {/if}
                 <p class="display-reflash-notice">{sandbox || previewOnly

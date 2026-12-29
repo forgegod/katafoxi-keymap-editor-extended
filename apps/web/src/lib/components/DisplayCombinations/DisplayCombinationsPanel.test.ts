@@ -644,6 +644,94 @@ describe('DisplayCombinationsPanel', () => {
     }
   })
 
+  it('stages central style and Raw HID host telemetry directly on GitHub and seeds existing add-ons on reopen', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    const onStage = vi.fn<(staged: StagedDisplayConfig) => void>()
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog,
+        declared: makeDeclared({ width_px: catalog.capability.width_px, height_px: catalog.capability.height_px }),
+        source: 'github',
+        open: true,
+        onStage
+      }
+    })
+    flushSync()
+
+    modalRoot.querySelector<HTMLButtonElement>('[data-role-none="peripheral"]')!.click()
+    flushSync()
+    expect(findButton('Stage display config').disabled).toBe(true)
+
+    centralInput('Raw HID host telemetry').click()
+    flushSync()
+    const layouts = centralInput('Host input layout names')
+    layouts.value = 'EN,DE'
+    layouts.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+
+    expect(modalRoot.querySelector('.display-diff-header h3')?.textContent).toBe('Staged Kconfig diff')
+    expect(modalRoot.textContent).not.toContain('Apply central style and add-on changes directly in the firmware .conf file.')
+    expect(findButton('Stage display config').disabled).toBe(false)
+    findButton('Stage display config').click()
+    flushSync()
+
+    expect(onStage).toHaveBeenCalledTimes(1)
+    const staged = onStage.mock.calls[0][0]
+    expect(staged.centralPresetId).toBeNull()
+    expect(staged.peripheralPresetId).toBeNull()
+    expect(staged.centralStyle).toEqual({
+      styleId: 'default',
+      addonIds: ['raw_hid_telemetry'],
+      addonOptions: { layouts: 'EN,DE' }
+    })
+    expect(modalRoot.textContent).toContain('Display config staged')
+
+    centralInput('Modifiers').click()
+    flushSync()
+    expect(modalRoot.textContent).toContain('Unstaged changes. Stage again to update the display config.')
+
+    unmount(view)
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog,
+        declared: makeDeclared({ width_px: catalog.capability.width_px, height_px: catalog.capability.height_px }),
+        source: 'github',
+        currentKconfigLines: [
+          'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y',
+          'CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y',
+          'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS="EN,DE"'
+        ],
+        open: true,
+        onStage
+      }
+    })
+    flushSync()
+    expect(centralInput('Raw HID host telemetry').checked).toBe(true)
+    expect(centralInput('Host input layout names').value).toBe('EN,DE')
+  })
+
+  it('keeps central styles preview-only when previewOnly is true', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog,
+        declared: makeDeclared({ width_px: catalog.capability.width_px, height_px: catalog.capability.height_px }),
+        source: 'github',
+        previewOnly: true,
+        open: true
+      }
+    })
+    flushSync()
+    centralInput('Raw HID host telemetry').click()
+    flushSync()
+    expect(findButton('Stage display config').disabled).toBe(true)
+    expect(modalRoot.querySelector('.display-diff-header h3')?.textContent).toBe('Kconfig preview')
+    expect(modalRoot.textContent).toContain('Apply central style and add-on changes directly in the firmware .conf file.')
+  })
+
   it('starts animated central SVGs paused with reduced motion and permits explicit playback', () => {
     stubMatchMedia(true)
     openCentralPicker(availableCentralCatalog())
