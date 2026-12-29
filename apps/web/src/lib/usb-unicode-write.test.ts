@@ -217,8 +217,31 @@ describe('USB Unicode writes through the accepted Studio session', () => {
     button('Connect USB').click()
     await vi.waitFor(() => expect(editor.usbSelection).not.toBe(previous))
     await vi.waitFor(() => expect(button('Write binding').disabled).toBe(false))
+    expect(field('USB binding format').value).toBe('numeric')
+    enter('USB binding format', 'unicode')
     expect(field('USB Unicode firmware behavior ID').value).toBe('')
+    expect(field('USB Unicode binding').value).toBe('')
+    expect(button('Write binding').disabled).toBe(true)
     expect(writes()).toHaveLength(0)
+  })
+
+  it('clears staged glyphs on an external snapshot and keeps the same live status node', async () => {
+    await openPicker()
+    const status = target.querySelector('[role="status"][aria-atomic="true"]')
+    expect(status?.textContent).toBe('')
+    enter('USB Unicode binding', '&uc UC_DE_AE')
+    button('Write binding').click()
+    await vi.waitFor(() => expect(status?.textContent).toContain('select a firmware behavior ID'))
+    expect(status?.isConnected).toBe(true)
+    enter('USB Unicode firmware behavior ID', String(behaviorId))
+    editor.draftKeymap = { layers: [[numericNode(6, 0)]] }
+    flushSync()
+    expect(field('USB binding format').value).toBe('numeric')
+    expect(field('Parameter 1').value).toBe('6')
+    enter('USB binding format', 'unicode')
+    expect(field('USB Unicode binding').value).toBe('')
+    expect([...target.querySelectorAll<HTMLInputElement>('input[type=text]')].map(input => input.value)).toEqual(['', '', ''])
+    expect(button('Write binding').disabled).toBe(true)
   })
 
   it('preserves numeric writes and disables the production controls when locked or disconnected', async () => {

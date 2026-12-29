@@ -245,7 +245,7 @@ describe('USB Studio settings writes', () => {
     { metadata: [{ param1: [{ name: '', constant: 5 }], param2: [{ name: '', constant: 6 }] }, { param1: [{ name: '', constant: 6 }], param2: [{ name: '', constant: 5 }] }], binding: node(5, 5), accepted: false },
     ...[0x70004, 0x7000b, 0xc0001, 0xc0003, 0x10001, 0x70000, 0x1070004].map(value => ({
       metadata: [{ param1: [{ name: '', hidUsage: { keyboardMax: 10, consumerMax: 2 } }], param2: [] }],
-      binding: node(value), accepted: value === 0x70004 || value === 0xc0001
+      binding: node(value), accepted: value === 0x70004 || value === 0xc0001 || value === 0x1070004
     }))
   ])('validates the complete advertised metadata set: %j', async ({ metadata, binding, accepted }) => {
     replies.getBehaviorDetails.behaviors.getBehaviorDetails.metadata = metadata

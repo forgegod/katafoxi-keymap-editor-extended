@@ -1,5 +1,6 @@
 import type { KeyBindingNode, LayoutKey, ParsedKeymap } from './types.js'
-import { unicodeCodePoint } from './unicode.js'
+import { decodeStudioHid, STUDIO_KEYCODES } from './keycodes.js'
+import { UNICODE_ALIASES, unicodeBinding, unicodeCodePoint } from './unicode.js'
 
 // Structural subset of decoded @zmkfirmware/zmk-studio-ts-client 0.0.18.
 // No transport dependency: callers supply responses from one current session.
@@ -390,6 +391,33 @@ export function buildStudioSetLayerBinding(
   }
 }
 
+function matchesParameter(option: StudioParameterValue, value: number, layers: number[]): boolean {
+  if (option.nil) return value === 0
+  if (option.constant !== undefined) return value === option.constant
+  if (option.range) return value >= option.range.min && value <= option.range.max
+  if (option.layerId) return layers.includes(value)
+  if (option.hidUsage) {
+    // All eight bits of the high byte are independent left/right modifier flags.
+    const { page, id } = decodeStudioHid(value)
+    // Studio advertises the ordinary key limit separately from the eight
+    // standalone modifier usages, even on keyboards capped at 0x67.
+    if (page === 7) return (id > 0 && id <= option.hidUsage.keyboardMax) || (id >= 0xe0 && id <= 0xe7)
+    return page === 12 && id > 0 && id <= option.hidUsage.consumerMax
+  }
+  return false
+}
+
+export function studioParameterSet(details: StudioBehaviorDetails, param1: number, param2: number, layers: number[]) {
+  const accepts = (value: number, options: StudioParameterValue[]) =>
+    options.length ? options.some(option => matchesParameter(option, value, layers)) : value === 0
+  return details.metadata.find(set => accepts(param1, set.param1) && accepts(param2, set.param2))
+}
+
+export function studioKeycodeChoices(options: StudioParameterValue[]) {
+  const hid = options.filter(option => option.hidUsage)
+  return STUDIO_KEYCODES.filter(({ usage }) => hid.some(option => matchesParameter(option, usage, [])))
+}
+
 /** One advertised parameter set must accept BOTH wire cells; absence is not proof. */
 export function buildValidatedStudioSetLayerBinding(
   session: unknown, layerIndex: number, keyPosition: number, binding: KeyBindingNode
@@ -400,24 +428,7 @@ export function buildValidatedStudioSetLayerBinding(
   if (mapped.status !== 'ready') return mapped
   const { behaviorId, param1, param2 } = encoded.request.keymap.setLayerBinding.binding
   const details = mapped.selection.studio.behaviors.find(item => item.id === behaviorId)!
-  const accepts = (value: number, options: StudioParameterValue[]): boolean => {
-    if (!options.length) return value === 0
-    return options.some(option => {
-      if (option.nil) return value === 0
-      if (option.constant !== undefined) return value === option.constant
-      if (option.range) return value >= option.range.min && value <= option.range.max
-      if (option.layerId) return mapped.selection.studio.layerIds.includes(value)
-      if (option.hidUsage) {
-        // Plain keyboard/consumer usages only; do not infer modifier encodings.
-        const page = value >>> 16
-        const id = value & 0xffff
-        return id > 0 && ((page === 7 && id <= option.hidUsage.keyboardMax) ||
-          (page === 12 && id <= option.hidUsage.consumerMax))
-      }
-      return false
-    })
-  }
-  if (!details.metadata.some(set => accepts(param1, set.param1) && accepts(param2, set.param2))) {
+  if (!studioParameterSet(details, param1, param2, mapped.selection.studio.layerIds)) {
     return { status: 'refused', reason: 'metadata-refusal', path: 'binding.params' }
   }
   return encoded
@@ -474,4 +485,54 @@ export function validateStudioUnicodeMetadata(
     if (error instanceof SessionMappingError) return error.result
     throw error
   }
+}
+
+/** Display hint only. A matching name alone never authorizes or selects a Unicode write. */
+export function studioUnicodePair(details: StudioBehaviorDetails, binding: StudioBehaviorBinding, explicitId?: number) {
+  const hint = explicitId === details.id || /\b(uc|unicode)\b/i.test(details.displayName) ||
+    details.metadata.some(set => set.param1.some(o => /normal|unicode|code ?point/i.test(o.name)) &&
+      set.param2.some(o => /shift/i.test(o.name)))
+  if (!hint || binding.param1 === 0xffffff) return null
+  const result = validateStudioUnicodeMetadata({ behaviors: { getBehaviorDetails: details } }, binding)
+  return result.status === 'accepted' ? [binding.param1, binding.param2] as const : null
+}
+
+/** Literal characters, including digits and spaces. Empty Shift means the zero sentinel. */
+export function studioCharacterBinding(normal: string, shift: string): KeyBindingNode | null {
+  if ([...normal].length !== 1 || [...shift].length > 1) return null
+  const base = unicodeCodePoint(normal.codePointAt(0)!)
+  const shifted = unicodeCodePoint(shift.codePointAt(0) ?? 0)
+  return base === null || shifted === null ? null : unicodeBinding(base, shifted)
+}
+
+/** Suggestions are advisory. The write path still probes the selected ID again. */
+export function studioUnicodeAliases(details: StudioBehaviorDetails) {
+  const response = { behaviors: { getBehaviorDetails: details } }
+  return UNICODE_ALIASES.filter(alias => validateStudioUnicodeMetadata(response, {
+    behaviorId: details.id, param1: alias.normal, param2: alias.shift
+  }).status === 'accepted')
+}
+
+export function studioParameterLegend(
+  options: StudioParameterValue[], value: number, layers: number[], names: string[]
+): { label: string; hid?: boolean; layer?: boolean } {
+  const option = options.find(item => matchesParameter(item, value, layers))
+  if (!options.length || option?.nil) return { label: '' }
+  if (option?.hidUsage) return { label: decodeStudioHid(value).label, hid: true }
+  if (option?.layerId) return { label: names[layers.indexOf(value)] || `Layer ${value}`, layer: true }
+  if (option?.constant !== undefined && option.name) return { label: option.name }
+  return { label: String(value) }
+}
+
+/** Combine alternatives for the first cell, then constrain the second to
+ * sets accepting the chosen first cell. An empty option list means zero. */
+export function studioCellOptions(details: StudioBehaviorDetails | undefined, layers: number[], first?: number) {
+  const sets = details?.metadata ?? []
+  const options = (values: StudioParameterValue[]): StudioParameterValue[] =>
+    values.length ? values : [{ name: 'Unused', nil: {} }]
+  return [
+    sets.flatMap(set => options(set.param1)),
+    sets.filter(set => first !== undefined && options(set.param1).some(option => matchesParameter(option, first, layers)))
+      .flatMap(set => options(set.param2))
+  ]
 }

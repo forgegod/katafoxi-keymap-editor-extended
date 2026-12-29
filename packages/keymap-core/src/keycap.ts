@@ -1,3 +1,6 @@
+import type { KeyBindingNode, ParsedKeymap } from './types.js'
+import { unicodeGlyph } from './unicode.js'
+import { studioParameterLegend, studioParameterSet, studioUnicodePair, type StudioParameterValue, type StudioRpcSelection } from './studio-rpc-session.js'
 import {
   behaviorKeycapRole,
   isCompactKeycapLegend,
@@ -78,4 +81,55 @@ export function isComplex(
   const isNestedParam = (first?.params ?? []).length > 0 && !isCompactChord(first)
 
   return isLongSymbol || isMultiParam || isNestedParam
+}
+
+// Display cues only. Behavior IDs and write authorization come from the session.
+const studioCues = new Map([
+  ['momentarylayer', 'mo'], ['tolayer', 'to'], ['togglelayer', 'tog'], ['stickylayer', 'sl'],
+  ['stickykey', 'sk'], ['keytoggle', 'kt'], ['togglekey', 'kt']
+])
+
+/** Display-only projection for the shared host composer and raw legend rows. */
+export function studioBoardKeymap(
+  keymap: ParsedKeymap, studio: StudioRpcSelection['studio'], unicodeId?: number
+): ParsedKeymap {
+  const behaviors = new Map(studio.behaviors.map(item => [item.id, item]))
+  const badge = (value: string): KeyBindingNode => ({ value, params: [] })
+  function project(node: KeyBindingNode): KeyBindingNode {
+    const behaviorId = Number(node.value)
+    const details = behaviors.get(behaviorId)
+    if (!details) return badge(`ID ${behaviorId}`)
+    const [param1, param2] = node.params.map(cell => Number(cell.value))
+    const pair = studioUnicodePair(details, { behaviorId, param1, param2 }, unicodeId)
+    if (pair) return badge(pair[1] ? `${unicodeGlyph(pair[0])} ${unicodeGlyph(pair[1])}` : unicodeGlyph(pair[0]))
+
+    const name = details.displayName.trim() || `ID ${behaviorId}`
+    const set = studioParameterSet(details, param1, param2, studio.layerIds)
+    if (!set && (param1 || param2)) return badge(`${name} ${param1} ${param2}`)
+    if (set) {
+      const label = (options: StudioParameterValue[], value: number) =>
+        studioParameterLegend(options, value, studio.layerIds, keymap.layer_names ?? [])
+      const first = label(set.param1, param1)
+      const second = label(set.param2, param2)
+      if (second.hid && (first.hid || first.layer)) {
+        // A bare ampersand invokes the composer's unnamed hold-tap shape
+        // without assigning a Devicetree alias to this firmware behavior.
+        const hold = first.layer && /^L?\d+$/i.test(first.label) ? 'Layer ' + first.label : first.label
+        return { value: '&', params: [badge(hold), badge(second.label)] }
+      }
+      const visible = [first, second].filter(item => item.label)
+      const token = name.toLowerCase().replace(/[& _-]/g, '')
+      const cue = studioCues.get(token) ?? (/^(mo|to|tog|sl|sk|kt)$/.test(token) ? token : '')
+      if (cue && visible.length === 1) return badge(`${cue} ${visible[0].label}`)
+      if (visible.length === 1 && visible[0].hid) {
+        // A raw tap without a behavior token lets composeLayerRows resolve host columns.
+        return { value: '', params: [badge(visible[0].label)] }
+      }
+      if (visible.length) return badge(visible.map(item => item.label).join(' '))
+    }
+    if (/^&?trans(parent)?$/i.test(name)) return badge('▽')
+    if (/^&?none$/i.test(name)) return badge('✕')
+    return badge(name)
+  }
+  return { ...keymap, layers: keymap.layers.map(layer => layer.map(project)) }
 }
