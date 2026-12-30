@@ -26,7 +26,7 @@ const width = 68
 const height = 160
 const frameBytes = width * height / 8
 
-// Check the exact native code before compiling it, including local overrides.
+// Pin every input, including license and artwork notices from local overrides.
 const headers = {
   'mip_preset.h': '5549272a431baa2bd171120701bd27f6ae63c92cf21883fe828feb67b2031500',
   'mip_canvas.h': '749728be880606a86106ad508e804500dadf928bd9b68dd0f962a72a4bcc7a35'
@@ -44,22 +44,43 @@ const renderers = {
   z16068: 'dc2334ce899684b56c8ac4be5c2d8082f42e7822fe318e2303180b1b2ba5a32d'
 }
 
+const sdkLicense = '51d7767f8e692a3d5f4c8c8828c2ffc6db99e8468d251960d37e9c660a2abe3d'
+const communityLicenses = {
+  famyliar: 'a554701a3eae7e299c20cbee99e41141961b0a16dc59ee156d5aaa1cca991a41',
+  forest_friends: 'd0b52077bdee2055c40dabbfbc0b45c6c36de8c9a0e7ab82cde342300adc9d11',
+  frog_pond: '1390418d2f46a04c501eb886c80b6f99493aa967af808d4d4fba315131662f68',
+  keebart_worldwave: '7282ddde96cdff98deb87296c52d788653e6e4aba0aee939789444d4b1c55afe',
+  keebart_worldwave_crab: '7282ddde96cdff98deb87296c52d788653e6e4aba0aee939789444d4b1c55afe',
+  rolling: '6fa6aaf1280a15a31c8aa0af488008accaa906dbf4c761fee9338c6de5525408',
+  unix: '6fa6aaf1280a15a31c8aa0af488008accaa906dbf4c761fee9338c6de5525408',
+  vim: '6fa6aaf1280a15a31c8aa0af488008accaa906dbf4c761fee9338c6de5525408',
+  z16068: '4e2762bf1fd317c96b337038252a11c73518d38068083cc8c9f2d08d35d3c251'
+}
+const artworkNotices = {
+  'keebart_worldwave/NOTICE.md': '0ce09340fcc37cdbaea4e03f6d067660c4b62fa4b265baa8fa4c3fc2aa7decf9',
+  'keebart_worldwave_crab/NOTICE.md': '700a709273c6925ed33b033bdece90ddc0a5c41a7c0f7761f055108af6f31c6f',
+  'z16068/CREDITS.md': '830c2658236556f106798886b00d83eb7ae5ae566a0d8dc2347c207780aacbaa',
+  'z16068/licenses/Apache-2.0.txt': 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30',
+  'z16068/licenses/FontAwesome.txt': '9b914eae88817d63b576eab5aafde7068c7a1abae125d7cdfb034f1da43a9afc',
+  'z16068/licenses/MaterialDesignIcons.txt': '3bae6305bcaa6d10219b999f65c342034c2d40b1c0e8567fa08605e73ccba829'
+}
+
 function read(source, path, digest) {
   const root = source === sdk ? values['sdk-dir'] : values['presets-dir']
   const content = root
-    ? readFileSync(join(root, path), 'utf8')
+    ? readFileSync(join(root, path))
     : execFileSync('gh', [
         'api', '-H', 'Accept: application/vnd.github.raw+json',
         `repos/${source.repository}/contents/${path}?ref=${source.pinnedRef}`
-      ], { encoding: 'utf8' })
-  if (digest && createHash('sha256').update(content).digest('hex') !== digest) {
+      ])
+  if (createHash('sha256').update(content).digest('hex') !== digest) {
     throw new Error(`${path} does not match ${source.repository}@${source.pinnedRef}`)
   }
-  return content
+  return content.toString('utf8')
 }
 
-function license(source, path) {
-  const text = read(source, path)
+function license(source, path, digest) {
+  const text = read(source, path, digest)
   if (!text.startsWith('MIT License')) throw new Error(`Expected MIT license in ${path}`)
   return text
 }
@@ -147,18 +168,15 @@ function capture(cwd, id, digest) {
 
 const cwd = mkdtempSync(join(tmpdir(), 'keebart-previews-'))
 try {
-  const notices = { 'Keebart/zmk-config/LICENSE': license(sdk, 'LICENSE') }
+  const notices = { 'Keebart/zmk-config/LICENSE': license(sdk, 'LICENSE', sdkLicense) }
   for (const id of Object.keys(renderers)) {
     if (id === 'keebart_horizon') continue
     const path = `presets/community/${id}/LICENSE`
-    notices[path] = license(community, path)
+    notices[path] = license(community, path, communityLicenses[id])
   }
-  for (const file of [
-    'keebart_worldwave/NOTICE.md', 'keebart_worldwave_crab/NOTICE.md', 'z16068/CREDITS.md',
-    'z16068/licenses/Apache-2.0.txt', 'z16068/licenses/FontAwesome.txt', 'z16068/licenses/MaterialDesignIcons.txt'
-  ]) {
+  for (const [file, digest] of Object.entries(artworkNotices)) {
     const path = `presets/community/${file}`
-    notices[path] = read(community, path)
+    notices[path] = read(community, path, digest)
   }
   for (const [file, digest] of Object.entries(headers)) {
     writeFileSync(join(cwd, file), read(sdk, `${display}/${file}`, digest))

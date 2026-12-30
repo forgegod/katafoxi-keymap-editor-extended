@@ -1,4 +1,8 @@
-import { statSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import dataset from '../data/display-preview-frames-keebart.json' with { type: 'json' }
 import {
@@ -23,6 +27,29 @@ const modes = {
 }
 
 describe('offline paired previews', () => {
+  it('rejects altered local licenses and credits before compiling any renderer', () => {
+    const root = mkdtempSync(join(tmpdir(), 'preview-notices-'))
+    const script = fileURLToPath(new URL('../../../scripts/render-keebart-previews.mjs', import.meta.url))
+    const sdk = dataset.sdk.repository
+    try {
+      for (const [path, text] of Object.entries(dataset.notices)) {
+        mkdirSync(dirname(join(root, path)), { recursive: true })
+        writeFileSync(join(root, path), text)
+      }
+      for (const [path, text] of Object.entries(dataset.notices)) {
+        writeFileSync(join(root, path), text + '\nChanged attribution')
+        const result = spawnSync(process.execPath, [
+          script, '--sdk-dir', join(root, sdk), '--presets-dir', root
+        ], { encoding: 'utf8' })
+        expect(result.status).toBe(1)
+        expect(result.stderr, path).toContain(`${path.replace(sdk + '/', '')} does not match`)
+        writeFileSync(join(root, path), text)
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('looks up each listed pair and its playback metadata by exact ID', () => {
     expect(listKeebartPreviewPresetIds()).toEqual(Object.keys(modes))
     for (const preset of dataset.presets) {
