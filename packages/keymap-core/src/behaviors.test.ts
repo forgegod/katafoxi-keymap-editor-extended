@@ -5,6 +5,7 @@ import {
   behaviorPeekNote,
   behaviorSlotParam,
   behaviorValueCatalog,
+  isBehaviorHiddenFromPicker,
   isInstantBehavior,
   sortBehaviorsByRole
 } from './behaviors.js'
@@ -94,6 +95,11 @@ describe('CHG-009 stock catalog contract', () => {
     )).toBe(false)
     expect(getBehaviorCatalog().byCode['&inc_dec_cp']).toBeUndefined()
   })
+})
+
+it('hides only runtime display switches from the picker', () => {
+  expect(getBehaviorCatalog().list.filter(item => isBehaviorHiddenFromPicker(item.code)).map(item => item.code))
+    .toEqual(['&sharp_mip_art_next', '&sharp_mip_central_style_next'])
 })
 
 describe('&sharp_mip_art_next custom shield behavior', () => {

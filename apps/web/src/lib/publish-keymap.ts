@@ -1,23 +1,17 @@
 import {
-  BONGO_CAT_STYLE_REQUIREMENT,
   applyDisplayConfigPatch,
+  assertPairedDisplayBindings,
   cloneParsedKeymap,
-  emitCentralStyleKconfig,
   encodeHostKeymapSnapshot,
-  findIncompatibleCentralStyleForBongoCat,
-  getManagedCentralDisplayKconfigSymbols,
   getSharpMipDisplayCatalog,
-  isCentralStyleAvailable,
   isDisplayPresetAvailable,
-  isKconfigSymbolEnabled,
-  SHARP_MIP_BONGO_CAT_PRESET_ID,
-  SHARP_MIP_BONGO_CAT_SYMBOL,
+  normalizeDisplayConfigPatch,
   type DisplayConfigPatch,
   type HostKeymapSnapshot,
   type LayoutKey,
   type ParsedKeymap
 } from '@keymap-editor/keymap-core'
-import type { DisplayConfigReport, StagedDisplayConfig } from './display-combinations'
+import { stagedDisplayPatch, type DisplayConfigReport, type StagedDisplayConfig } from './display-combinations'
 import type { GithubMeta } from './editor.svelte.js'
 import type { HostSnapshotLoadError } from './editor/types.js'
 import type { KeyboardFilesResult } from './github/api.svelte.js'
@@ -81,77 +75,28 @@ export async function publishKeymap(
   try {
     const staged = editor.stagedDisplayConfig
     let patch: DisplayConfigPatch | undefined
-    if (staged?.pairedPresetId !== undefined) {
+    if (staged) {
       const report = editor.displayConfig
-      if (sourceAtStart !== 'github' || !report?.supported || !report.confPath ||
-          staged.centralPresetId || staged.peripheralPresetId || staged.centralStyle ||
-          staged.durationMs != null || staged.options.durationMs !== undefined) {
-        throw new Error('Cannot publish this staged paired display configuration.')
-      }
-      patch = {
-        confPath: report.confPath, pairedPresetId: staged.pairedPresetId,
-        inverted: staged.options.inverted, rotate180: staged.options.rotate180
-      }
-      // Validate against the bundled catalog again before sending a structured patch.
-      applyDisplayConfigPatch(getSharpMipDisplayCatalog(), (report.confLines ?? []).join('\n'), patch)
-    } else if (staged) {
-      const report = editor.displayConfig
-      const { centralPresetId, peripheralPresetId, centralStyle, options } = staged
-      const presetId = peripheralPresetId ?? centralPresetId
-      if (sourceAtStart !== 'github' || !report?.supported || !report.confPath || (!presetId && !centralStyle)) {
+      if (sourceAtStart !== 'github' || !report?.supported || !report.confPath) {
         throw new Error('Cannot publish this staged display configuration.')
       }
-
       const catalog = getSharpMipDisplayCatalog()
-      const selected = [[centralPresetId, 'central'], [peripheralPresetId, 'peripheral']] as const
+      const selected = [[staged.centralPresetId, 'central'], [staged.peripheralPresetId, 'peripheral']] as const
       if (selected.some(([id, role]) => id !== null && !catalog.presets.some(preset =>
         preset.id === id && preset.role === role && isDisplayPresetAvailable(preset)
       ))) {
         throw new Error('Cannot publish an unavailable display preset.')
       }
-      let emittedCentralLines: string[] = []
-      if (centralStyle) {
-        const style = catalog.centralStyles?.find(entry => entry.id === centralStyle.styleId)
-        if (!style || !isCentralStyleAvailable(style)) {
-          throw new Error('Cannot publish an unavailable central display style.')
+      try {
+        if (staged.pairedPresetId !== undefined) {
+          if (staged.durationMs != null) throw new Error('Paired themes cannot set an artwork duration.')
+          assertPairedDisplayBindings(sentDraft)
         }
-        const primaryPreset = presetId ? catalog.presets.find(preset => preset.id === presetId) : undefined
-        emittedCentralLines = emitCentralStyleKconfig(style, {
-          addonIds: centralStyle.addonIds,
-          styleOptions: centralStyle.styleOptions,
-          addonOptions: centralStyle.addonOptions,
-          inverted: !presetId || (!primaryPreset?.supportsInvert && style.supportsInvert) ? options.inverted : undefined,
-          rotate180: !presetId ? options.rotate180 : undefined
-        })
-      }
-      const managedCentral = centralStyle ? new Set(getManagedCentralDisplayKconfigSymbols(catalog)) : null
-      const baseConfLines = (report.confLines ?? []).filter(line => {
-        if (!managedCentral) return true
-        const match = /^\s*(CONFIG_[A-Z0-9_]+)\s*=/.exec(line)
-        return !match || !managedCentral.has(match[1])
-      })
-      const effectiveConf = [
-        ...baseConfLines,
-        ...emittedCentralLines,
-        ...(centralPresetId === SHARP_MIP_BONGO_CAT_PRESET_ID ? [`${SHARP_MIP_BONGO_CAT_SYMBOL}=y`] : [])
-      ]
-      if (isKconfigSymbolEnabled(effectiveConf, SHARP_MIP_BONGO_CAT_SYMBOL) &&
-          findIncompatibleCentralStyleForBongoCat(catalog, effectiveConf)) {
-        editor.applySaveFailure({ errors: [BONGO_CAT_STYLE_REQUIREMENT] })
+        patch = normalizeDisplayConfigPatch(stagedDisplayPatch(report.confPath, staged))
+        applyDisplayConfigPatch(catalog, (report.confLines ?? []).join('\n'), patch)
+      } catch (error) {
+        editor.applySaveFailure({ errors: [error instanceof Error ? error.message : 'Invalid display configuration.'] })
         return false
-      }
-
-      patch = {
-        confPath: report.confPath,
-        ...(presetId ? { presetId } : {}),
-        ...(peripheralPresetId && centralPresetId ? { centralPresetId } : {}),
-        ...(centralStyle ? {
-          centralStyleId: centralStyle.styleId,
-          ...(centralStyle.addonIds.length > 0 ? { centralAddonIds: centralStyle.addonIds } : {}),
-          ...(centralStyle.styleOptions ? { centralStyleOptions: centralStyle.styleOptions } : {}),
-          ...(centralStyle.addonOptions ? { centralAddonOptions: centralStyle.addonOptions } : {})
-        } : {}),
-        ...options
       }
     }
     const saveMeta = patch ? await handlers.write(sentDraft, patch) : await handlers.write(sentDraft)

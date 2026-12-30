@@ -1,14 +1,9 @@
 import path from 'node:path'
 import {
-  BONGO_CAT_STYLE_REQUIREMENT,
+  assertPairedDisplayBindings,
   buildKeymapCode,
-  emitCentralStyleKconfig,
-  findIncompatibleCentralStyleForBongoCat,
-  getManagedCentralDisplayKconfigSymbols,
   getSharpMipDisplayCatalog,
-  isKconfigSymbolEnabled,
-  SHARP_MIP_BONGO_CAT_PRESET_ID,
-  SHARP_MIP_BONGO_CAT_SYMBOL,
+  inheritedDisplayConfigLines,
   encodeHostKeymapSnapshot,
   HOST_KEYMAP_SNAPSHOT_PATH,
   isRepositoryKeymapPath,
@@ -516,7 +511,19 @@ export async function fetchKeyboardFiles(
       if (typeof raw.data === 'string') layoutSource = raw.data
     } catch { /* The browser reports source-unavailable; no discovery on missing proof. */ }
   }
-  const { displayConfig } = await readDisplayConfig(installationToken, repository, ref, inventory, originalCodeKeymap.path, info)
+  const { displayConfig, readBoardDefconfigs } = await readDisplayConfig(
+    installationToken, repository, ref, inventory, originalCodeKeymap.path, info
+  )
+  if (displayConfig.supported && displayConfig.confLines) {
+    // Discovery is optional. Commits independently require verified defaults at the pinned revision.
+    const defaults = await readBoardDefconfigs().catch(() => [])
+    const inherited = inheritedDisplayConfigLines(getSharpMipDisplayCatalog(), defaults)
+    if (inherited.length) {
+      displayConfig.confLines = [...inherited, ...displayConfig.confLines]
+      displayConfig.kconfig = parseKconfigDisplayState(displayConfig.confLines.join('\n'))
+      displayConfig.rotate180Declared = displayConfig.kconfig.rotate180 !== null
+    }
+  }
   return { info, keymap, layoutSource, displayConfig, ...host, headSha: head.sha, keymapPath: originalCodeKeymap.path, ownershipMode: mode, jsonSource: useLegacy || (json && mode === 'legacy') ? 'legacy' : json ? 'owned' : 'dts', jsonChoiceRequired }
 }
 
@@ -639,53 +646,24 @@ export async function commitChanges(
     }
     const catalog = getSharpMipDisplayCatalog()
     const presets = catalog.presets.filter(p => p.id === patch.presetId || p.id === patch.centralPresetId)
-    const primaryPreset = patch.presetId ? presets.find(p => p.id === patch.presetId) : undefined
-    const centralStyle = patch.centralStyleId
-      ? catalog.centralStyles?.find(style => style.id === patch.centralStyleId)
-      : undefined
+    if (patch.pairedPresetId !== undefined) {
+      try {
+        assertPairedDisplayBindings(keymap)
+      } catch (error) {
+        throw new RepositorySelectionError((error as Error).message)
+      }
+    }
     const slots = displayConfig.slots ? Object.values(displayConfig.slots) : []
     const requiredRoles = new Set([
       ...presets.map(preset => preset.role),
-      ...(centralStyle ? (['central'] as const) : [])
+      ...(patch.centralStyleId || patch.bongoCat !== undefined ? (['central'] as const) : [])
     ])
     if (slots.length && ([...requiredRoles].some(role => !slots.some(slot => slot.role === role)) ||
         slots.some(slot => slot.width_px !== catalog.capability.width_px || slot.height_px !== catalog.capability.height_px ||
           slot.orientation !== catalog.capability.orientation || !catalog.capability.rotation_supported.includes(slot.rotation_deg)))) {
       throw new RepositorySelectionError('Display configuration does not match the declared slots')
     }
-    let setAssignments: Record<string, string> | undefined
-    let managedSymbols: string[] | undefined
-    if (centralStyle) {
-      const emitted = emitCentralStyleKconfig(centralStyle, {
-        addonIds: patch.centralAddonIds,
-        styleOptions: patch.centralStyleOptions,
-        addonOptions: patch.centralAddonOptions
-      })
-      setAssignments = Object.fromEntries(emitted.map(line => {
-        const eq = line.indexOf('=')
-        return [line.slice(0, eq), line.slice(eq + 1)]
-      }))
-      managedSymbols = getManagedCentralDisplayKconfigSymbols(catalog)
-    }
-    const updates = patch.pairedPresetId !== undefined ? patch : {
-      enablePresetSymbols: presets.map(preset => preset.kconfigSymbol),
-      setAssignments,
-      managedSymbols,
-      inverted: patch.inverted, rotate180: patch.rotate180,
-      durationMs: patch.durationMs ?? primaryPreset?.defaultDurationMs
-    }
-    const defaults = await readBoardDefconfigs()
-    // Check each half independently so one board cannot mask the other's
-    // unknown selectors or its need for an explicit paired-mode override.
-    const results = (defaults.length ? defaults : [undefined]).map(boardDefconfig =>
-      applyKconfigDisplayPatch(confText, updates, boardDefconfig)
-    )
-    const result = results.find(r => parseKconfigDisplayState(r.content).keebartPresetEnabled === false) ?? results[0]
-    if ((presets.some(preset => preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID) ||
-        isKconfigSymbolEnabled(result.content, SHARP_MIP_BONGO_CAT_SYMBOL)) &&
-        findIncompatibleCentralStyleForBongoCat(catalog, result.content)) {
-      throw new RepositorySelectionError(BONGO_CAT_STYLE_REQUIREMENT)
-    }
+    const result = applyKconfigDisplayPatch(confText, patch, await readBoardDefconfigs())
     if (result.changed) {
       const { mode } = inventory.entries.get(displayConfig.confPath)!
       tree.push({ path: displayConfig.confPath, mode, type: 'blob', content: result.content })

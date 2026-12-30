@@ -36,6 +36,12 @@ export const BEHAVIOR_ROLE_ORDER = [
   '&studio_unlock'
 ] as const
 
+/** Picker visibility never changes lookup, parsing or serialization. */
+export function isBehaviorHiddenFromPicker(code: string | number | undefined): boolean {
+  const definition = getBehaviorCatalog().byCode[String(code)]
+  return !!definition && 'hiddenFromPicker' in definition && definition.hiddenFromPicker === true
+}
+
 export function isInstantBehavior(choice: {
   params?: unknown[]
 }): boolean {

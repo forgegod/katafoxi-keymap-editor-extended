@@ -472,6 +472,26 @@ describe('paired Keebart patches', () => {
     }
   })
 
+  it('accepts shared RGB in both modes and rejects invalid or contradictory payloads', () => {
+    const rgb = 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY'
+    const source = `${rgb}=y\n${rgb}_TIMEOUT_MS=900\n`
+    const paired = applyKconfigDisplayPatch(source, patch).content
+    expect(parseKconfigDisplayState(paired)).toMatchObject({
+      activeKeebartPreset: pair.id, rgbControlOverlay: true, rgbControlOverlayTimeoutMs: 900
+    })
+    for (const selection of [patch, { confPath, centralStyleId: 'compact' }]) {
+      const enabled = { ...selection, rgbControlOverlay: true, rgbControlOverlayTimeoutMs: 10000 }
+      expect(applyKconfigDisplayPatch(source, enabled).content).toContain(`${rgb}_TIMEOUT_MS=10000`)
+      expect(applyKconfigDisplayPatch(source, { ...selection, rgbControlOverlay: false }).content)
+        .toContain(`${rgb}=n\n# ${rgb}_TIMEOUT_MS=900`)
+      for (const extra of [
+        { rgbControlOverlay: 1 }, { rgbControlOverlayTimeoutMs: 10001 }, { rgbControlOverlayTimeoutMs: 800.5 },
+        { centralAddonIds: ['rgb_control_overlay'], centralAddonOptions: { timeout_ms: 900 } },
+        { [rgb]: 'y' }, { bongoCat: 'n' }
+      ]) expect(() => validateDisplayPatch({ ...enabled, ...extra })).toThrow(RepositorySelectionError)
+    }
+  })
+
   it('replaces an old pair and preserves shared panel settings when omitted', () => {
     const original = [
       `${flag}=y`, `${other.kconfigSymbol}=y # old`, `# ${pair.kconfigSymbol} is not set`,

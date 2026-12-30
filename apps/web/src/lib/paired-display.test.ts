@@ -29,7 +29,8 @@ it('replaces independent settings in the paired diff and restores independent mo
   expect(resolveActiveDisplayPreviews(catalog, staged.lines).paired).toEqual(selection)
   const snippet = buildDisplayConfExport(staged.diffLines, { paired: pair.name })
   expect(snippet).toContain('# Paired theme: ' + pair.name)
-  expect(snippet?.split('\n').filter(line => line.startsWith('CONFIG_'))).toEqual(staged.lines)
+  const disabled = previousLines.filter(line => line.endsWith('=y')).map(line => line.replace(/=y$/, '=n'))
+  expect(snippet?.split('\n').filter(line => line.startsWith('CONFIG_'))).toEqual([...disabled, ...staged.lines].sort())
   const mix = stageDisplayCombination(catalog, { previousLines: staged.lines, peripheralPresetId: 'anim_urchin_loop' })
   expect(mix.diffLines.filter(d => d.kind === 'remove').map(d => d.text))
     .toEqual([pair.kconfigEnableSymbol + '=y', pair.kconfigSymbol + '=y'])
@@ -55,4 +56,63 @@ it('rechecks firmware support when publishing a staged pair', async () => {
   const write = vi.fn()
   expect(await publishKeymap(editor, { write, reload: vi.fn() })).toBe(false)
   expect(write).not.toHaveBeenCalled()
+})
+
+it('preserves RGB and timeout in both previews and exports until explicitly disabled', () => {
+  const rgb = 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY'
+  const previousLines = [rgb + '=y', rgb + '_TIMEOUT_MS=900']
+  const paired = stageDisplayCombination(catalog, { ...selection, previousLines })
+  expect(resolveActiveDisplayPreviews(catalog, [], paired).paired).toMatchObject({
+    ...selection, rgbControlOverlay: true, rgbControlOverlayTimeoutMs: 900
+  })
+  const centralStyle = { styleId: 'compact', explicit: true, addonIds: [], optionValues: {} }
+  const custom = stageDisplayCombination(catalog, { centralStyle, previousLines: paired.lines })
+  expect(custom.lines).toContain(pair.kconfigEnableSymbol + '=n')
+  for (const staged of [custom, paired]) {
+    expect(staged.lines).toEqual(expect.arrayContaining(previousLines))
+    expect(buildDisplayConfExport(staged.diffLines, {})).toContain(previousLines.join('\n'))
+  }
+  const disabled = stageDisplayCombination(catalog, { ...selection, previousLines, rgbControlOverlay: false })
+  expect(buildDisplayConfExport(disabled.diffLines, {})).toContain(rgb + '=n')
+  expect(buildDisplayConfExport(disabled.diffLines, {})).not.toContain('TIMEOUT_MS')
+})
+
+it.each(['compact', 'default'])('shows a Bongo Cat clear in the %s diff', styleId => {
+  const cat = 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT'
+  const previousLines = [cat + '=y']
+  const staged = stageDisplayCombination(catalog, {
+    centralStyle: { styleId, explicit: true, addonIds: [], optionValues: {} }, bongoCat: false, previousLines
+  })
+  expect(staged.diffLines).toContainEqual({ kind: 'add', text: cat + '=n' })
+  expect(resolveActiveDisplayPreviews(catalog, previousLines, staged).centralPreset).toBeNull()
+})
+
+it('identifies conflicting runtime bindings during paired staging', () => {
+  const keymap = { layers: [[{ value: '&sharp_mip_central_style_next', params: [] }]] }
+  expect(() => stageDisplayCombination(catalog, { ...selection, keymap })).toThrow(/Remove &sharp_mip_central_style_next/)
+})
+
+it.each(['paired', 'legacy custom'])('publishes canonical shared RGB fields from a %s stage', async mode => {
+  const keymapPath = 'config/a.keymap'
+  const confPath = 'config/a.conf'
+  const keymap = { layers: [[{ value: '&trans', params: [] }]] }
+  await editor.selectKeyboard({
+    source: 'github', github: { repository: 'owner/display', branch: 'main', headSha: 's', keymapPath },
+    displayConfig: { supported: true, driver: 'sharp_mip', confPath },
+    layout: [{ x: 0, y: 0, row: 0, col: 0 }], keymap
+  })
+  const shared = { rgbControlOverlay: true, rgbControlOverlayTimeoutMs: 900 }
+  const input = mode === 'paired' ? { ...selection, ...shared } : {
+    centralStyle: {
+      styleId: 'default', explicit: true, addonIds: ['rgb_control_overlay'],
+      optionValues: { CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS: 900 }
+    }
+  }
+  editor.stageDisplayConfig(stageDisplayCombination(catalog, input))
+  const write = vi.fn().mockResolvedValue({})
+  const reload = vi.fn().mockResolvedValue({ keymap, keymapPath, headSha: 'next' })
+  expect(await publishKeymap(editor, { write, reload })).toBe(true)
+  expect(write.mock.calls[0][1]).toEqual({
+    confPath, ...shared, ...(mode === 'paired' ? selection : { centralStyleId: 'default' })
+  })
 })

@@ -207,12 +207,14 @@
   },
   {
     "code": "&sharp_mip_art_next",
+    "hiddenFromPicker": true,
     "name": "Display Art Next",
     "description": "Cycle peripheral Sharp MIP static artwork (balloon/mountain). Opt-in custom shield behavior.",
     "params": []
   },
   {
     "code": "&sharp_mip_central_style_next",
+    "hiddenFromPicker": true,
     "name": "Central Style Next",
     "description": "Cycle central Sharp MIP status screen style through the six cleared styles. Opt-in custom shield behavior.",
     "params": []

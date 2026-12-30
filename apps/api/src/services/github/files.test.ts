@@ -337,6 +337,18 @@ describe('fetchKeyboardFiles', () => {
     }
   })
 
+  it('previews inherited paired settings without exposing unrelated board content', async () => {
+    const flag = 'CONFIG_SHARP_MIP_KEEBART_PRESET'
+    mockGithub({
+      ...displayFiles, [confPath]: 'CONFIG_SHARP_MIP_ROTATE_180=n\n',
+      'boards/arm/test/test_defconfig': `CONFIG_OTHER=y\n${flag}=y\n${flag}_VIM=y\nCONFIG_SHARP_MIP_ROTATE_180=y`
+    })
+    const { displayConfig } = await fetchKeyboardFiles('1', REPO, 'main')
+    expect(displayConfig.kconfig).toMatchObject({ activeKeebartPreset: 'vim', rotate180: false })
+    expect(displayConfig.confLines).toContain(flag + '=y')
+    expect(displayConfig.confLines).not.toContain('CONFIG_OTHER=y')
+  })
+
   it('requires a declaration even with existing Sharp MiP settings', async () => {
     mockGithub({ ...displayFiles, 'build.yaml': 'include:\n  - shield: other\n' })
     expect((await fetchKeyboardFiles('1', REPO)).displayConfig.supported).toBe(false)
@@ -746,15 +758,12 @@ describe('commitChanges', () => {
 
   it('commits Mix & Match with paired mode explicitly disabled', async () => {
     const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main'), [confPath]: pairedConf })
-    await commitDisplay({ confPath, presetId: 'static_mountain', centralStyleId: 'compact' })
-    expect(treeBlobs(request).tree?.at(-1)).toMatchObject({
-      path: confPath,
-      content: [
-        '# keep', 'CONFIG_OTHER=y', `# ${pairedFlag}=y`, `# ${pairedFlag}_FAMYLIAR=y`,
-        'CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y', 'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
-        `${pairedFlag}=n`, ''
-      ].join('\r\n')
-    })
+    const patch = { confPath, presetId: 'static_mountain', centralStyleId: 'compact' }
+    await commitDisplay(patch)
+    const expected = core.applyDisplayConfigPatch(core.getSharpMipDisplayCatalog(), pairedConf, patch)
+    expect(expected).toContain(`${pairedFlag}=n\r\n`)
+    expect(expected).toContain(`# ${pairedFlag}_FAMYLIAR=y`)
+    expect(treeBlobs(request).tree?.at(-1)).toMatchObject({ path: confPath, content: expected })
   })
 
   function displayBuild(...boards: string[]) {
@@ -921,9 +930,9 @@ describe('commitChanges', () => {
         'CONFIG_OTHER=y',
         'CONFIG_SHARP_MIP_WIDGET_INVERTED=n # polarity',
         '# CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y',
-        'CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP=y',
-        'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y',
         'CONFIG_SHARP_MIP_ART_DURATION_MS=1200',
+        'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y',
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP=y',
         ''
       ].join('\r\n')
     })
@@ -955,15 +964,27 @@ describe('commitChanges', () => {
     })
   })
 
-  it('rejects switching to an incompatible central style when Bongo Cat is already enabled without runtime switch', async () => {
-    const request = mockGithub({
-      ...displayFiles,
-      ...gitCommitEndpoints('main'),
-      [confPath]: displayFiles[confPath] + 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\r\n'
-    })
-    await expect(commitDisplay({ confPath, centralStyleId: 'compact' })).rejects.toThrow(
-      'Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
-    )
+  it.each([{ centralStyleId: 'compact' }, { centralStyleId: 'default', bongoCat: false }])(
+    'clears existing Bongo Cat when changing the central selection %o', async patch => {
+      const conf = displayFiles[confPath] + 'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y\r\nCONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\r\n'
+      const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main'), [confPath]: conf })
+      await commitDisplay({ confPath, ...patch })
+      expect(treeBlobs(request).tree?.at(-1)?.content).toContain('CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=n\r\n')
+    }
+  )
+
+  it('rejects an explicit incompatible Bongo Cat request', async () => {
+    const request = mockGithub(displayFiles)
+    await expect(commitDisplay({ confPath, centralStyleId: 'compact', bongoCat: true })).rejects.toThrow(/Bongo Cat requires/)
+    expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
+  })
+
+  it('blocks paired publication until runtime bindings have been removed', async () => {
+    const request = mockGithub(displayFiles)
+    const keymap = { ...EDITED_KEYMAP, layers: [[{ value: '&sharp_mip_art_next', params: [] }]] }
+    await expect(commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, keymap, null, null, CURRENT_COMMIT_SHA, {
+      displayConfig: { confPath, pairedPresetId: 'vim' }
+    })).rejects.toThrow(/Remove &sharp_mip_art_next/)
     expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
   })
 

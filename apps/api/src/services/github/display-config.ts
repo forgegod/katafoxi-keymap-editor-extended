@@ -1,9 +1,9 @@
 import {
   applyDisplayConfigPatch,
-  emitCentralStyleKconfig,
-  emitDisplayPresetKconfig,
-  emitPairedDisplayPresetKconfig,
-  getManagedCentralDisplayKconfigSymbols,
+  independentDisplaySymbols,
+  parseDisplayPanelOptions,
+  planDisplayConfigPatch,
+  type PanelOptions,
   getManagedPairedDisplayKconfigSymbols,
   getSharpMipDisplayCatalog,
   isCentralStyleAvailable,
@@ -39,7 +39,7 @@ export interface BuildYamlDetectionResult {
   reason: string
 }
 
-export interface KconfigDisplayState {
+export interface KconfigDisplayState extends Pick<PanelOptions, 'rgbControlOverlay' | 'rgbControlOverlayTimeoutMs'> {
   inverted: boolean | null
   rotate180: boolean | null
   durationMs: number | null
@@ -85,16 +85,14 @@ export type DisplayCapabilityReport =
   | DisplayCapabilityUnsupported
   | DisplayCapabilitySupported
 
-export interface KconfigDisplayPatchUpdates {
+export interface KconfigDisplayPatchUpdates extends PanelOptions {
   pairedPresetId?: string
   enablePresetSymbol?: string
   enablePresetSymbols?: string[]
   allPresetSymbols?: string[]
   setAssignments?: Record<string, string>
   managedSymbols?: readonly string[]
-  inverted?: boolean
   durationMs?: number
-  rotate180?: boolean
 }
 
 export interface KconfigDisplayPatchResult {
@@ -471,6 +469,7 @@ function readDisplayConfig(confText: string) {
     }
   }
 
+  Object.assign(state, parseDisplayPanelOptions(catalog, lines))
   state.activePresets = [...presetSet]
   if (paired.size) {
     const known = new Set([KCONFIG_PAIRED_ENABLE, ...getManagedPairedDisplayKconfigSymbols(catalog)])
@@ -726,6 +725,9 @@ function isCentralOptionValueRecord(value: unknown): value is Record<string, Cen
 
 const ALLOWED_DISPLAY_PATCH_KEYS = new Set([
   'confPath',
+  'rgbControlOverlay',
+  'rgbControlOverlayTimeoutMs',
+  'bongoCat',
   'pairedPresetId',
   'presetId',
   'centralPresetId',
@@ -758,102 +760,33 @@ export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
     throw new RepositorySelectionError('Invalid display config')
   }
   const catalog = getSharpMipDisplayCatalog()
-  if (value.pairedPresetId !== undefined) {
-    const patch: DisplayConfigPatch = { ...value, confPath: value.confPath, pairedPresetId: value.pairedPresetId }
-    try {
-      // The emitter checks availability and rejects independent options, even empty add-on lists.
-      emitPairedDisplayPresetKconfig(catalog, value.pairedPresetId, patch)
-    } catch {
-      throw new RepositorySelectionError('Unavailable paired display preset or incompatible options')
+  const patch: DisplayConfigPatch = { ...value, confPath: value.confPath }
+  if (patch.pairedPresetId === undefined) {
+    if ((!patch.presetId && !patch.centralStyleId && patch.bongoCat === undefined) ||
+        (!patch.presetId && (patch.centralPresetId !== undefined || patch.durationMs !== undefined))) {
+      throw new RepositorySelectionError('Invalid display config')
     }
-    return patch
-  }
-  const hasPreset = value.presetId !== undefined
-  const hasCentralStyle = value.centralStyleId !== undefined
-  if (!hasPreset && !hasCentralStyle) {
-    throw new RepositorySelectionError('Invalid display config')
-  }
-  if (!hasPreset && (value.centralPresetId !== undefined || value.durationMs !== undefined)) {
-    throw new RepositorySelectionError('Invalid display config')
-  }
-  if (!hasCentralStyle && (
-    value.centralAddonIds !== undefined ||
-    value.centralStyleOptions !== undefined ||
-    value.centralAddonOptions !== undefined
-  )) {
-    throw new RepositorySelectionError('Invalid display config')
-  }
-
-  const preset = hasPreset ? catalog.presets.find(p => p.id === value.presetId) : undefined
-  const centralStyleObj = hasCentralStyle
-    ? catalog.centralStyles?.find(entry => entry.id === value.centralStyleId)
-    : undefined
-
-  let presetId: string | undefined
-  let centralPresetId: string | undefined
-  if (hasPreset) {
-    if (!preset || !isDisplayPresetAvailable(preset)) {
+    const preset = catalog.presets.find(p => p.id === patch.presetId)
+    if (patch.presetId !== undefined && (!preset || !isDisplayPresetAvailable(preset))) {
       throw new RepositorySelectionError('Unavailable display preset')
     }
-    const central = value.centralPresetId === undefined
-      ? undefined
-      : catalog.presets.find(p => p.id === value.centralPresetId)
-    if (value.centralPresetId !== undefined &&
-        (!central || !isDisplayPresetAvailable(central) || central.role !== 'central' || preset.role !== 'peripheral')) {
+    if (patch.centralPresetId !== undefined && (preset?.role !== 'peripheral' ||
+        !catalog.presets.some(p => p.id === patch.centralPresetId && p.role === 'central' && isDisplayPresetAvailable(p)))) {
       throw new RepositorySelectionError('Unavailable central display preset for this combination')
     }
-    try {
-      emitDisplayPresetKconfig(catalog, preset.id, {
-        inverted: preset.supportsInvert || !centralStyleObj?.supportsInvert ? value.inverted : undefined,
-        rotate180: value.rotate180,
-        durationMs: value.durationMs
-      })
-    } catch {
-      throw new RepositorySelectionError('Invalid display preset options')
-    }
-    presetId = preset.id
-    centralPresetId = central?.id
-  }
-
-  let centralStyleId: string | undefined
-  let centralAddonIds: string[] | undefined
-  let centralStyleOptions: Record<string, CentralOptionValue> | undefined
-  let centralAddonOptions: Record<string, CentralOptionValue> | undefined
-  if (hasCentralStyle) {
-    if (!centralStyleObj || !isCentralStyleAvailable(centralStyleObj)) {
+    if (patch.centralStyleId !== undefined &&
+        !catalog.centralStyles?.some(style => style.id === patch.centralStyleId && isCentralStyleAvailable(style))) {
       throw new RepositorySelectionError('Unavailable central display style')
     }
-    const addonIds = value.centralAddonIds !== undefined ? [...new Set(value.centralAddonIds)] : undefined
-    try {
-      emitCentralStyleKconfig(centralStyleObj, {
-        addonIds,
-        styleOptions: value.centralStyleOptions,
-        addonOptions: value.centralAddonOptions,
-        inverted: !hasPreset || (!preset?.supportsInvert && centralStyleObj.supportsInvert)
-          ? value.inverted
-          : undefined,
-        rotate180: !hasPreset ? value.rotate180 : undefined
-      })
-    } catch {
-      throw new RepositorySelectionError('Invalid central display options')
-    }
-    centralStyleId = centralStyleObj.id
-    centralAddonIds = addonIds
-    centralStyleOptions = value.centralStyleOptions ? { ...value.centralStyleOptions } : undefined
-    centralAddonOptions = value.centralAddonOptions ? { ...value.centralAddonOptions } : undefined
   }
-
-  return {
-    confPath: value.confPath,
-    ...(presetId !== undefined ? { presetId } : {}),
-    ...(centralPresetId !== undefined ? { centralPresetId } : {}),
-    ...(centralStyleId !== undefined ? { centralStyleId } : {}),
-    ...(centralAddonIds !== undefined ? { centralAddonIds } : {}),
-    ...(centralStyleOptions !== undefined ? { centralStyleOptions } : {}),
-    ...(centralAddonOptions !== undefined ? { centralAddonOptions } : {}),
-    ...(value.inverted !== undefined ? { inverted: value.inverted } : {}),
-    ...(value.rotate180 !== undefined ? { rotate180: value.rotate180 } : {}),
-    ...(value.durationMs !== undefined ? { durationMs: value.durationMs } : {})
+  try {
+    // Validate catalog choices here. Source-dependent compatibility is checked against the companion on commit.
+    return planDisplayConfigPatch(catalog, '', patch).patch
+  } catch {
+    if (patch.pairedPresetId !== undefined) {
+      throw new RepositorySelectionError('Unavailable paired display preset or incompatible options')
+    }
+    throw new RepositorySelectionError(patch.centralStyleId ? 'Invalid central display options' : 'Invalid display preset options')
   }
 }
 
@@ -938,8 +871,7 @@ function buildUnifiedDiff(originalLines: string[], updatedLines: string[]): stri
   return diffLines
 }
 
-// Both writers comment out obsolete assignments in place. Keep explicit
-// negatives effective so board defaults cannot turn paired mode back on.
+// Legacy raw updates still need to keep explicit negatives effective.
 function finishDisplayPatch(
   confText: string,
   original: LineRecord[],
@@ -974,37 +906,24 @@ function finishDisplayPatch(
 export function applyKconfigDisplayPatch(
   confText: string,
   updates: KconfigDisplayPatchUpdates | DisplayConfigPatch,
-  boardDefconfig?: string
+  boardDefconfig?: string | readonly string[]
 ): KconfigDisplayPatchResult {
-  const effective = readDisplayConfig(boardDefconfig ? `${boardDefconfig}\n${confText}` : confText)
+  const defaults = typeof boardDefconfig === 'string' ? [boardDefconfig] : boardDefconfig ?? []
   const catalog = getSharpMipDisplayCatalog()
   if ('confPath' in updates || updates.pairedPresetId !== undefined) {
-    // Low-level callers already supply the file contents and need no repository path.
-    if (!('confPath' in updates) && Object.keys(updates).some(key => !ALLOWED_DISPLAY_PATCH_KEYS.has(key))) {
+    if (Object.keys(updates).some(key => !ALLOWED_DISPLAY_PATCH_KEYS.has(key))) {
       throw new RepositorySelectionError('Cannot combine display selections with raw Kconfig updates')
     }
     const patch = 'confPath' in updates ? validateDisplayPatch(updates) : { confPath: '', ...updates }
-    if (effective.state.unknownKeebartPresetSymbols?.length) {
-      throw new RepositorySelectionError('Cannot replace an unknown paired display selector.')
-    }
-    if (patch.pairedPresetId !== undefined) {
-      const known = new Set(catalog.presets.map(preset => preset.kconfigSymbol))
-      if (effective.state.activePresets.some(symbol => !known.has(symbol))) {
-        throw new RepositorySelectionError('Cannot replace an unknown peripheral display selector.')
-      }
-    }
-    let content: string
     try {
-      content = applyDisplayConfigPatch(catalog, confText, patch)
+      const content = applyDisplayConfigPatch(catalog, confText, patch, defaults)
+      return finishDisplayPatch(confText, splitLinesPreservingEol(confText), splitLinesPreservingEol(content))
     } catch (error) {
       throw new RepositorySelectionError(error instanceof Error ? error.message : 'Invalid display config')
     }
-    return finishDisplayPatch(
-      confText, splitLinesPreservingEol(confText), splitLinesPreservingEol(content),
-      patch.pairedPresetId === undefined ? effective : undefined
-    )
   }
 
+  const effective = readDisplayConfig([...defaults, confText].join('\n'))
   const targetValues = new Map<string, string>()
 
   const enabledPresets: string[] = []
@@ -1062,15 +981,10 @@ export function applyKconfigDisplayPatch(
   const switchChoicePreset = enabledPresets.some(
     sym => sym.startsWith(KCONFIG_PRESET_PREFIX) || presetSet.has(sym)
   )
-  // The GitHub commit caller supplies independent selections as expanded assignments.
+  // Only legacy low-level callers supply expanded assignments.
   let independentEdit = false
   if (effective.state.keebartPresetEnabled !== undefined) {
-    const independent = new Set([
-      ...getManagedCentralDisplayKconfigSymbols(catalog),
-      ...catalog.presets.map(preset => preset.kconfigSymbol),
-      KCONFIG_DURATION_MS_SYMBOL,
-      'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH'
-    ])
+    const independent = new Set(independentDisplaySymbols(catalog))
     if (switchChoicePreset || [...targetValues.keys()].some(symbol =>
       independent.has(symbol) || symbol.startsWith(KCONFIG_PRESET_PREFIX)
     )) {

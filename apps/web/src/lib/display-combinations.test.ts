@@ -154,7 +154,7 @@ describe('central status settings', () => {
     const currentLines = previewCentralStyleConfig(catalog, enabled)!.lines
     const disabled = toggleCentralAddon(catalog, enabled, overlay.id)
     expect(previewCentralStyleConfig(catalog, disabled, currentLines)).toMatchObject({
-      lines: ['CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y'],
+      lines: ['CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY=n', 'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y'],
       diffLines: expect.arrayContaining([
         { kind: 'remove', text: overlayLine },
         { kind: 'remove', text: `${timeoutSymbol}=2000` }
@@ -333,12 +333,14 @@ describe('display-combinations web helpers', () => {
       'CONFIG_SHARP_MIP_ART_DURATION_MS=4800',
       'CONFIG_SHARP_MIP_CENTRAL_MODIFIERS=y',
       'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+      'CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=n',
       'CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP=y',
       'CONFIG_SHARP_MIP_ROTATE_180=y',
       'CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
       ''
     ].join('\n'))
-    expect(buildDisplayConfExport([{ kind: 'remove', text: previousLines[0] }], {})).toBeNull()
+    expect(buildDisplayConfExport([{ kind: 'remove', text: previousLines[0] }], {}))
+      .toContain('CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=n')
   })
 
   it('uses the declared driver without guessing coordinates and rejects untrusted slots', () => {

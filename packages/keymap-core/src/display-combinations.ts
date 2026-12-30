@@ -1,5 +1,6 @@
 import sharpMipPresets from '../data/display-presets-sharp-mip.json' with { type: 'json' }
 import sharpMipArtwork from '../data/display-preview-frames-sharp-mip.json' with { type: 'json' }
+import type { KeyBindingNode, ParsedKeymap } from './types.js'
 import { InfoValidationError } from './errors.js'
 import { pickInfoLayout } from './keyboard-bundle.js'
 
@@ -214,14 +215,21 @@ export interface DisplayMatchResult {
   compatiblePresets: DisplayPreset[]
 }
 
-export interface EmitDisplayPresetKconfigOptions {
+export interface PanelOptions {
   inverted?: boolean
-  durationMs?: number
   rotate180?: boolean
+  /** Omit to preserve the existing overlay and timeout. */
+  rgbControlOverlay?: boolean
+  rgbControlOverlayTimeoutMs?: number
+}
+
+export interface EmitDisplayPresetKconfigOptions extends PanelOptions {
+  durationMs?: number
 }
 
 export interface DisplayConfigPatch extends EmitDisplayPresetKconfigOptions {
   confPath: string
+  bongoCat?: boolean
   /** One paired theme replaces both independent display selections. */
   pairedPresetId?: string
   presetId?: string
@@ -252,15 +260,33 @@ export function getManagedCentralDisplayKconfigSymbols(catalog: DisplayCatalog):
     symbols.add(addon.kconfigSymbol)
     for (const option of addon.subOptions) symbols.add(option.kconfigSymbol)
   }
+  for (const symbol of getSharedDisplayKconfigSymbols(catalog)) symbols.delete(symbol)
   return [...symbols].sort(codeUnitSort)
 }
 
-function independentDisplaySymbols(catalog: DisplayCatalog): string[] {
+const RGB_OVERLAY = 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY'
+const RGB_TIMEOUT = RGB_OVERLAY + '_TIMEOUT_MS'
+const RGB_ADDON = 'rgb_control_overlay'
+const SHARP_MIP_CENTRAL_RUNTIME_SWITCH = 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH'
+const RUNTIME_SYMBOLS = [
+  SHARP_MIP_CENTRAL_RUNTIME_SWITCH,
+  'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_PERSIST',
+  'CONFIG_SHARP_MIP_RUNTIME_ART_SWITCH',
+  'CONFIG_SHARP_MIP_RUNTIME_ART_PERSIST',
+  'CONFIG_SHARP_MIP_RUNTIME_ART_ANIM'
+]
+
+export function getSharedDisplayKconfigSymbols(catalog: DisplayCatalog): string[] {
+  return [catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL,
+    catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL, RGB_OVERLAY, RGB_TIMEOUT]
+}
+
+export function independentDisplaySymbols(catalog: DisplayCatalog): string[] {
   return [
     ...getManagedCentralDisplayKconfigSymbols(catalog),
     ...catalog.presets.map(preset => preset.kconfigSymbol),
     catalog.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL,
-    SHARP_MIP_CENTRAL_RUNTIME_SWITCH
+    ...RUNTIME_SYMBOLS
   ]
 }
 
@@ -293,7 +319,6 @@ export function isCentralStyleAvailable(style: CentralStyle): boolean {
 
 export const SHARP_MIP_BONGO_CAT_PRESET_ID = 'central_bongo_cat'
 export const SHARP_MIP_BONGO_CAT_SYMBOL = 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT'
-const SHARP_MIP_CENTRAL_RUNTIME_SWITCH = 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH'
 export const BONGO_CAT_STYLE_REQUIREMENT =
   `Bongo Cat requires the Default central style or ${SHARP_MIP_CENTRAL_RUNTIME_SWITCH}=y.`
 
@@ -1402,7 +1427,7 @@ export function emitDisplayPresetKconfig(
   const durationMsSymbol = catalog.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL
   const rotate180Symbol = catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL
 
-  const lines: string[] = [`${preset.kconfigSymbol}=y`]
+  const lines: string[] = [`${preset.kconfigSymbol}=y`, ...emitRgbOverlay(catalog, options)]
 
   if (options.inverted === true) {
     if (!preset.supportsInvert) {
@@ -1458,7 +1483,112 @@ export function emitDisplayPresetKconfig(
   return lines.sort(codeUnitSort)
 }
 
-type PanelOptions = Pick<DisplayConfigPatch, 'inverted' | 'rotate180'>
+/** Convert old add-on payloads before checking mode exclusivity. */
+export function normalizeDisplayConfigPatch(input: DisplayConfigPatch): DisplayConfigPatch {
+  const patch = { ...input }
+  if (patch.rgbControlOverlay !== undefined && typeof patch.rgbControlOverlay !== 'boolean') {
+    throw new Error('RGB control overlay must be boolean.')
+  }
+  const legacy = patch.centralAddonIds?.includes(RGB_ADDON)
+  const timeout = patch.centralAddonOptions?.timeout_ms
+  if (legacy) {
+    if (patch.rgbControlOverlay === false || (timeout !== undefined &&
+        patch.rgbControlOverlayTimeoutMs !== undefined && timeout !== patch.rgbControlOverlayTimeoutMs)) {
+      throw new Error('Contradictory RGB control overlay options.')
+    }
+    patch.rgbControlOverlay = true
+    patch.centralAddonIds = patch.centralAddonIds!.filter(id => id !== RGB_ADDON)
+    if (!patch.centralAddonIds.length) delete patch.centralAddonIds
+  }
+  if (timeout !== undefined) {
+    if (typeof timeout !== 'number' || !legacy) throw new Error('Invalid central display options for timeout_ms.')
+    patch.rgbControlOverlayTimeoutMs = timeout
+  }
+  if (legacy && patch.centralAddonOptions) {
+    patch.centralAddonOptions = { ...patch.centralAddonOptions }
+    delete patch.centralAddonOptions.timeout_ms
+    if (!Object.keys(patch.centralAddonOptions).length) delete patch.centralAddonOptions
+  }
+  if (patch.bongoCat !== undefined && typeof patch.bongoCat !== 'boolean') throw new Error('Invalid Bongo Cat flag.')
+  if (patch.bongoCat === false && [patch.presetId, patch.centralPresetId].includes(SHARP_MIP_BONGO_CAT_PRESET_ID)) {
+    throw new Error('Contradictory Bongo Cat options.')
+  }
+  return patch
+}
+
+function emitRgbOverlay(catalog: DisplayCatalog, options: PanelOptions): string[] {
+  const { rgbControlOverlay: enabled, rgbControlOverlayTimeoutMs: timeout } = options
+  if (timeout !== undefined && enabled !== true) throw new Error('RGB timeout requires an enabled RGB control overlay.')
+  if (enabled === undefined) return []
+  if (typeof enabled !== 'boolean') throw new Error('RGB control overlay must be boolean.')
+  const addon = catalog.centralAddons?.find(entry => entry.id === RGB_ADDON)
+  if (!addon || !isCentralAddonAvailable(addon)) throw new Error('RGB control overlay is unavailable.')
+  if (!enabled) return [RGB_OVERLAY + '=n']
+  return [RGB_OVERLAY + '=y', ...emitCentralOptions(addon.subOptions,
+    timeout === undefined ? {} : { timeout_ms: timeout }, 'central add-on')]
+}
+
+export function parseDisplayPanelOptions(catalog: DisplayCatalog, conf: string | readonly string[]): PanelOptions {
+  const values = readBoolKconfigSymbols(conf)
+  const inverted = values.get(catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL)
+  const rotate180 = values.get(catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL)
+  const rgbControlOverlay = values.get(RGB_OVERLAY)
+  const result: PanelOptions = {
+    ...(inverted === undefined ? {} : { inverted }),
+    ...(rotate180 === undefined ? {} : { rotate180 }),
+    ...(rgbControlOverlay === undefined ? {} : { rgbControlOverlay })
+  }
+  if (rgbControlOverlay) {
+    const lines = typeof conf === 'string' ? conf.split(/\r\n?|\n/) : conf
+    for (const line of lines) {
+      const match = /^\s*CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS\s*=\s*(\d+)\s*(?:#.*)?$/.exec(line)
+      if (match) result.rgbControlOverlayTimeoutMs = Number(match[1])
+    }
+  }
+  return result
+}
+
+export function findPairedIncompatibleDisplayBindings(keymap: ParsedKeymap): string[] {
+  const found = new Set<string>()
+  function check(value: string | number) {
+    if (typeof value !== 'string') return
+    const code = value.trim().split(/\s+/, 1)[0]
+    if (code === '&sharp_mip_art_next' || code === '&sharp_mip_central_style_next') found.add(code)
+  }
+  function visit(node: KeyBindingNode) {
+    check(node.value)
+    node.params.forEach(visit)
+  }
+  for (const layer of keymap.layers) layer.forEach(visit)
+  for (const layer of keymap.sensorBindings ?? []) layer.forEach(visit)
+  for (const combo of keymap.combos ?? []) visit(combo.binding)
+  for (const def of keymap.holdTaps ?? []) def.bindings?.forEach(check)
+  for (const def of keymap.behaviorDefinitions ?? []) def.bindings.forEach(check)
+  for (const macro of keymap.macros ?? []) {
+    for (const step of macro.steps) if (step.kind === 'behavior') check(step.binding)
+  }
+  return [...found]
+}
+
+export function assertPairedDisplayBindings(keymap: ParsedKeymap): void {
+  const bindings = findPairedIncompatibleDisplayBindings(keymap)
+  if (bindings.length) throw new Error(`Remove ${bindings.join(' and ')} from the keymap before selecting a paired theme.`)
+}
+
+/** Expose only active display defaults for preview. A negative on one half cannot mask the other half. */
+export function inheritedDisplayConfigLines(catalog: DisplayCatalog, boardDefaults: readonly string[]): string[] {
+  const managed = new Set([...getSharedDisplayKconfigSymbols(catalog),
+    ...getManagedPairedDisplayKconfigSymbols(catalog), ...independentDisplaySymbols(catalog)])
+  const lines = new Set<string>()
+  for (const board of boardDefaults) {
+    for (const [symbol, enabled] of readBoolKconfigSymbols(board)) {
+      if (enabled && managed.has(symbol)) lines.add(symbol + '=y')
+    }
+    const { rgbControlOverlayTimeoutMs } = parseDisplayPanelOptions(catalog, board)
+    if (rgbControlOverlayTimeoutMs !== undefined) lines.add(RGB_TIMEOUT + '=' + rgbControlOverlayTimeoutMs)
+  }
+  return [...lines]
+}
 
 function hasUnknownPairedChoice(catalog: DisplayCatalog, values: Map<string, boolean>): boolean {
   const known = new Set(getManagedPairedDisplayKconfigSymbols(catalog))
@@ -1477,13 +1607,7 @@ export function parsePairedDisplayPresetKconfig(
   if (!values.get(PAIRED_ENABLE_SYMBOL) || hasUnknownPairedChoice(catalog, values)) return null
   const choices = getPairedDisplayPresets(catalog).filter(pair => values.get(pair.kconfigSymbol))
   if (choices.length !== 1 || independentDisplaySymbols(catalog).some(symbol => values.get(symbol))) return null
-  const inverted = values.get(catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL)
-  const rotate180 = values.get(catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL)
-  return {
-    pairedPresetId: choices[0].id,
-    ...(inverted === undefined ? {} : { inverted }),
-    ...(rotate180 === undefined ? {} : { rotate180 })
-  }
+  return { pairedPresetId: choices[0].id, ...parseDisplayPanelOptions(catalog, conf) }
 }
 
 export function emitPairedDisplayPresetKconfig(
@@ -1492,7 +1616,7 @@ export function emitPairedDisplayPresetKconfig(
   options: PanelOptions = {}
 ): string[] {
   const patch: Partial<DisplayConfigPatch> = options
-  const exclusiveKeys: (keyof DisplayConfigPatch)[] = ['presetId', 'centralPresetId', 'centralStyleId', 'centralAddonIds',
+  const exclusiveKeys: (keyof DisplayConfigPatch)[] = ['presetId', 'centralPresetId', 'bongoCat', 'centralStyleId', 'centralAddonIds',
     'centralStyleOptions', 'centralAddonOptions', 'durationMs']
   if (exclusiveKeys.some(key => patch[key] !== undefined)) {
     throw new Error('Cannot combine a paired display preset with independent display settings.')
@@ -1507,7 +1631,7 @@ export function emitPairedDisplayPresetKconfig(
   if (options.rotate180 && !catalog.capability.rotation_supported.includes(180)) {
     throw new Error('Display catalog does not support 180-degree rotation.')
   }
-  const lines = [`${pair.kconfigEnableSymbol}=y`, `${pair.kconfigSymbol}=y`]
+  const lines = [`${pair.kconfigEnableSymbol}=y`, `${pair.kconfigSymbol}=y`, ...emitRgbOverlay(catalog, options)]
   if (options.inverted !== undefined) {
     lines.push(`${catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL}=${options.inverted ? 'y' : 'n'}`)
   }
@@ -1593,19 +1717,30 @@ export function emitCentralStyleKconfig(
   return lines.sort(codeUnitSort)
 }
 
-/** Apply one catalog selection to companion text without touching unrelated settings. */
-export function applyDisplayConfigPatch(
+/** Plan the same assignments and removals for the browser diff and companion writer. */
+export function planDisplayConfigPatch(
   catalog: DisplayCatalog,
   conf: string,
-  patch: DisplayConfigPatch
-): string {
-  if (hasUnknownPairedChoice(catalog, readBoolKconfigSymbols(conf))) {
+  input: DisplayConfigPatch,
+  boardDefaults: readonly string[] = []
+) {
+  const patch = normalizeDisplayConfigPatch(input)
+  const defaults = boardDefaults.length ? boardDefaults : ['']
+  const effective = defaults.map(board => readBoolKconfigSymbols(board + '\n' + conf))
+  if (effective.some(values => hasUnknownPairedChoice(catalog, values))) {
     throw new Error('Cannot replace an unknown paired display selector.')
   }
   const managed = new Set(getManagedPairedDisplayKconfigSymbols(catalog))
   managed.add(PAIRED_ENABLE_SYMBOL)
   const lines: string[] = []
+  if (patch.rgbControlOverlay === false) managed.add(RGB_TIMEOUT)
   if (patch.pairedPresetId !== undefined) {
+    const known = new Set(catalog.presets.map(preset => preset.kconfigSymbol))
+    const prefix = catalog.kconfig.presetPrefix ?? DEFAULT_PRESET_PREFIX
+    if (effective.some(values => [...values].some(([symbol, enabled]) =>
+      enabled && symbol.startsWith(prefix) && !known.has(symbol)))) {
+      throw new Error('Cannot replace an unknown peripheral display selector.')
+    }
     lines.push(...emitPairedDisplayPresetKconfig(catalog, patch.pairedPresetId, patch))
     for (const symbol of independentDisplaySymbols(catalog)) managed.add(symbol)
   } else {
@@ -1613,8 +1748,16 @@ export function applyDisplayConfigPatch(
     if (patch.durationMs !== undefined && patch.presetId === undefined) {
       throw new Error('Display duration requires an artwork preset.')
     }
+    const pairedActive = effective.some(values => values.get(PAIRED_ENABLE_SYMBOL) ??
+      [...values].some(([symbol, enabled]) => enabled && symbol.startsWith(PAIRED_SELECTOR_PREFIX)))
+    if (pairedActive) lines.push(PAIRED_ENABLE_SYMBOL + '=n')
+    else managed.delete(PAIRED_ENABLE_SYMBOL)
     const roles = new Set<DisplayRole>()
-    for (const id of [patch.presetId, patch.centralPresetId]) {
+    const ids = [patch.presetId, patch.centralPresetId]
+    if (patch.bongoCat && !ids.includes(SHARP_MIP_BONGO_CAT_PRESET_ID)) ids.push(SHARP_MIP_BONGO_CAT_PRESET_ID)
+    const style = catalog.centralStyles?.find(entry => entry.id === patch.centralStyleId)
+    const supportsInvert = style?.supportsInvert || catalog.presets.some(p => ids.includes(p.id) && p.supportsInvert)
+    for (const id of ids) {
       if (id === undefined) continue
       const preset = catalog.presets.find(entry => entry.id === id)
       if (!preset) throw new Error(`Unknown display preset "${id}".`)
@@ -1623,33 +1766,68 @@ export function applyDisplayConfigPatch(
       }
       roles.add(preset.role)
       lines.push(...emitDisplayPresetKconfig(catalog, id, {
-        inverted: patch.inverted, rotate180: patch.rotate180,
+        inverted: preset.supportsInvert || !supportsInvert ? patch.inverted : undefined, rotate180: patch.rotate180,
         durationMs: id === patch.presetId ? patch.durationMs : undefined
       }))
     }
     for (const preset of catalog.presets) {
       if (roles.has(preset.role)) managed.add(preset.kconfigSymbol)
     }
-    if (roles.has('peripheral')) managed.add(catalog.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL)
+    if (roles.has('peripheral')) {
+      const prefix = catalog.kconfig.presetPrefix ?? DEFAULT_PRESET_PREFIX
+      for (const [symbol, enabled] of readBoolKconfigSymbols(conf)) {
+        if (enabled && symbol.startsWith(prefix) && !catalog.presets.some(p => p.kconfigSymbol === symbol)) {
+          managed.add(symbol)
+        }
+      }
+      managed.add(catalog.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL)
+    }
     if (patch.centralStyleId !== undefined) {
-      const style = catalog.centralStyles?.find(entry => entry.id === patch.centralStyleId)
       if (!style) throw new Error(`Unknown central style "${patch.centralStyleId}".`)
       lines.push(...emitCentralStyleKconfig(style, {
         addonIds: patch.centralAddonIds,
         styleOptions: patch.centralStyleOptions,
         addonOptions: patch.centralAddonOptions,
-        inverted: patch.inverted, rotate180: patch.rotate180
+        inverted: style.supportsInvert ? patch.inverted : undefined,
+        rotate180: style.supportsRotate180 ? patch.rotate180 : undefined
       }, catalog))
       for (const symbol of getManagedCentralDisplayKconfigSymbols(catalog)) managed.add(symbol)
     } else if (patch.centralAddonIds || patch.centralStyleOptions || patch.centralAddonOptions) {
       throw new Error('Central options and add-ons require a central style.')
     }
-    if (!lines.length) throw new Error('A display selection is required.')
+    if (!roles.size && !style && patch.bongoCat === undefined) throw new Error('A display selection is required.')
+    const staleCat = style && style.id !== 'default' && !ids.includes(SHARP_MIP_BONGO_CAT_PRESET_ID) &&
+      effective.some(values => values.get(SHARP_MIP_BONGO_CAT_SYMBOL) && !values.get(SHARP_MIP_CENTRAL_RUNTIME_SWITCH))
+    if (patch.bongoCat === false || staleCat) lines.push(SHARP_MIP_BONGO_CAT_SYMBOL + '=n')
+    lines.push(...emitRgbOverlay(catalog, patch))
   }
+  // Commenting a positive assignment alone can expose a board default.
+  const assigned = new Set(lines.map(line => line.slice(0, line.indexOf('='))))
+  for (const board of boardDefaults) {
+    for (const [symbol, enabled] of readBoolKconfigSymbols(board)) {
+      if (!enabled || !managed.has(symbol) || assigned.has(symbol)) continue
+      if (!patch.pairedPresetId && symbol.startsWith(PAIRED_SELECTOR_PREFIX)) continue
+      lines.push(symbol + '=n')
+    }
+  }
+  return { lines: [...new Set(lines)].sort(codeUnitSort), managed, patch }
+}
+
+/** Board defaults inform validation and overrides but are never copied into the companion. */
+export function applyDisplayConfigPatch(
+  catalog: DisplayCatalog,
+  conf: string,
+  input: DisplayConfigPatch,
+  boardDefaults: readonly string[] = []
+): string {
+  const { lines, managed, patch } = planDisplayConfigPatch(catalog, conf, input, boardDefaults)
   const next = updateDisplayAssignments(conf, lines, managed)
-  if (patch.pairedPresetId === undefined && isKconfigSymbolEnabled(next, SHARP_MIP_BONGO_CAT_SYMBOL) &&
-      findIncompatibleCentralStyleForBongoCat(catalog, next)) {
-    throw new Error(BONGO_CAT_STYLE_REQUIREMENT)
+  if (patch.pairedPresetId === undefined) {
+    for (const board of boardDefaults.length ? boardDefaults : ['']) {
+      const effective = board + '\n' + next
+      if (isKconfigSymbolEnabled(effective, SHARP_MIP_BONGO_CAT_SYMBOL) &&
+          findIncompatibleCentralStyleForBongoCat(catalog, effective)) throw new Error(BONGO_CAT_STYLE_REQUIREMENT)
+    }
   }
   return next
 }
@@ -1669,7 +1847,10 @@ function updateDisplayAssignments(conf: string, lines: string[], managed: Set<st
     const symbol = assignment?.[2] ?? /^\s*#\s*(CONFIG_[A-Z0-9_]+)\s+is not set\s*$/.exec(line)?.[1]
     if (!symbol || !managed.has(symbol)) continue
     const replacement = pending.get(symbol)
-    if (replacement !== undefined) {
+    if (replacement === PAIRED_ENABLE_SYMBOL + '=n' && assignment && /=\s*y\s*(?:#.*)?$/.test(line)) {
+      // Retain the old pair as a comment and append the explicit mode override.
+      parts[i] = '# ' + line
+    } else if (replacement !== undefined) {
       parts[i] = assignment
         ? assignment[1] + replacement.slice(symbol.length + 1) + assignment[3]
         : replacement

@@ -75,6 +75,7 @@
     groupChoicesByContext,
     initialTaxonomyContexts,
     nextTaxonomyContexts,
+    isBehaviorHiddenFromPicker,
     sortBehaviorsByRole,
     parseKeyBinding,
     type KeyBindingNode,
@@ -410,6 +411,7 @@
   const behaviourChoices = $derived(
     orderedBehaviours.filter(
       choice =>
+        !isBehaviorHiddenFromPicker(choice.code) &&
         !(encoderEdit && choice.code === '&none') &&
         !holdTapPresetFor(String(choice.code)) &&
         !isRgbLayerRecipeCode(choice.code)

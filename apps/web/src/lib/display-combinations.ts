@@ -3,15 +3,17 @@ import {
   DEFAULT_INVERTED_SYMBOL,
   DEFAULT_PRESET_PREFIX,
   DEFAULT_ROTATE_180_SYMBOL,
-  applyDisplayConfigPatch,
+  assertPairedDisplayBindings,
+  getSharedDisplayKconfigSymbols,
+  parseDisplayPanelOptions,
+  planDisplayConfigPatch,
+  SHARP_MIP_BONGO_CAT_SYMBOL,
+  type DisplayConfigPatch,
+  type PanelOptions,
+  type ParsedKeymap,
   deriveDisplayPreviewFromInfo,
   getSharpMipDisplayCatalog,
-  emitCentralStyleKconfig,
-  emitDisplayPresetKconfig,
-  emitPairedDisplayPresetKconfig,
   getCentralStylePreviewTransform,
-  getManagedCentralDisplayKconfigSymbols,
-  getManagedPairedDisplayKconfigSymbols,
   isCentralAddonAvailable,
   isCentralAddonCompatible,
   isCentralStyleAvailable,
@@ -111,13 +113,13 @@ export interface DisplayKconfigDiffLine {
   text: string
 }
 
-export interface DisplaySelectionInput {
+export interface DisplaySelectionInput extends PanelOptions {
+  keymap?: ParsedKeymap
+  bongoCat?: boolean
   pairedPresetId?: string
   centralPresetId?: string | null
   peripheralPresetId?: string | null
   centralStyle?: CentralStyleSelection | null
-  inverted?: boolean
-  rotate180?: boolean
   durationMs?: number
   previousLines?: readonly string[]
 }
@@ -130,6 +132,7 @@ export interface StagedCentralStyleConfig {
 }
 
 export interface CentralStyleSelection {
+  rgbControlOverlay?: boolean
   styleId: string
   explicit: boolean
   addonIds: readonly string[]
@@ -297,7 +300,12 @@ export function toggleCentralAddon(
   const addonIds = selection.addonIds.includes(addonId)
     ? selection.addonIds.filter(id => id !== addonId)
     : [...selection.addonIds, addonId]
-  return { ...selection, explicit: true, addonIds }
+  const next = { ...selection, explicit: true, addonIds }
+  if (addonId === 'rgb_control_overlay') {
+    if (addonIds.includes(addonId)) delete next.rgbControlOverlay
+    else next.rgbControlOverlay = false
+  }
+  return next
 }
 
 export function setCentralOption(
@@ -326,39 +334,10 @@ export function previewCentralStyleConfig(
   catalog: DisplayCatalog,
   selection: CentralStyleSelection,
   previousLines: readonly string[] = [],
-  options: Pick<EmitDisplayPresetKconfigOptions, 'inverted' | 'rotate180'> = {}
+  options: PanelOptions = {}
 ) {
   if (!selection.explicit) return null
-  const style = resolveCentralStyle(catalog, selection)
-  if (!style) throw new Error('The selected central style is unavailable.')
-
-  const addons = availableCentralAddons(catalog, style).filter(addon => selection.addonIds.includes(addon.id))
-  if (selection.addonIds.some(id => !addons.some(addon => addon.id === id))) {
-    throw new Error('A selected central add-on is unavailable or incompatible.')
-  }
-  function overrides(definitions: readonly CentralStyleOption[]) {
-    return Object.fromEntries(definitions.flatMap(option => {
-      const value = selection.optionValues[option.kconfigSymbol]
-      return value === undefined ? [] : [[option.id, value]]
-    }))
-  }
-  const lines = emitCentralStyleKconfig(style, {
-    addonIds: addons.map(addon => addon.id),
-    styleOptions: overrides(style.options),
-    addonOptions: overrides(addons.flatMap(addon => addon.subOptions)),
-    inverted: style.supportsInvert ? options.inverted : undefined,
-    rotate180: style.supportsRotate180 ? options.rotate180 : undefined
-  })
-  const managed = [
-    ...(catalog.centralStyles ?? []).flatMap(entry => [entry, ...entry.options]),
-    ...(catalog.centralAddons ?? []).flatMap(entry => [entry, ...entry.subOptions])
-  ]
-  const removableSymbols = new Set([...managed.map(entry => entry.kconfigSymbol), ...lines.map(kconfigKey)])
-  return {
-    lines,
-    diffLines: buildDisplayKconfigDiffLines(previousLines, lines, { removableSymbols }),
-    reflashRequired: style.reflashRequired || addons.length > 0
-  }
+  return stageDisplayCombination(catalog, { ...options, centralStyle: selection, previousLines })
 }
 
 export interface DisplayConfigReport {
@@ -371,7 +350,7 @@ export interface DisplayConfigReport {
   confLines?: string[] | null
   reason?: string
   rotate180Declared?: boolean
-  kconfig?: {
+  kconfig?: Pick<PanelOptions, 'rgbControlOverlay' | 'rgbControlOverlayTimeoutMs'> & {
     inverted: boolean | null
     rotate180: boolean | null
     durationMs: number | null
@@ -430,7 +409,7 @@ export function deriveDisplayStateFromReport(
 
 export interface StagedDisplayConfig {
   pairedPresetId?: string
-  options: EmitDisplayPresetKconfigOptions
+  options: EmitDisplayPresetKconfigOptions & { bongoCat?: boolean }
   centralPresetId: string | null
   peripheralPresetId: string | null
   centralStyle?: StagedCentralStyleConfig
@@ -498,10 +477,15 @@ export function buildDisplayConfExport(
   labels: { paired?: string; peripheral?: string; central?: string }
 ): string | null {
   const assignments = new Map<string, string>()
+  const changed = new Set<string>()
   for (const { kind, text } of diffLines) {
-    if (kind === 'remove') continue
     const match = /^(CONFIG_SHARP_MIP_[A-Z0-9_]+)\s*=\s*(y|n|-?\d+|"(?:[^"\\\r\n]|\\[^\r\n])*")(?:\s*#.*)?$/.exec(text.trim())
-    if (match) assignments.set(match[1], `${match[1]}=${match[2]}`)
+    if (!match) continue
+    const [, symbol, value] = match
+    if (kind === 'context' && changed.has(symbol)) continue
+    if (kind === 'add') changed.add(symbol)
+    if (kind !== 'remove') assignments.set(symbol, `${symbol}=${value}`)
+    else if (value === 'y' && !assignments.has(symbol)) assignments.set(symbol, symbol + '=n')
   }
   if (assignments.size === 0) return null
 
@@ -647,30 +631,38 @@ export function buildDisplayKconfigDiffLines(
   return diff
 }
 
+export function stagedDisplayPatch(
+  confPath: string,
+  staged: Pick<StagedDisplayConfig, 'options' | 'pairedPresetId' | 'centralPresetId' | 'peripheralPresetId' | 'centralStyle'>
+): DisplayConfigPatch {
+  const { centralPresetId, peripheralPresetId, centralStyle, pairedPresetId, options } = staged
+  const presetId = peripheralPresetId ?? centralPresetId
+  return {
+    confPath, ...options,
+    ...(pairedPresetId !== undefined ? { pairedPresetId } : {}),
+    ...(presetId ? { presetId } : {}),
+    ...(peripheralPresetId && centralPresetId ? { centralPresetId } : {}),
+    ...(centralStyle ? {
+      centralStyleId: centralStyle.styleId,
+      ...(centralStyle.addonIds.length ? { centralAddonIds: centralStyle.addonIds } : {}),
+      ...(centralStyle.styleOptions ? { centralStyleOptions: centralStyle.styleOptions } : {}),
+      ...(centralStyle.addonOptions ? { centralAddonOptions: centralStyle.addonOptions } : {})
+    } : {})
+  }
+}
+
 export function stageDisplayCombination(
   catalog: DisplayCatalog,
   selection: DisplaySelectionInput
 ): StagedDisplayConfig {
-  if (selection.pairedPresetId !== undefined) {
-    const { pairedPresetId, inverted, rotate180, previousLines = [] } = selection
+  const { pairedPresetId, previousLines = [] } = selection
+  const paired = pairedPresetId !== undefined
+  if (paired) {
     if (selection.centralPresetId != null || selection.peripheralPresetId != null ||
         selection.centralStyle || selection.durationMs !== undefined) {
       throw new Error('Cannot combine a paired display preset with independent display settings.')
     }
-    const options = { inverted, rotate180 }
-    const lines = emitPairedDisplayPresetKconfig(catalog, pairedPresetId, options)
-    // Let core decide which existing assignments this mode replaces, including runtime switches.
-    const patched = applyDisplayConfigPatch(catalog, previousLines.join('\n'), {
-      confPath: '', pairedPresetId, ...options
-    })
-    const retained = normalizeKconfigLines(patched.split('\n'))
-    const removableSymbols = new Set([...normalizeKconfigLines(previousLines).keys()].filter(key => !retained.has(key)))
-    return {
-      pairedPresetId, options, centralPresetId: null, peripheralPresetId: null,
-      inverted: Boolean(inverted), rotate180: Boolean(rotate180), durationMs: null, lines,
-      diffLines: buildDisplayKconfigDiffLines(previousLines, lines, { removableSymbols }),
-      reflashRequired: true, notice: DISPLAY_REFLASH_NOTICE
-    }
+    if (selection.keymap) assertPairedDisplayBindings(selection.keymap)
   }
 
   const selectedPresets: DisplayPreset[] = []
@@ -697,14 +689,12 @@ export function stageDisplayCombination(
   }
 
   const explicitCentralStyle = selection.centralStyle?.explicit ? selection.centralStyle : null
-  if (selectedPresets.length === 0 && !explicitCentralStyle) {
+  if (!paired && selectedPresets.length === 0 && !explicitCentralStyle && selection.bongoCat === undefined) {
     throw new Error('Select at least one display preset to stage.')
   }
 
   let resolvedCentralStyle: CentralStyle | undefined
   let stagedCentralStyle: StagedCentralStyleConfig | undefined
-  let resolvedCentralStyleOptions: Record<string, CentralOptionValue> | undefined
-  let resolvedCentralAddonOptions: Record<string, CentralOptionValue> | undefined
   if (explicitCentralStyle) {
     resolvedCentralStyle = resolveCentralStyle(catalog, explicitCentralStyle)
     if (!resolvedCentralStyle) {
@@ -721,8 +711,8 @@ export function stageDisplayCombination(
         return value === undefined ? [] : [[option.id, value]]
       }))
     }
-    resolvedCentralStyleOptions = pickOverrides(resolvedCentralStyle.options)
-    resolvedCentralAddonOptions = pickOverrides(addons.flatMap(addon => addon.subOptions))
+    const resolvedCentralStyleOptions = pickOverrides(resolvedCentralStyle.options)
+    const resolvedCentralAddonOptions = pickOverrides(addons.flatMap(addon => addon.subOptions))
     stagedCentralStyle = {
       styleId: resolvedCentralStyle.id,
       addonIds: addons.map(addon => addon.id),
@@ -738,7 +728,7 @@ export function stageDisplayCombination(
   const supportsRotate180 = catalog.capability.rotation_supported.includes(180)
   const rotate180 = supportsRotate180 && Boolean(selection.rotate180)
   const anySupportsInvert =
-    selectedPresets.some(p => p.supportsInvert) || Boolean(resolvedCentralStyle?.supportsInvert)
+    paired || selectedPresets.some(p => p.supportsInvert) || Boolean(resolvedCentralStyle?.supportsInvert)
   const inverted = anySupportsInvert && Boolean(selection.inverted)
   const anySupportsDuration = selectedPresets.some(p => presetSupportsDuration(p))
   const validDuration =
@@ -750,97 +740,51 @@ export function stageDisplayCombination(
       ? selection.durationMs
       : null
 
-  const merged = new Map<string, string>()
-
-  for (const preset of selectedPresets) {
-    if (!isDisplayPresetAvailable(preset)) throw new Error('Display preset is unavailable.')
-    const opts: EmitDisplayPresetKconfigOptions = {}
-    if (preset.supportsInvert && selection.inverted !== undefined) {
-      opts.inverted = inverted
-    }
-    if (supportsRotate180 && selection.rotate180 !== undefined) {
-      opts.rotate180 = rotate180
-    }
-    if (presetSupportsDuration(preset) && validDuration !== null) {
-      opts.durationMs = validDuration
-    }
-    const emitted = emitDisplayPresetKconfig(catalog, preset.id, opts)
-    for (const line of emitted) {
-      merged.set(kconfigKey(line), line)
-    }
+  const previous = readKconfigAssignments(previousLines)
+  // Toggling a previously absent legacy add-on on and back off leaves no change.
+  const currentPanel = parseDisplayPanelOptions(catalog, previousLines)
+  const rgbControlOverlay = selection.rgbControlOverlay ??
+    (currentPanel.rgbControlOverlay ? explicitCentralStyle?.rgbControlOverlay : undefined)
+  const bongoCat = selection.bongoCat ?? (
+    explicitCentralStyle && !centralPreset && previous.get(SHARP_MIP_BONGO_CAT_SYMBOL) === 'y' ? false : undefined
+  )
+  const options: StagedDisplayConfig['options'] = {
+    ...(anySupportsInvert && selection.inverted !== undefined ? { inverted } : {}),
+    ...(supportsRotate180 && selection.rotate180 !== undefined ? { rotate180 } : {}),
+    ...(validDuration !== null ? { durationMs: validDuration } : {}),
+    ...(rgbControlOverlay !== undefined ? { rgbControlOverlay } : {}),
+    ...(selection.rgbControlOverlayTimeoutMs !== undefined
+      ? { rgbControlOverlayTimeoutMs: selection.rgbControlOverlayTimeoutMs } : {}),
+    ...(bongoCat !== undefined ? { bongoCat } : {})
   }
-
-  if (resolvedCentralStyle && stagedCentralStyle) {
-    const emitted = emitCentralStyleKconfig(resolvedCentralStyle, {
-      addonIds: stagedCentralStyle.addonIds,
-      styleOptions: resolvedCentralStyleOptions,
-      addonOptions: resolvedCentralAddonOptions,
-      inverted: resolvedCentralStyle.supportsInvert && selection.inverted !== undefined ? inverted : undefined,
-      rotate180: resolvedCentralStyle.supportsRotate180 && supportsRotate180 && selection.rotate180 !== undefined
-        ? rotate180
-        : undefined
-    })
-    for (const line of emitted) {
-      merged.set(kconfigKey(line), line)
-    }
-  }
-
-  const lines = [...merged.entries()]
-    .sort(([a], [b]) => codeUnitSort(a, b))
-    .map(([, line]) => line)
-
-  const presetPrefix = catalog.kconfig.presetPrefix ?? DEFAULT_PRESET_PREFIX
-  const invSym = catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL
-  const rotSym = catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL
-  const durSym = catalog.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL
-  const changedRoles = new Set<DisplayRole>(selectedPresets.map(p => p.role))
-  const removableSymbols = new Set(getManagedPairedDisplayKconfigSymbols(catalog))
-  for (const preset of catalog.presets) {
-    if (changedRoles.has(preset.role)) removableSymbols.add(preset.kconfigSymbol)
-  }
-  if (resolvedCentralStyle) {
-    for (const symbol of getManagedCentralDisplayKconfigSymbols(catalog)) {
-      removableSymbols.add(symbol)
-    }
-  }
-  for (const raw of selection.previousLines ?? []) {
-    const trimmed = raw.trim()
-    if (!trimmed || trimmed.startsWith('#')) continue
-    const key = kconfigKey(trimmed)
-    if (key.startsWith(presetPrefix) && changedRoles.has('peripheral')) {
-      removableSymbols.add(key)
-    }
-  }
-  if (merged.has(invSym)) removableSymbols.add(invSym)
-  if (merged.has(rotSym)) removableSymbols.add(rotSym)
-  if (merged.has(durSym)) removableSymbols.add(durSym)
-
-  const diffLines = buildDisplayKconfigDiffLines(selection.previousLines ?? [], lines, {
-    presetPrefix,
-    invertedSymbol: invSym,
-    rotate180Symbol: rotSym,
-    durationMsSymbol: durSym,
-    removableSymbols
-  })
-  const reflashRequired =
-    selectedPresets.some(p => p.reflashRequired) ||
-    Boolean(resolvedCentralStyle && (resolvedCentralStyle.reflashRequired || (stagedCentralStyle?.addonIds.length ?? 0) > 0))
-
-  return {
-    options: {
-      ...(merged.has(invSym) ? { inverted } : {}),
-      ...(merged.has(rotSym) ? { rotate180 } : {}),
-      ...(validDuration !== null ? { durationMs: validDuration } : {})
-    },
+  const staged = {
+    ...(paired ? { pairedPresetId } : {}),
+    options,
     centralPresetId: centralPreset?.id ?? null,
     peripheralPresetId: peripheralPreset?.id ?? null,
-    ...(stagedCentralStyle ? { centralStyle: stagedCentralStyle } : {}),
-    inverted,
-    rotate180,
-    durationMs: validDuration,
-    lines,
-    diffLines,
-    reflashRequired,
+    ...(stagedCentralStyle ? { centralStyle: stagedCentralStyle } : {})
+  }
+  const plan = planDisplayConfigPatch(catalog, previousLines.join('\n'), stagedDisplayPatch('', staged))
+  if (plan.patch.rgbControlOverlay !== undefined) options.rgbControlOverlay = plan.patch.rgbControlOverlay
+  if (plan.patch.rgbControlOverlayTimeoutMs !== undefined) {
+    options.rgbControlOverlayTimeoutMs = plan.patch.rgbControlOverlayTimeoutMs
+  }
+  // Include preserved panel settings as context for previews and standalone exports.
+  const lines = [...plan.lines]
+  const emitted = new Set(lines.map(kconfigKey))
+  for (const symbol of getSharedDisplayKconfigSymbols(catalog)) {
+    if (!paired && (symbol === (catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL) ||
+        symbol === (catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL))) continue
+    if (previous.has(symbol) && !emitted.has(symbol) && !plan.managed.has(symbol)) {
+      lines.push(symbol + '=' + previous.get(symbol))
+    }
+  }
+  lines.sort(codeUnitSort)
+  return {
+    ...staged, inverted, rotate180, durationMs: validDuration, lines,
+    diffLines: buildDisplayKconfigDiffLines(previousLines, lines, { removableSymbols: plan.managed }),
+    reflashRequired: paired || bongoCat !== undefined || selectedPresets.some(p => p.reflashRequired) ||
+      Boolean(resolvedCentralStyle?.reflashRequired || stagedCentralStyle?.addonIds.length),
     notice: DISPLAY_REFLASH_NOTICE
   }
 }
@@ -890,7 +834,7 @@ export interface DisplayKconfigState {
 }
 
 export interface ActiveDisplayPreviews {
-  paired?: { pairedPresetId: string; inverted?: boolean; rotate180?: boolean }
+  paired?: PanelOptions & { pairedPresetId: string }
   centralPreset: DisplayPreset | null
   peripheralPreset: DisplayPreset | null
   durationMs?: number
@@ -967,7 +911,7 @@ export function resolveActiveDisplayPreviews(
       const stagedPreset = rolePresets.find(preset => preset.id === stagedId)
       if (stagedPreset) return stagedPreset
     }
-    return rolePresets.find(preset => baseState.active.has(preset.kconfigSymbol)) ?? null
+    return rolePresets.find(preset => effectiveState.active.has(preset.kconfigSymbol)) ?? null
   }
 
   return {

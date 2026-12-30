@@ -709,7 +709,7 @@
       "id": "keebart_horizon",
       "name": "Keebart Horizon",
       "tagline": "Wireless status and a lighthouse by moonlight",
-      "description": "The left screen shows battery, connection, Bluetooth profiles, layer, modifiers, locks and the last key. The right pairs split status with a coastal scene.",
+      "description": "Left shows the battery, host connection, Bluetooth profiles, layer, modifiers, locks and last key. Right shows the second battery and split link above a moonlit lighthouse.",
       "author": {
         "name": "Keebart",
         "github": "https://github.com/Keebart"
@@ -766,7 +766,7 @@
       "id": "famyliar",
       "name": "Famyliar",
       "tagline": "A black cat lives in your tarot card.",
-      "description": "Each layer deals its own engraved card. The moon waxes with your typing speed behind a watchful black cat. Stop typing and it falls asleep in the crescent.",
+      "description": "Left shows an engraved card for the active layer and the Bluetooth profile. Right shows the last key and typing speed below a black cat that falls asleep when you stop typing.",
       "author": {
         "name": "Kaaybi",
         "github": "https://github.com/kaybi-gh"
@@ -821,7 +821,7 @@
       "id": "forest_friends",
       "name": "Forest Friends",
       "tagline": "Type to run, Space to jump, Shift to roll",
-      "description": "Left: a tree with a hollow for each Bluetooth profile, home to a fox, hedgehog, squirrel, bear cub or rabbit. Right: the active friend runs as you type, jumps on Space, rolls on Shift, digs on Ctrl, swaps day and night on Alt and gets hearts on GUI.",
+      "description": "Left shows a woodland friend in the tree hollow for the active Bluetooth profile. Right follows the animal as it runs with your typing and reacts to Space and modifier keys.",
       "author": {
         "name": "nahradnik",
         "github": "https://github.com/nahradnik"
@@ -873,7 +873,7 @@
       "id": "frog_pond",
       "name": "Frog Pond",
       "tagline": "A chatty frog that keeps you posted from the pond",
-      "description": "Left: a lily pad for each of your five Bluetooth profiles, with the frog on the active one, plus held modifiers. Right: your frog chats while you type, with layer name, last key and WPM. Sharp MiP only.",
+      "description": "Left shows the frog on the lily pad for the active Bluetooth profile, plus held modifiers. Right shows a chatty frog with the layer name, last key and typing speed.",
       "author": {
         "name": "tidey1",
         "github": "https://github.com/tidey1"
@@ -925,7 +925,7 @@
       "id": "keebart_worldwave",
       "name": "Keebart Worldwave",
       "tagline": "Worldwave symbol, animated to your typing",
-      "description": "Your typing builds a landscape of ridges beside layer, mods and last key. A pixel art Worldwave symbol floats before the Orion Nebula, speeds up as you type, rests when you stop. Nebula photo: KPNO/NOIRLab/NSF/AURA/Ryan Steinberg and Family/Adam Block, CC BY 4.0 (modified).",
+      "description": "Left shows the active layer, modifiers and last key around ridges shaped by your typing. Right shows typing speed and a Worldwave emblem moving over the Orion Nebula. Nebula photo: KPNO/NOIRLab/NSF/AURA/Ryan Steinberg and Family/Adam Block, CC BY 4.0 (modified).",
       "author": {
         "name": "Worldwave",
         "github": "https://github.com/Worldwave"
@@ -981,7 +981,7 @@
       "id": "keebart_worldwave_crab",
       "name": "Worldwave Crab Nebula",
       "tagline": "Worldwave symbol in an expanding Crab Nebula",
-      "description": "Your typing builds a landscape of ridges beside layer, mods and last key. A pixel art Worldwave symbol floats before the Crab Nebula, speeds up as you type, rests when you stop. Photo: NASA, ESA, CSA, STScI, T. Temim (Princeton University), CC BY 4.0 (modified by Worldwave).",
+      "description": "Left shows the active layer, modifiers and last key around ridges shaped by your typing. Right shows typing speed and a Worldwave emblem moving over the Crab Nebula. Photo: NASA, ESA, CSA, STScI, T. Temim (Princeton University), CC BY 4.0 (modified by Worldwave).",
       "author": {
         "name": "Worldwave",
         "github": "https://github.com/Worldwave"
@@ -1037,7 +1037,7 @@
       "id": "rolling",
       "name": "rolling Layer Strip",
       "tagline": "Rolling: an Arch user’s day.",
-      "description": "Arch users joy.",
+      "description": "Left shows the layer and a simulated Arch Linux package update with a progress bar. Right shows a rolling face, modifier states, the last key and typing speed.",
       "author": {
         "name": "am-zed",
         "github": "https://github.com/am-zed/mip-display-presets"
@@ -1092,7 +1092,7 @@
       "id": "unix",
       "name": "unix Layer Strip",
       "tagline": "UNIX: a tiny workstation.",
-      "description": "made up unix commands output.",
+      "description": "Left shows a mock shell session with build output, the layer and battery level. Right shows an htop-style process list, activity bars and the second battery level.",
       "author": {
         "name": "am-zed",
         "github": "https://github.com/am-zed/mip-display-presets"
@@ -1147,7 +1147,7 @@
       "id": "vim",
       "name": "vim Layer Strip",
       "tagline": "Vim: a modal editor on your keyboard.",
-      "description": "vim decoration.",
+      "description": "Left shows a Vim buffer with line numbers, the active layer and editor mode. Right shows a large mode indicator, words per minute and a typing speed graph.",
       "author": {
         "name": "am-zed",
         "github": "https://github.com/am-zed/mip-display-presets"
@@ -1202,7 +1202,7 @@
       "id": "z16068",
       "name": "Z16068 Layer Strip",
       "tagline": "Simple useful Sharp MiP display preset.",
-      "description": "Show useful info big in small display that I'm casually looking at.",
+      "description": "Left shows the active layer name in large vertical type beside the Bluetooth profiles. Right shows modifier icons and a numbered list highlighting the active layer.",
       "author": {
         "name": "am-zed",
         "github": "https://github.com/am-zed/mip-display-presets"

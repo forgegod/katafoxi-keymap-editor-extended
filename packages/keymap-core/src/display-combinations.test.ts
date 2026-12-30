@@ -16,9 +16,11 @@ import {
   emitDisplayPresetKconfig,
   emitPairedDisplayPresetKconfig,
   applyDisplayConfigPatch,
+  findPairedIncompatibleDisplayBindings,
   parsePairedDisplayPresetKconfig,
   findIncompatibleCentralStyleForBongoCat,
   getManagedCentralDisplayKconfigSymbols,
+  getSharedDisplayKconfigSymbols,
   getManagedPairedDisplayKconfigSymbols,
   getPairedDisplayPresets,
   findPairedDisplayPreset,
@@ -99,6 +101,7 @@ describe('Sharp MiP paired catalog', () => {
     expect(pairs.filter(p => p.displays.oled_64x128.supported).map(p => p.id))
       .toEqual(['keebart_horizon', 'famyliar', 'rolling', 'unix', 'vim'])
     for (const pair of pairs) {
+      expect(pair.description).toMatch(/^Left .+\. Right .+\./)
       expect(findPairedDisplayPreset(catalog, pair.id)).toBe(pair)
       const source = pair.id === 'keebart_horizon'
         ? { sourceFork: 'Keebart/zmk-config', pinnedRef: 'cd98db39164f61fb94646432bb9293331dce58db' }
@@ -271,6 +274,63 @@ describe('display configuration mode changes', () => {
   const paired = { confPath, pairedPresetId: 'vim', inverted: true }
   const unrelated = '# My config\r\nCONFIG_OTHER="a # b"\n\r\nCONFIG_SHARP_MIP_CUSTOM=y\r\n'
 
+  const rgb = 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY'
+  const timeout = rgb + '_TIMEOUT_MS'
+  const cat = 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT'
+
+  it('preserves shared RGB and timeout across both mode changes', () => {
+    const source = `${rgb}=y # shared\r\n${timeout}=900\r\n`
+    const custom = source + 'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y\r\n'
+    const next = applyDisplayConfigPatch(pairedCatalog, custom, paired)
+    expect(next.startsWith(source)).toBe(true)
+    expect(parsePairedDisplayPresetKconfig(pairedCatalog, next)).toEqual({
+      pairedPresetId: 'vim', inverted: true, rgbControlOverlay: true, rgbControlOverlayTimeoutMs: 900
+    })
+    const back = applyDisplayConfigPatch(pairedCatalog, next, { confPath, centralStyleId: 'compact' })
+    expect(back.startsWith(source)).toBe(true)
+    expect(back).toContain(`\r\n${enablePair}=n\r\n`)
+  })
+
+  it('normalizes legacy RGB options and rejects contradictory or malformed settings', () => {
+    const legacy = { centralAddonIds: ['rgb_control_overlay'], centralAddonOptions: { timeout_ms: 500 } }
+    const enabled = applyDisplayConfigPatch(pairedCatalog, '', { ...paired, ...legacy })
+    expect(enabled).toContain(`${rgb}=y\n${timeout}=500`)
+    const disabled = applyDisplayConfigPatch(pairedCatalog, enabled, { ...paired, rgbControlOverlay: false })
+    expect(disabled).toContain(`${rgb}=n\n# ${timeout}=500`)
+    expect(emitPairedDisplayPresetKconfig(pairedCatalog, 'vim', { rgbControlOverlay: true }))
+      .toContain(`${timeout}=2000`)
+    for (const extra of [
+      { ...legacy, rgbControlOverlay: false }, { ...legacy, rgbControlOverlayTimeoutMs: 501 },
+      { rgbControlOverlayTimeoutMs: 900 }, { rgbControlOverlay: false, rgbControlOverlayTimeoutMs: 900 },
+      ...[499, 500.5, 10001, NaN].map(rgbControlOverlayTimeoutMs => ({ rgbControlOverlay: true, rgbControlOverlayTimeoutMs }))
+    ]) expect(() => applyDisplayConfigPatch(pairedCatalog, '', { ...paired, ...extra })).toThrow()
+  })
+
+  it('retires all runtime switches and reports unique incompatible bindings', () => {
+    const symbols = ['CENTRAL_RUNTIME_SWITCH', 'CENTRAL_RUNTIME_PERSIST', 'RUNTIME_ART_SWITCH',
+      'RUNTIME_ART_PERSIST', 'RUNTIME_ART_ANIM'].map(name => 'CONFIG_SHARP_MIP_' + name)
+    const source = symbols.map(symbol => symbol + '=y').join('\n')
+    const next = applyDisplayConfigPatch(pairedCatalog, source, paired)
+    for (const symbol of symbols) expect(next.split('\n')).not.toContain(symbol + '=y')
+    const art = { value: '&sharp_mip_art_next', params: [] }
+    const style = { value: '&sharp_mip_central_style_next', params: [] }
+    expect(findPairedIncompatibleDisplayBindings({
+      layers: [[art, art]], combos: [{ id: 'cycle', keyPositions: [0, 1], binding: style }]
+    })).toEqual([art.value, style.value])
+    expect(findPairedIncompatibleDisplayBindings({ layers: [[{ ...art, value: art.value + '_other' }]] })).toEqual([])
+  })
+
+  it('clears stale Bongo Cat on a style change or explicit disable and rejects explicit conflicts', () => {
+    const source = `CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y\n${cat}=y # cat\n`
+    for (const options of [{ centralStyleId: 'compact' }, { centralStyleId: 'default', bongoCat: false }]) {
+      const next = applyDisplayConfigPatch(pairedCatalog, source, { confPath, ...options })
+      expect(next).toContain(`${cat}=n # cat`)
+    }
+    expect(() => applyDisplayConfigPatch(pairedCatalog, source, {
+      confPath, centralStyleId: 'compact', bongoCat: true
+    })).toThrow(/requires the Default/)
+  })
+
   it('comments obsolete assignments in place and preserves unrelated bytes and shared flags', () => {
     const obsolete = [
       'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
@@ -348,7 +408,7 @@ describe('display configuration mode changes', () => {
     const patch = { confPath, presetId: 'static_mountain' }
     const source = unrelated + `${enablePair}=y\r\n`
     expect(applyDisplayConfigPatch(legacy, source, patch))
-      .toBe(unrelated + `# ${enablePair}=y\r\nCONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y\r\n`)
+      .toBe(unrelated + `# ${enablePair}=y\r\nCONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y\r\n${enablePair}=n\r\n`)
     expect(() => applyDisplayConfigPatch(legacy, source + `${enablePair}_VIM=y`, patch))
       .toThrow(/unknown paired display selector/i)
   })
@@ -819,7 +879,10 @@ describe('Sharp MiP central catalog', () => {
     expect(managed).toContain('CONFIG_SHARP_MIP_CENTRAL_RAW_HID')
     expect(managed).toContain('CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME')
     expect(managed).toContain('CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS')
-    expect(managed).toContain('CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS')
+    const shared = getSharedDisplayKconfigSymbols(getSharpMipDisplayCatalog())
+    expect(shared).toContain('CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS')
+    expect(shared).toContain('CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY')
+    for (const symbol of shared) expect(managed).not.toContain(symbol)
     expect(managed).not.toContain('CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT')
     expect(managed).not.toContain('CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN')
   })
