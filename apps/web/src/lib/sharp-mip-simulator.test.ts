@@ -107,6 +107,13 @@ it('keeps boot art stable and confines split link, battery and charging to the h
   }
 })
 
+it.each([-100, 0, NaN, Infinity])('uses a 9600 ms loop for invalid Urchin duration %s', durationMs => {
+  const config = { ...base, peripheralPreset: 'anim_urchin_loop', durationMs }
+  expect(nextCustomFrameDelay(config, 0, 799)).toBe(1)
+  expect(nextCustomFrameDelay(config, 0, 800)).toBe(800)
+  expect(pixels(render(config, { nowMs: 800 }).right).slice(68 * 20)).toEqual(asset('corro02'))
+})
+
 it.each([300, 1001, 9600])('paces all twelve Urchin frames over %i ms', durationMs => {
   const config = { ...base, peripheralPreset: 'anim_urchin_loop', durationMs }
   for (let i = 0; i < 12; i++) {

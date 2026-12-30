@@ -46,9 +46,10 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function open(initial: Combination, enabled = true) {
+function open(initial: Combination, enabled = true, rgbOverlayTimeoutMs = 900) {
   const selection = fromStore(writable(initial))
   const playing = fromStore(writable(false))
+  const inverted = fromStore(writable(false))
   const reduced = fromStore(writable(false))
   instance = mount(LiveSimulator, {
     target: root,
@@ -56,12 +57,13 @@ function open(initial: Combination, enabled = true) {
       get combination() { return selection.current },
       get playing() { return playing.current },
       get reducedMotion() { return reduced.current },
-      layers: ['Base', 'Nav'], inverted: false, rotate180: false,
-      rgbOverlayEnabled: enabled, rgbOverlayTimeoutMs: 900
+      get inverted() { return inverted.current },
+      layers: ['Base', 'Nav'], rotate180: false,
+      rgbOverlayEnabled: enabled, rgbOverlayTimeoutMs
     }
   })
   flushSync()
-  return { selection, playing, reduced }
+  return { selection, playing, inverted, reduced }
 }
 
 function click(text: string) {
@@ -124,6 +126,35 @@ it.each([custom, paired])('restores the latest paused $kind frame after repeated
     wasm.typingMeter()(' ', 0, state)
     expect(left()).toEqual(decodeSharpMipFramePixels(renderCustomDisplayFrames(custom, state).left))
   }
+})
+
+it.each([-1, 0, NaN, Infinity])('uses 2000 ms for an invalid RGB timeout of %s', timeout => {
+  open(custom, true, timeout)
+  const baseline = left()
+  click('Test RGB overlay')
+  advance(1999)
+  expect(root.textContent).toContain('SOLID')
+  expect(left()).not.toEqual(baseline)
+  advance(1)
+  expect(left()).toEqual(baseline)
+})
+
+it('preserves the Custom RGB deadline through playback and inversion changes', () => {
+  const { playing, inverted } = open(custom)
+  const baseline = left()
+  click('Test RGB overlay')
+  const overlay = left()
+  advance(200)
+  playing.current = true
+  flushSync()
+  advance(300)
+  expect(left()).toEqual(overlay)
+  inverted.current = true
+  flushSync()
+  advance(399)
+  expect(left()).toEqual(overlay.map(bit => bit ^ 1))
+  advance(1)
+  expect(left()).toEqual(baseline.map(bit => bit ^ 1))
 })
 
 it('freezes Urchin for hidden tabs, pause and reduced motion while manual changes still render', () => {

@@ -319,13 +319,17 @@ function drawBold(screen: Screen, c: CustomSimulatorConfig, s: SimulatorState) {
   linkStatus(screen, s, 51, 130)
 }
 
+function urchinDuration({ durationMs }: CustomSimulatorConfig) {
+  return durationMs && Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 9600
+}
+
 function peripheralArt(c: CustomSimulatorConfig, nowMs: number) {
   switch (c.peripheralPreset) {
     case 'static_balloon': return 'balloon'
     case 'static_mountain': return 'mountain'
     case 'random_boot_balloon_mountain': return (c.bootSeed ?? 0) & 1 ? 'mountain' : 'balloon'
     case 'anim_urchin_loop': {
-      const duration = c.durationMs || 9600
+      const duration = urchinDuration(c)
       const index = Math.floor((nowMs % duration) * 12 / duration)
       return 'corro' + String(index + 1).padStart(2, '0')
     }
@@ -390,7 +394,7 @@ export function composeRgbOverlay(leftFb: Uint8Array, rgbState: RgbOverlayState)
 export function nextCustomFrameDelay(c: CustomSimulatorConfig, posePeriod: number, nowMs: number) {
   const pose = posePeriod ? posePeriod - nowMs % posePeriod : Infinity
   if (c.peripheralPreset !== 'anim_urchin_loop') return pose
-  const duration = c.durationMs || 9600
+  const duration = urchinDuration(c)
   const elapsed = nowMs % duration
   const next = Math.floor(elapsed * 12 / duration) + 1
   return Math.min(pose, Math.ceil(next * duration / 12) - elapsed)

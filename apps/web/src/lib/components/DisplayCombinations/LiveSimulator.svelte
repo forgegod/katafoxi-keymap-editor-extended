@@ -107,16 +107,20 @@
   let sample = 0
   const left = $derived(rgb && frames ? composeRgbOverlay(frames.left, rgb) : frames?.left)
 
-  // A new selection, collapse or failure invalidates the test even if playback is paused.
+  // The panel spreads playback and orientation together with the RGB props.
+  // Only selection changes, collapse or disabling the overlay should dismiss it.
+  const overlaySelection = $derived(expanded && rgbOverlayEnabled ? custom ?? render : null)
+  const timeoutMs = $derived(
+    Number.isFinite(rgbOverlayTimeoutMs) && rgbOverlayTimeoutMs > 0 ? rgbOverlayTimeoutMs : 2000
+  )
+
   $effect.pre(() => {
-    if (expanded && rgbOverlayEnabled && (custom || render)) {
-      return () => { rgb = undefined }
-    }
+    if (overlaySelection) return () => { rgb = undefined }
   })
 
   $effect(() => {
     if (!rgb) return
-    const timer = setTimeout(() => { rgb = undefined }, rgbOverlayTimeoutMs)
+    const timer = setTimeout(() => { rgb = undefined }, timeoutMs)
     return () => clearTimeout(timer)
   })
 

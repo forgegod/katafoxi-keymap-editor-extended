@@ -173,7 +173,7 @@ export function startSimulatorClock(
   let timer: ReturnType<typeof setTimeout>
   function schedule() {
     const delay = nextDelay ? nextDelay() : period
-    if (!Number.isFinite(delay)) return
+    if (!Number.isFinite(delay) || delay <= 0) return
     const start = performance.now()
     timer = setTimeout(() => {
       advance(Math.max(delay, Math.round(performance.now() - start)))

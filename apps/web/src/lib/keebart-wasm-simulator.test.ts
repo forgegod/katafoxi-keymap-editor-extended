@@ -146,6 +146,17 @@ it('rejects unknown ids before fetch and falls back on network, HTTP or WASM fai
   expect(fetch).toHaveBeenCalledTimes(3)
 })
 
+it.each([-1, 0, NaN, Infinity])('does not schedule an invalid clock delay of %s', delay => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const stop = startSimulatorClock('always', false, vi.fn(), () => delay)
+  try {
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    stop?.()
+  }
+})
+
 it('ticks only animated modes, freezes hidden time and stops on cleanup or reduced motion', () => {
   vi.useFakeTimers()
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)

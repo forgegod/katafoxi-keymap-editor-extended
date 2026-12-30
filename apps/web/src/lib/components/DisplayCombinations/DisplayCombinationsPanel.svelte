@@ -653,16 +653,17 @@
       rgbOverlayTimeoutMs: Number((timeout && centralStyleSelection.optionValues[timeout.kconfigSymbol]) ?? rgb.rgbControlOverlayTimeoutMs ?? 2000)
     }}
     {#if selectedPair && pairAvailable}
-      <LiveSimulator combination={{ kind: 'paired', theme: selectedPair }} {...common} />
+      <LiveSimulator {...common} combination={{ kind: 'paired', theme: selectedPair }} />
     {:else if !selectedPair && centralStyle && hasCustomSimulatorStyle(centralStyle.id)
         && selectedPeripheral && isDisplayPresetAvailable(selectedPeripheral)}
       {@const options = [...centralStyle.options, ...(catalog.centralAddons ?? []).flatMap(addon => addon.subOptions)]}
-      <LiveSimulator combination={{
-        kind: 'custom', centralStyle: centralStyle.id, centralAddons: centralStyleSelection.addonIds,
+      {@const combination = {
+        kind: 'custom' as const, centralStyle: centralStyle.id, centralAddons: centralStyleSelection.addonIds,
         centralOptions: Object.fromEntries(options.map(o => [o.id, centralStyleSelection.optionValues[o.kconfigSymbol] ?? o.default])),
         bongoCat: selectedCentral?.id === SHARP_MIP_BONGO_CAT_PRESET_ID,
         peripheralPreset: selectedPeripheral.id, durationMs: previewDurationMs
-      }} {...common} />
+      }}
+      <LiveSimulator {...common} {combination} />
     {/if}
   {/if}
 

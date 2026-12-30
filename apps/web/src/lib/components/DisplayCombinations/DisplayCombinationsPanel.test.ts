@@ -533,6 +533,27 @@ describe('DisplayCombinationsPanel', () => {
     expect(centralDiff()).not.toContain(symbol)
   })
 
+  it('keeps the Custom RGB overlay active when preview controls change', () => {
+    openCentralPicker()
+    centralInput('RGB Control Overlay').click()
+    flushSync()
+    findButton('Test RGB overlay').click()
+    flushSync()
+    const simulator = modalRoot.querySelector('.simulation')!
+    expect(simulator.textContent).toContain('RGB ON · SOLID')
+    for (const control of ['Pause preview', 'Dark background', 'Rotate 180°']) {
+      vi.advanceTimersByTime(500)
+      const button = findButton(control)
+      expect(button.disabled).toBe(false)
+      button.click()
+      flushSync()
+      expect(simulator.textContent, control).toContain('RGB ON · SOLID')
+    }
+    vi.advanceTimersByTime(500)
+    flushSync()
+    expect(simulator.textContent).not.toContain('RGB ON · SOLID')
+  })
+
   it('applies the existing mounting baseline and widget polarity to the central SVG', () => {
     openCentralPicker(getSharpMipDisplayCatalog(), { rotation_deg: 180 })
     const screen = modalRoot.querySelector('.display-central-screen')!
