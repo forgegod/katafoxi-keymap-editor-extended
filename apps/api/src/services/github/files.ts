@@ -420,6 +420,7 @@ function displayBoardPaths(inventory: Inventory, keymapPath: string, buildYaml: 
   const hasTargets = buildYaml && detectDisplayShieldInBuildYaml(buildYaml).declared
   const matching: string[] = []
   const buildBoards: string[] = []
+  const boardFamilies = new Set<string>()
   for (const file of inventory.entries.keys()) {
     const board = /^(?:config\/)?boards\/(?:[\w-]+\/)+([\w-]+)_defconfig$/.exec(file)?.[1]
     if (!board) continue
@@ -427,11 +428,12 @@ function displayBoardPaths(inventory: Inventory, keymapPath: string, buildYaml: 
     if (hasTargets) {
       if (!buildYaml.includes(board) || !detectDisplayShieldInBuildYaml(buildYaml, board).declared) continue
       buildBoards.push(file)
+      boardFamilies.add(board.replace(/_(left|right)$/, ''))
     }
     if (matchesName) matching.push(file)
   }
-  // A single shield keymap can have a different name from its controller board.
-  if (!matching.length && inventory.candidates.length === 1 && buildBoards.length === 1) return buildBoards
+  // A single shield keymap can use both halves of a differently named controller.
+  if (!matching.length && inventory.candidates.length === 1 && boardFamilies.size === 1) return buildBoards
   return matching
 }
 

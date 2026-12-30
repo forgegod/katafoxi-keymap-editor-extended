@@ -757,16 +757,27 @@ describe('commitChanges', () => {
     })
   })
 
-  it('overrides paired defaults from either half without copying or editing board files', async () => {
-    const left = 'boards/arm/lark/lark_left_defconfig'
-    const right = 'boards/arm/lark/lark_right_defconfig'
+  function displayBuild(...boards: string[]) {
+    return 'include:\n' + boards.map(board => `  - board: ${board}\n    shield: sharp_mip\n`).join('')
+  }
+
+  it.each([
+    ['lark', 'left'], ['lark', 'right'],
+    ['controller', 'left'], ['controller', 'right']
+  ])('overrides paired defaults from %s_%s without copying or editing board files', async (family, enabled) => {
+    const left = `boards/arm/${family}/${family}_left_defconfig`
+    const right = `boards/arm/${family}/${family}_right_defconfig`
     const other = 'boards/arm/other/other_left_defconfig'
+    const boards = [`${family}_left`, `${family}_right`]
+    // A name match takes precedence even if another family also uses the display.
+    if (family === 'lark') boards.push('other_left')
+    const on = `CONFIG_BOARD_OPTION=y\n${pairedFlag}=y\n${pairedFlag}_VIM=y`
+    const off = `${pairedFlag}=n`
     const request = mockGithub({
       ...displayFiles, ...gitCommitEndpoints('main'),
-      'build.yaml': ['lark_left', 'lark_right', 'other_left'].reduce((yaml, board) =>
-        yaml + `  - board: ${board}\n    shield: sharp_mip\n`, 'include:\n'),
-      [left]: `CONFIG_BOARD_OPTION=y\n${pairedFlag}=y\n${pairedFlag}_VIM=y`,
-      [right]: `${pairedFlag}=n`,
+      'build.yaml': displayBuild(...boards),
+      [left]: enabled === 'left' ? on : off,
+      [right]: enabled === 'right' ? on : off,
       [other]: `${pairedFlag}_FUTURE=y`
     })
     await commitDisplay({ confPath, presetId: 'static_balloon' })
@@ -777,6 +788,30 @@ describe('commitChanges', () => {
       expect(findRequest(request, 'GET', `/repos/${REPO}/contents/${board}`)?.params).toEqual({ ref: CURRENT_COMMIT_SHA })
     }
     expect(requestUrls(request).some(url => url.endsWith(other))).toBe(false)
+  })
+
+  it.each(['left', 'right'])('blocks a paired commit on an unknown selector from controller_%s', async side => {
+    const unknown = `${pairedFlag}_FUTURE`
+    const request = mockGithub({
+      ...displayFiles, ...gitCommitEndpoints('main'),
+      'build.yaml': displayBuild('controller_left', 'controller_right'),
+      'boards/arm/controller/controller_left_defconfig': `${unknown}=${side === 'left' ? 'y' : 'n'}`,
+      'boards/arm/controller/controller_right_defconfig': `${unknown}=${side === 'right' ? 'y' : 'n'}`
+    })
+    await expect(commitDisplay({ confPath, pairedPresetId: 'vim' })).rejects.toThrow(/unknown paired/i)
+    expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
+  })
+
+  it('does not infer defaults from multiple unrelated display board families', async () => {
+    const request = mockGithub({
+      ...displayFiles, ...gitCommitEndpoints('main'),
+      'build.yaml': displayBuild('controller_left', 'other_right'),
+      'boards/arm/controller/controller_left_defconfig': `${pairedFlag}=y`,
+      'boards/arm/other/other_right_defconfig': `${pairedFlag}=y`
+    })
+    await commitDisplay({ confPath, presetId: 'static_balloon' })
+    expect(requestUrls(request).some(url => url.endsWith('_defconfig'))).toBe(false)
+    expect(treeBlobs(request).tree?.map(blob => blob.path)).not.toContain(confPath)
   })
 
   it('refuses to overwrite an unknown selector inherited from the display build board', async () => {

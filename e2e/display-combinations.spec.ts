@@ -1,7 +1,10 @@
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
-import { applyDisplayConfigPatch, getPairedDisplayPresets, getSharpMipDisplayCatalog, type DisplayConfigPatch } from '../packages/keymap-core/dist/index.js'
+import {
+  applyDisplayConfigPatch, getPairedDisplayPresets, getSharpMipDisplayCatalog,
+  isPairedDisplayPresetAvailable, type DisplayConfigPatch
+} from '../packages/keymap-core/dist/index.js'
 import { expect, test, type Page } from '@playwright/test'
 import { HEAD_SHA, REPO_FULL_NAME, installGithubMocks } from './github-mock'
 import { clickAndDownload, openSource, skipCoachAndOpenEditor } from './helpers'
@@ -212,6 +215,9 @@ test('Clipboard display previews paint extracted pixels and honor reduced motion
   await expect(path).toHaveAttribute('data-frame-asset', /^corro(0[2-9]|1[0-2])$/)
 })
 
+const pairedThemes = getPairedDisplayPresets()
+const availableThemes = pairedThemes.filter(isPairedDisplayPresetAvailable)
+
 for (const scheme of ['light', 'dark']) {
   test(`Paired themes offer offline previews and credits in ${scheme} mode`, async ({ page }) => {
     await page.setViewportSize(scheme === 'light' ? { width: 360, height: 640 } : { width: 1280, height: 800 })
@@ -237,10 +243,11 @@ for (const scheme of ['light', 'dark']) {
     await expect(paired).toHaveAttribute('aria-pressed', 'true')
     await expect(panel.getByRole('button', { name: 'Play preview', exact: true })).toBeVisible()
     const themes = panel.getByRole('group', { name: 'Keebart themes' })
-    await expect(themes.getByRole('article')).toHaveCount(10)
-    await expect(themes.locator('canvas[width="68"][height="160"]')).toHaveCount(20)
-    await expect(themes.getByText(/OLED 64×128 · Future wired support/)).toHaveCount(5)
-    await expect(themes.getByRole('link')).toHaveCount(10)
+    await expect(themes.getByRole('article')).toHaveCount(pairedThemes.length)
+    await expect(themes.locator('canvas[width="68"][height="160"]')).toHaveCount(2 * pairedThemes.length)
+    await expect(themes.getByText(/OLED 64×128 · Future wired support/))
+      .toHaveCount(pairedThemes.filter(theme => theme.displays.oled_64x128.supported).length)
+    await expect(themes.getByRole('link')).toHaveCount(pairedThemes.length)
     await expect(themes.locator('button div')).toHaveCount(0)
     await expect(themes.getByRole('button', { pressed: true })).not.toHaveAccessibleName(/✓/)
     await expect(themes.getByRole('link', { name: 'am-zed on GitHub' }).first()).toHaveAttribute('href', 'https://github.com/am-zed')
@@ -249,7 +256,11 @@ for (const scheme of ['light', 'dark']) {
       await expect(themes.getByText(label, { exact: true }).first()).toBeVisible()
     }
     await expect(panel.getByRole('button', { name: 'Stage display config' })).toBeDisabled()
-    await expect(themes.getByText('Available', { exact: true })).toHaveCount(10)
+    expect(availableThemes.map(theme => theme.id)).toEqual(expect.arrayContaining([
+      'keebart_horizon', 'famyliar', 'forest_friends', 'frog_pond', 'keebart_worldwave',
+      'keebart_worldwave_crab', 'rolling', 'unix', 'vim', 'z16068'
+    ]))
+    await expect(themes.getByText('Available', { exact: true })).toHaveCount(availableThemes.length)
     await expect(panel.getByRole('button', { name: 'Copy .conf' })).toBeEnabled()
     await expect(panel.getByRole('button', { name: 'Export .conf' })).toBeEnabled()
     await expect(panel.locator('.display-diff-pre')).toContainText('+ CONFIG_SHARP_MIP_KEEBART_PRESET=y')
@@ -419,7 +430,7 @@ test('Pausing a staged theme keeps the same keyboard pixels after closing and re
   await expect(screens.first()).not.toHaveAttribute('data-frame', paused[0].frame!)
 })
 
-for (const theme of getPairedDisplayPresets()) {
+for (const theme of availableThemes) {
   test(`${theme.name} exports and commits through GitHub, then restores Mix & Match`, async ({ page, context }) => {
     const pairLines = [
       'CONFIG_SHARP_MIP_KEEBART_PRESET=y',
@@ -432,9 +443,9 @@ for (const theme of getPairedDisplayPresets()) {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
     await panel.getByRole('button', { name: /Urchin Loop/ }).click()
     await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
-    await expect(stage).toBeEnabled()
     const card = panel.getByRole('article', { name: theme.name, exact: true }).getByRole('button')
     await card.click()
+    await expect(stage).toBeEnabled()
     await expect(page.locator(`.display-slot-overlay canvas[data-preset="${theme.id}"]`)).toHaveCount(2)
     await panel.getByRole('button', { name: 'Dark background' }).click()
     await panel.getByRole('button', { name: 'Rotate 180°' }).click()
