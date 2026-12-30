@@ -659,7 +659,7 @@
 
 {@render fields()}
 
-{#if ready && (!authorized || !appInstalled)}
+{#if ready && (!authorized || !appInstalled || github.repositories?.length === 0)}
   <div class="firmware-starter">
     <strong>Own a Keebart ZMK board?</strong>
     <a href={KEEBART_ZMK_CONFIG_FORK_URL} target="_blank" rel="noopener noreferrer">
@@ -683,6 +683,7 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
+    gap: 4px;
     padding: 8px;
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -700,8 +701,18 @@
     text-underline-offset: 0.15em;
   }
 
+  .firmware-starter a:focus-visible,
+  :global(#actions) .firmware-starter a:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
+  }
+
   .firmware-starter p {
-    margin: 0 0 6px;
+    margin: 0;
+  }
+
+  .firmware-starter [role='status'] {
+    scroll-margin-block: 8px;
   }
 
   .firmware-starter code {

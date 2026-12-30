@@ -7,6 +7,7 @@ async function checkForkLink(link: Locator) {
   await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   await expect(link).toBeInViewport({ ratio: 1 })
   await checkControl(link)
+  await expect(link).toHaveCSS('outline-color', await link.evaluate(el => getComputedStyle(el).color))
 }
 
 async function checkControl(control: Locator) {
@@ -42,14 +43,17 @@ async function checkContrast(element: Locator, focus = false) {
   expect(ratio).toBeGreaterThanOrEqual(focus ? 3 : 4.5)
 }
 
-for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 }]) {
-  const scheme = viewport.width === 360 ? 'light' : 'dark'
-  test(`Keebart fork guidance fits the tour and GitHub picker at ${viewport.width}×${viewport.height}`, async ({ page, context }) => {
+const viewports = [{ width: 360, height: 640 }, { width: 1280, height: 720 }]
+const cases = viewports.flatMap(viewport => ['light', 'dark'].map(scheme => ({ viewport, scheme })))
+
+for (const { viewport, scheme } of cases) {
+  test(`Keebart fork guidance fits the tour and GitHub picker in ${scheme} mode at ${viewport.width}×${viewport.height}`, async ({ page, context }) => {
     await page.setViewportSize(viewport)
     await page.addInitScript(value => localStorage.setItem('color-scheme-preference', value), scheme)
     await context.grantPermissions(['clipboard-write', 'clipboard-read'])
     await page.route('**/github/installation', route => route.fulfill({ status: 401 }))
     await page.goto('/')
+    await expect(page.locator('html')).toHaveAttribute('data-color-scheme', scheme)
     const tour = page.locator('.coach-tip')
     for (let i = 1; i <= 5; i++) {
       await expect(tour).toContainText(`${i} / 6`)

@@ -122,6 +122,8 @@ describe('Github Picker', () => {
     github.authorized = authorized
     github.installations = installed ? [{ id: 1 }] : []
     github.repositories = []
+    // Exercise the empty repository list independently of the App check.
+    vi.spyOn(github, 'isAppInstalled').mockReturnValue(installed)
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
     open()
@@ -155,9 +157,13 @@ describe('Github Picker', () => {
     vi.spyOn(github, 'fetchRepoBranches').mockResolvedValue([])
     github.initialized = false
     github.authorized = false
+    github.installations = null
+    github.repositories = null
     open()
     expect(target.querySelector('a[href$="/fork"]')).toBeNull()
     github.authorized = true
+    github.installations = [{ id: 1 }]
+    github.repositories = [repo]
     github.initialized = true
     flushSync()
     expect(target.querySelector('a[href$="/fork"]')).toBeNull()
