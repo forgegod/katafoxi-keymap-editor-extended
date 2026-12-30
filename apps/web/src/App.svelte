@@ -345,11 +345,11 @@
         <div class="chrome-lane" role="group" aria-label="ZMK editor controls" class:loaded={!!editor.draftKeymap}>
           <div class="chrome-group chrome-firmware" role="group" aria-label="What the firmware sends">
             <span
-              class="lane-label"
+              class="lane-label brand-label"
               class:loading={zmkBusy}
               aria-busy={zmkBusy || undefined}
               title="What the firmware sends — source, edit history, and publish"
-            >ZMKee</span>
+            ><img class="brand-logo" src="/favicon.svg" alt="" width="18" height="18" />ZMKee</span>
 
             {#if editor.draftKeymap && (canDiscard || editor.source !== 'demo')}
               <div class="chrome-group chrome-draft">
@@ -797,8 +797,17 @@
   }
 
   .chrome-firmware > .lane-label {
+    gap: 5px;
     text-transform: none;
     letter-spacing: 0.04em;
+  }
+
+  .brand-logo {
+    display: block;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    border-radius: 4px;
   }
 
   .chrome-firmware > .lane-label.loading {
