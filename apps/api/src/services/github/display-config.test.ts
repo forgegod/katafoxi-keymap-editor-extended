@@ -536,6 +536,7 @@ describe('paired Keebart patches', () => {
     ]) {
       const { content } = applyKconfigDisplayPatch(selected, updates)
       expect(content).toContain(`# ${flag}=y\r\n# ${pair.kconfigSymbol}=y\r\n`)
+      expect(content.endsWith(`\r\n${flag}=n`)).toBe(true)
       expect(content.endsWith('\n')).toBe(false)
     }
     const { content } = applyKconfigDisplayPatch(selected, { inverted: false })
@@ -550,6 +551,46 @@ describe('paired Keebart patches', () => {
     }
     const { content } = applyKconfigDisplayPatch(`${conf}\n# ${unknown} is not set`, { pairedPresetId: pair.id })
     expect(parseKconfigDisplayState(content).activeKeebartPreset).toBe(pair.id)
+  })
+
+  it('refuses a pair while an unknown peripheral choice is active', () => {
+    enableFixturePair()
+    const future = 'CONFIG_SHARP_MIP_DISPLAY_PRESET_FUTURE'
+    const conf = `${artwork}=y\n${future} = y # new firmware`
+    for (const updates of [patch, { pairedPresetId: pair.id }]) {
+      expect(() => applyKconfigDisplayPatch(conf, updates)).toThrow(/unknown peripheral/i)
+      for (const off of [`${future}=n`, `# ${future} is not set`]) {
+        const { content } = applyKconfigDisplayPatch(`${conf}\n${off}`, updates)
+        expect(parseKconfigDisplayState(content).activeKeebartPreset).toBe(pair.id)
+      }
+    }
+  })
+
+  it('keeps paired mode off over an enabled board default after independent edits', () => {
+    const boardDefconfig = selected
+    const overrides = [`  ${flag} = n  # override`, `# ${flag} is not set`]
+    for (const updates of [
+      { confPath, presetId: 'static_balloon' },
+      { enablePresetSymbols: [artwork] },
+      { setAssignments: { [style]: 'y' } }
+    ]) {
+      for (const source of [...overrides, selected, `${pair.kconfigSymbol}=y`, 'CONFIG_OTHER=y']) {
+        const { content } = applyKconfigDisplayPatch(source, updates, boardDefconfig)
+        if (overrides.includes(source)) expect(content.startsWith(source)).toBe(true)
+        if (source === 'CONFIG_OTHER=y') expect(content).not.toContain(pair.kconfigSymbol)
+        expect(detectDisplayCapabilityState({ boardDefconfig, confText: content }).kconfig).toMatchObject({
+          keebartPresetEnabled: false, activeKeebartPreset: null
+        })
+        expect(applyKconfigDisplayPatch(content, updates, boardDefconfig).changed).toBe(false)
+      }
+    }
+  })
+
+  it('ignores commented reminders when choosing how to terminate appended assignments', () => {
+    for (const reminder of [`# ${flag}=y`, `# Try ${pair.kconfigSymbol} later`, `CONFIG_OTHER="${flag}"`]) {
+      const { content } = applyKconfigDisplayPatch(reminder, { enablePresetSymbol: artwork })
+      expect(content).toBe(`${reminder}\n${artwork}=y\n`)
+    }
   })
 })
 

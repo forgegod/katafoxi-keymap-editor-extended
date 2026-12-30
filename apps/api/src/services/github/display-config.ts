@@ -415,6 +415,10 @@ function splitAssignmentAndComment(lineText: string): { code: string; trailing: 
  * Parses explicit display assignments and Kconfig's "is not set" directives.
  */
 export function parseKconfigDisplayState(confText: string): KconfigDisplayState {
+  return readDisplayConfig(confText).state
+}
+
+function readDisplayConfig(confText: string) {
   const state: KconfigDisplayState = {
     inverted: null,
     rotate180: null,
@@ -422,7 +426,7 @@ export function parseKconfigDisplayState(confText: string): KconfigDisplayState 
     activePresets: []
   }
 
-  if (typeof confText !== 'string' || !confText) return state
+  if (typeof confText !== 'string' || !confText) return { state, pairedActive: false }
 
   const presetSet = new Set<string>()
   const catalog = getSharpMipDisplayCatalog()
@@ -474,7 +478,9 @@ export function parseKconfigDisplayState(confText: string): KconfigDisplayState 
     state.activeKeebartPreset = parsePairedDisplayPresetKconfig(catalog, lines)?.pairedPresetId ?? null
     state.unknownKeebartPresetSymbols = [...paired.keys()].filter(symbol => paired.get(symbol) && !known.has(symbol))
   }
-  return state
+  // A selector alone can inherit the enable flag from the board.
+  const pairedActive = state.keebartPresetEnabled ?? [...paired.values()].some(Boolean)
+  return { state, pairedActive }
 }
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -932,29 +938,71 @@ function buildUnifiedDiff(originalLines: string[], updatedLines: string[]): stri
   return diffLines
 }
 
+// Both writers comment out obsolete assignments in place. Keep explicit
+// negatives effective so board defaults cannot turn paired mode back on.
+function finishDisplayPatch(
+  confText: string,
+  original: LineRecord[],
+  updated: LineRecord[],
+  independent?: ReturnType<typeof readDisplayConfig>
+): KconfigDisplayPatchResult {
+  if (independent?.state.keebartPresetEnabled !== undefined) {
+    for (const [i, line] of original.entries()) {
+      const assignment = /^\s*(CONFIG_[A-Z0-9_]+)\s*=\s*n\s*(?:#.*)?$/.exec(line.text)
+      if (assignment && isPairedSymbol(assignment[1]!) && updated[i]!.text === `# ${line.text}`) {
+        updated[i]!.text = line.text
+      }
+    }
+    if (independent.pairedActive) {
+      const last = updated.at(-1)
+      const eol = last?.eol || updated.find(line => line.eol)?.eol || '\n'
+      if (last && !last.eol) last.eol = eol
+      updated.push({ text: `${KCONFIG_PAIRED_ENABLE}=n`, eol: original.at(-1)?.eol === '' ? '' : eol })
+    }
+  }
+  const content = updated.map(r => r.text + r.eol).join('')
+  const changed = content !== confText
+  const diffLines = changed ? buildUnifiedDiff(original.map(r => r.text), updated.map(r => r.text)) : []
+  return { content, changed, diffLines }
+}
+
 /**
  * Applies Kconfig display updates while preserving comments, blank lines,
  * unrelated entries, and original line endings (`\r\n` vs `\n`) byte-for-byte.
+ * Optional board defaults inform mode detection. Only the companion text is patched.
  */
 export function applyKconfigDisplayPatch(
   confText: string,
-  updates: KconfigDisplayPatchUpdates | DisplayConfigPatch
+  updates: KconfigDisplayPatchUpdates | DisplayConfigPatch,
+  boardDefconfig?: string
 ): KconfigDisplayPatchResult {
+  const effective = readDisplayConfig(boardDefconfig ? `${boardDefconfig}\n${confText}` : confText)
+  const catalog = getSharpMipDisplayCatalog()
   if ('confPath' in updates || updates.pairedPresetId !== undefined) {
     // Low-level callers already supply the file contents and need no repository path.
     if (!('confPath' in updates) && Object.keys(updates).some(key => !ALLOWED_DISPLAY_PATCH_KEYS.has(key))) {
       throw new RepositorySelectionError('Cannot combine display selections with raw Kconfig updates')
     }
     const patch = 'confPath' in updates ? validateDisplayPatch(updates) : { confPath: '', ...updates }
+    if (effective.state.unknownKeebartPresetSymbols?.length) {
+      throw new RepositorySelectionError('Cannot replace an unknown paired display selector.')
+    }
+    if (patch.pairedPresetId !== undefined) {
+      const known = new Set(catalog.presets.map(preset => preset.kconfigSymbol))
+      if (effective.state.activePresets.some(symbol => !known.has(symbol))) {
+        throw new RepositorySelectionError('Cannot replace an unknown peripheral display selector.')
+      }
+    }
     let content: string
     try {
-      content = applyDisplayConfigPatch(getSharpMipDisplayCatalog(), confText, patch)
+      content = applyDisplayConfigPatch(catalog, confText, patch)
     } catch (error) {
       throw new RepositorySelectionError(error instanceof Error ? error.message : 'Invalid display config')
     }
-    const changed = content !== confText
-    const texts = (text: string) => splitLinesPreservingEol(text).map(record => record.text)
-    return { content, changed, diffLines: changed ? buildUnifiedDiff(texts(confText), texts(content)) : [] }
+    return finishDisplayPatch(
+      confText, splitLinesPreservingEol(confText), splitLinesPreservingEol(content),
+      patch.pairedPresetId === undefined ? effective : undefined
+    )
   }
 
   const targetValues = new Map<string, string>()
@@ -1015,9 +1063,8 @@ export function applyKconfigDisplayPatch(
     sym => sym.startsWith(KCONFIG_PRESET_PREFIX) || presetSet.has(sym)
   )
   // The GitHub commit caller supplies independent selections as expanded assignments.
-  let switchingFromPair = false
-  if (confText.includes(KCONFIG_PAIRED_ENABLE)) {
-    const catalog = getSharpMipDisplayCatalog()
+  let independentEdit = false
+  if (effective.state.keebartPresetEnabled !== undefined) {
     const independent = new Set([
       ...getManagedCentralDisplayKconfigSymbols(catalog),
       ...catalog.presets.map(preset => preset.kconfigSymbol),
@@ -1027,19 +1074,18 @@ export function applyKconfigDisplayPatch(
     if (switchChoicePreset || [...targetValues.keys()].some(symbol =>
       independent.has(symbol) || symbol.startsWith(KCONFIG_PRESET_PREFIX)
     )) {
-      if (parseKconfigDisplayState(confText).unknownKeebartPresetSymbols?.length) {
+      if (effective.state.unknownKeebartPresetSymbols?.length) {
         throw new RepositorySelectionError('Cannot replace an unknown paired display selector.')
       }
       managedSet.add(KCONFIG_PAIRED_ENABLE)
       for (const symbol of getManagedPairedDisplayKconfigSymbols(catalog)) managedSet.add(symbol)
-      switchingFromPair = true
+      independentEdit = true
     }
   }
   const records = splitLinesPreservingEol(confText)
   const lastNonEmptyEol = [...records].reverse().find(r => r.eol !== '')?.eol
   const detectedEol =
     lastNonEmptyEol ?? (confText.includes('\r\n') ? '\r\n' : confText.includes('\r') ? '\r' : '\n')
-  const originalTexts = records.map(r => r.text)
   const updatedRecords: LineRecord[] = records.map(r => ({ text: r.text, eol: r.eol }))
   const foundSymbols = new Set<string>()
 
@@ -1101,17 +1147,7 @@ export function applyKconfigDisplayPatch(
     for (const line of toAppend) {
       updatedRecords.push({ text: line, eol: detectedEol })
     }
-    if (switchingFromPair && records.at(-1)?.eol === '') updatedRecords.at(-1)!.eol = ''
   }
 
-  const content = updatedRecords.map(r => r.text + r.eol).join('')
-  const changed = content !== confText
-  const diffLines = changed
-    ? buildUnifiedDiff(
-        originalTexts,
-        updatedRecords.map(r => r.text)
-      )
-    : []
-
-  return { content, changed, diffLines }
+  return finishDisplayPatch(confText, records, updatedRecords, independentEdit ? effective : undefined)
 }
