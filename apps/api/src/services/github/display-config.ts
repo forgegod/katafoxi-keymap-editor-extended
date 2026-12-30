@@ -1,6 +1,10 @@
 import {
+  applyDisplayConfigPatch,
   emitCentralStyleKconfig,
   emitDisplayPresetKconfig,
+  emitPairedDisplayPresetKconfig,
+  getManagedCentralDisplayKconfigSymbols,
+  getManagedPairedDisplayKconfigSymbols,
   getSharpMipDisplayCatalog,
   isCentralStyleAvailable,
   isDisplayPresetAvailable,
@@ -10,6 +14,7 @@ import {
   MAX_DISPLAY_DURATION_MS,
   MIN_DISPLAY_DURATION_MS,
   parseDisplaySlotsFromInfoJson,
+  parsePairedDisplayPresetKconfig,
   type DisplaySlot as CoreDisplaySlot
 } from '@keymap-editor/keymap-core'
 import { RepositorySelectionError } from './repository-ownership.js'
@@ -18,9 +23,14 @@ export const DEFAULT_DISPLAY_SHIELD = 'sharp_mip'
 
 const KCONFIG_SYMBOL_RE = /^CONFIG_[A-Z0-9_]+$/
 const KCONFIG_PRESET_PREFIX = 'CONFIG_SHARP_MIP_DISPLAY_PRESET_'
+const KCONFIG_PAIRED_ENABLE = 'CONFIG_SHARP_MIP_KEEBART_PRESET'
 const KCONFIG_INVERTED_SYMBOL = 'CONFIG_SHARP_MIP_WIDGET_INVERTED'
 const KCONFIG_ROTATE_180_SYMBOL = 'CONFIG_SHARP_MIP_ROTATE_180'
 const KCONFIG_DURATION_MS_SYMBOL = 'CONFIG_SHARP_MIP_ART_DURATION_MS'
+
+function isPairedSymbol(symbol: string): boolean {
+  return symbol === KCONFIG_PAIRED_ENABLE || symbol.startsWith(`${KCONFIG_PAIRED_ENABLE}_`)
+}
 
 export interface BuildYamlDetectionResult {
   declared: boolean
@@ -34,6 +44,10 @@ export interface KconfigDisplayState {
   rotate180: boolean | null
   durationMs: number | null
   activePresets: string[]
+  /** Omitted together for legacy files with no paired directives. */
+  keebartPresetEnabled?: boolean | null
+  activeKeebartPreset?: string | null
+  unknownKeebartPresetSymbols?: string[]
 }
 
 export type DisplaySlot = CoreDisplaySlot
@@ -72,6 +86,7 @@ export type DisplayCapabilityReport =
   | DisplayCapabilitySupported
 
 export interface KconfigDisplayPatchUpdates {
+  pairedPresetId?: string
   enablePresetSymbol?: string
   enablePresetSymbols?: string[]
   allPresetSymbols?: string[]
@@ -397,7 +412,7 @@ function splitAssignmentAndComment(lineText: string): { code: string; trailing: 
 }
 
 /**
- * Parses explicit display Kconfig assignments, ignoring all commented (`# ...`) lines.
+ * Parses explicit display assignments and Kconfig's "is not set" directives.
  */
 export function parseKconfigDisplayState(confText: string): KconfigDisplayState {
   const state: KconfigDisplayState = {
@@ -410,7 +425,9 @@ export function parseKconfigDisplayState(confText: string): KconfigDisplayState 
   if (typeof confText !== 'string' || !confText) return state
 
   const presetSet = new Set<string>()
-  const knownPresetSymbols = new Set(getSharpMipDisplayCatalog().presets.map(preset => preset.kconfigSymbol))
+  const catalog = getSharpMipDisplayCatalog()
+  const paired = new Map<string, boolean>()
+  const knownPresetSymbols = new Set(catalog.presets.map(preset => preset.kconfigSymbol))
   const isPresetSymbol = (symbol: string) => symbol.startsWith(KCONFIG_PRESET_PREFIX) || knownPresetSymbols.has(symbol)
   const lines = confText.split(/\r\n|\n|\r/)
 
@@ -420,6 +437,7 @@ export function parseKconfigDisplayState(confText: string): KconfigDisplayState 
       const symbol = notSetMatch[1]!
       if (symbol === KCONFIG_INVERTED_SYMBOL) state.inverted = false
       else if (symbol === KCONFIG_ROTATE_180_SYMBOL) state.rotate180 = false
+      else if (isPairedSymbol(symbol)) paired.set(symbol, false)
       else if (isPresetSymbol(symbol)) presetSet.delete(symbol)
       continue
     }
@@ -441,6 +459,8 @@ export function parseKconfigDisplayState(confText: string): KconfigDisplayState 
         const parsed = Number(value)
         if (Number.isSafeInteger(parsed)) state.durationMs = parsed
       }
+    } else if (isPairedSymbol(symbol)) {
+      if (value === 'y' || value === 'n') paired.set(symbol, value === 'y')
     } else if (isPresetSymbol(symbol)) {
       if (value === 'y') presetSet.add(symbol)
       else if (value === 'n') presetSet.delete(symbol)
@@ -448,6 +468,12 @@ export function parseKconfigDisplayState(confText: string): KconfigDisplayState 
   }
 
   state.activePresets = [...presetSet]
+  if (paired.size) {
+    const known = new Set([KCONFIG_PAIRED_ENABLE, ...getManagedPairedDisplayKconfigSymbols(catalog)])
+    state.keebartPresetEnabled = paired.get(KCONFIG_PAIRED_ENABLE) ?? null
+    state.activeKeebartPreset = parsePairedDisplayPresetKconfig(catalog, lines)?.pairedPresetId ?? null
+    state.unknownKeebartPresetSymbols = [...paired.keys()].filter(symbol => paired.get(symbol) && !known.has(symbol))
+  }
   return state
 }
 
@@ -694,6 +720,7 @@ function isCentralOptionValueRecord(value: unknown): value is Record<string, Cen
 
 const ALLOWED_DISPLAY_PATCH_KEYS = new Set([
   'confPath',
+  'pairedPresetId',
   'presetId',
   'centralPresetId',
   'centralStyleId',
@@ -711,6 +738,7 @@ export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
       Object.keys(value).some(key => !ALLOWED_DISPLAY_PATCH_KEYS.has(key)) ||
       typeof value.confPath !== 'string' || !value.confPath.endsWith('.conf') ||
       !isRepositoryKeymapPath(value.confPath.slice(0, -5) + '.keymap') ||
+      (value.pairedPresetId !== undefined && typeof value.pairedPresetId !== 'string') ||
       (value.presetId !== undefined && typeof value.presetId !== 'string') ||
       (value.centralPresetId !== undefined && typeof value.centralPresetId !== 'string') ||
       (value.centralStyleId !== undefined && typeof value.centralStyleId !== 'string') ||
@@ -722,6 +750,17 @@ export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
       (value.rotate180 !== undefined && typeof value.rotate180 !== 'boolean') ||
       (value.durationMs !== undefined && typeof value.durationMs !== 'number')) {
     throw new RepositorySelectionError('Invalid display config')
+  }
+  const catalog = getSharpMipDisplayCatalog()
+  if (value.pairedPresetId !== undefined) {
+    const patch: DisplayConfigPatch = { ...value, confPath: value.confPath, pairedPresetId: value.pairedPresetId }
+    try {
+      // The emitter checks availability and rejects independent options, even empty add-on lists.
+      emitPairedDisplayPresetKconfig(catalog, value.pairedPresetId, patch)
+    } catch {
+      throw new RepositorySelectionError('Unavailable paired display preset or incompatible options')
+    }
+    return patch
   }
   const hasPreset = value.presetId !== undefined
   const hasCentralStyle = value.centralStyleId !== undefined
@@ -739,7 +778,6 @@ export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
     throw new RepositorySelectionError('Invalid display config')
   }
 
-  const catalog = getSharpMipDisplayCatalog()
   const preset = hasPreset ? catalog.presets.find(p => p.id === value.presetId) : undefined
   const centralStyleObj = hasCentralStyle
     ? catalog.centralStyles?.find(entry => entry.id === value.centralStyleId)
@@ -900,8 +938,25 @@ function buildUnifiedDiff(originalLines: string[], updatedLines: string[]): stri
  */
 export function applyKconfigDisplayPatch(
   confText: string,
-  updates: KconfigDisplayPatchUpdates
+  updates: KconfigDisplayPatchUpdates | DisplayConfigPatch
 ): KconfigDisplayPatchResult {
+  if ('confPath' in updates || updates.pairedPresetId !== undefined) {
+    // Low-level callers already supply the file contents and need no repository path.
+    if (!('confPath' in updates) && Object.keys(updates).some(key => !ALLOWED_DISPLAY_PATCH_KEYS.has(key))) {
+      throw new RepositorySelectionError('Cannot combine display selections with raw Kconfig updates')
+    }
+    const patch = 'confPath' in updates ? validateDisplayPatch(updates) : { confPath: '', ...updates }
+    let content: string
+    try {
+      content = applyDisplayConfigPatch(getSharpMipDisplayCatalog(), confText, patch)
+    } catch (error) {
+      throw new RepositorySelectionError(error instanceof Error ? error.message : 'Invalid display config')
+    }
+    const changed = content !== confText
+    const texts = (text: string) => splitLinesPreservingEol(text).map(record => record.text)
+    return { content, changed, diffLines: changed ? buildUnifiedDiff(texts(confText), texts(content)) : [] }
+  }
+
   const targetValues = new Map<string, string>()
 
   const enabledPresets: string[] = []
@@ -953,9 +1008,33 @@ export function applyKconfigDisplayPatch(
     managedSet.add(symbol)
   }
   const presetSet = new Set(updates.allPresetSymbols ?? [])
+  if ([...targetValues.keys(), ...managedSet, ...presetSet].some(isPairedSymbol)) {
+    throw new RepositorySelectionError('Use a paired display preset ID instead of raw paired symbols')
+  }
   const switchChoicePreset = enabledPresets.some(
     sym => sym.startsWith(KCONFIG_PRESET_PREFIX) || presetSet.has(sym)
   )
+  // The GitHub commit caller supplies independent selections as expanded assignments.
+  let switchingFromPair = false
+  if (confText.includes(KCONFIG_PAIRED_ENABLE)) {
+    const catalog = getSharpMipDisplayCatalog()
+    const independent = new Set([
+      ...getManagedCentralDisplayKconfigSymbols(catalog),
+      ...catalog.presets.map(preset => preset.kconfigSymbol),
+      KCONFIG_DURATION_MS_SYMBOL,
+      'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH'
+    ])
+    if (switchChoicePreset || [...targetValues.keys()].some(symbol =>
+      independent.has(symbol) || symbol.startsWith(KCONFIG_PRESET_PREFIX)
+    )) {
+      if (parseKconfigDisplayState(confText).unknownKeebartPresetSymbols?.length) {
+        throw new RepositorySelectionError('Cannot replace an unknown paired display selector.')
+      }
+      managedSet.add(KCONFIG_PAIRED_ENABLE)
+      for (const symbol of getManagedPairedDisplayKconfigSymbols(catalog)) managedSet.add(symbol)
+      switchingFromPair = true
+    }
+  }
   const records = splitLinesPreservingEol(confText)
   const lastNonEmptyEol = [...records].reverse().find(r => r.eol !== '')?.eol
   const detectedEol =
@@ -1022,6 +1101,7 @@ export function applyKconfigDisplayPatch(
     for (const line of toAppend) {
       updatedRecords.push({ text: line, eol: detectedEol })
     }
+    if (switchingFromPair && records.at(-1)?.eol === '') updatedRecords.at(-1)!.eol = ''
   }
 
   const content = updatedRecords.map(r => r.text + r.eol).join('')

@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as core from '@keymap-editor/keymap-core'
+import { RepositorySelectionError } from './repository-ownership.js'
 import {
   applyKconfigDisplayPatch,
   detectDisplayCapabilityState,
@@ -86,6 +88,52 @@ include:
       declared: false,
       targets: [],
       reason: 'build.yaml is empty or missing.'
+    })
+  })
+})
+
+describe('paired Keebart detection', () => {
+  const [pair, other] = core.getPairedDisplayPresets()
+  const flag = pair.kconfigEnableSymbol
+  const unknown = `${flag}_FUTURE`
+  const selected = `${flag} = y # paired\r\n${pair.kconfigSymbol}=y`
+
+  it('reads a known choice regardless of availability and honors later overrides', () => {
+    const report = detectDisplayCapabilityState({
+      boardDefconfig: `${other.kconfigSymbol}=y\n${unknown}=y`,
+      confText: [
+        selected, `# ${other.kconfigSymbol} is not set`, `${unknown}=n`, `# ${flag}=n`,
+        'CONFIG_SHARP_MIP_WIDGET_INVERTED=y', 'CONFIG_SHARP_MIP_ROTATE_180=n'
+      ].join('\r\n')
+    })
+    expect(report.kconfig).toMatchObject({
+      keebartPresetEnabled: true, activeKeebartPreset: pair.id, unknownKeebartPresetSymbols: [],
+      activePresets: [], inverted: true, rotate180: false
+    })
+  })
+
+  it('distinguishes an absent enable flag from explicit disablement', () => {
+    expect(parseKconfigDisplayState(`${pair.kconfigSymbol}=y`)).toMatchObject({
+      keebartPresetEnabled: null, activeKeebartPreset: null
+    })
+    for (const disabled of [`${flag}=n`, `# ${flag} is not set`]) {
+      expect(parseKconfigDisplayState(`${selected}\n${disabled}`)).toMatchObject({
+        keebartPresetEnabled: false, activeKeebartPreset: null
+      })
+    }
+  })
+
+  it('reports unresolved selectors without guessing a theme', () => {
+    for (const conf of [
+      `${flag}=y`, `${selected}\n${other.kconfigSymbol}=y`,
+      `${selected}\nCONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y`
+    ]) {
+      expect(parseKconfigDisplayState(conf)).toMatchObject({
+        keebartPresetEnabled: true, activeKeebartPreset: null, unknownKeebartPresetSymbols: []
+      })
+    }
+    expect(parseKconfigDisplayState(`${selected}\n${unknown}=y # new firmware`)).toMatchObject({
+      keebartPresetEnabled: true, activeKeebartPreset: null, unknownKeebartPresetSymbols: [unknown]
     })
   })
 })
@@ -375,6 +423,133 @@ include:
     })
     expect(invalidEmptySlots.supported).toBe(false)
     expect(invalidEmptySlots.reason).toContain('invalid')
+  })
+})
+
+describe('paired Keebart patches', () => {
+  const catalog = core.getSharpMipDisplayCatalog()
+  const [pair, other] = core.getPairedDisplayPresets(catalog)
+  const flag = pair.kconfigEnableSymbol
+  const unknown = `${flag}_FUTURE`
+  const selected = `${flag}=y\r\n${pair.kconfigSymbol}=y`
+  const confPath = 'config/device.conf'
+  const patch = { confPath, pairedPresetId: pair.id, inverted: true, rotate180: false }
+  const artwork = 'CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON'
+  const style = 'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT'
+
+  // The shipped catalog has no implemented pairs yet. Exercise the real core
+  // parser and emitters with a private copy that models firmware support.
+  function enableFixturePair(cleared = true) {
+    const fixture = structuredClone(catalog)
+    const [available] = core.getPairedDisplayPresets(fixture)
+    available.implemented = true
+    available.license.cleared = cleared
+    vi.spyOn(core, 'getSharpMipDisplayCatalog').mockReturnValue(fixture)
+  }
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it('refuses unknown, unimplemented and uncleared IDs at both entry points', () => {
+    function expectRejected(pairedPresetId: string) {
+      expect(() => validateDisplayPatch({ confPath, pairedPresetId })).toThrow(RepositorySelectionError)
+      expect(() => applyKconfigDisplayPatch('', { pairedPresetId })).toThrow(RepositorySelectionError)
+    }
+    expectRejected('future')
+    expectRejected(pair.id)
+    enableFixturePair(false)
+    expectRejected(pair.id)
+  })
+
+  it('rejects mixed modes, malformed options and raw symbol overrides', () => {
+    enableFixturePair()
+    for (const extra of [
+      { presetId: 'static_balloon' }, { centralPresetId: 'central_bongo_cat' },
+      { centralStyleId: 'compact' }, { centralAddonIds: [] }, { centralStyleOptions: {} },
+      { centralAddonOptions: {} }, { durationMs: 1200 }, { inverted: 1 }, { rotate180: 'y' },
+      { pairedPresetId: null, presetId: 'static_balloon' }, { setAssignments: { [flag]: 'y' } }
+    ]) {
+      expect(() => validateDisplayPatch({ ...patch, ...extra })).toThrow(RepositorySelectionError)
+    }
+    expect(() => applyKconfigDisplayPatch('', {
+      pairedPresetId: pair.id, enablePresetSymbol: artwork
+    })).toThrow(RepositorySelectionError)
+    for (const symbol of [flag, other.kconfigSymbol, unknown]) {
+      expect(() => applyKconfigDisplayPatch('', { enablePresetSymbol: symbol })).toThrow(RepositorySelectionError)
+      expect(() => applyKconfigDisplayPatch('', { setAssignments: { [symbol]: 'y' } })).toThrow(RepositorySelectionError)
+    }
+  })
+
+  it('replaces an old pair and preserves shared panel settings when omitted', () => {
+    enableFixturePair()
+    const original = [
+      `${flag}=y`, `${other.kconfigSymbol}=y # old`, `# ${pair.kconfigSymbol} is not set`,
+      'CONFIG_SHARP_MIP_ROTATE_180=y', ''
+    ].join('\n')
+    const { content } = applyKconfigDisplayPatch(original, { pairedPresetId: pair.id })
+    expect(content).toBe([
+      `${flag}=y`, `# ${other.kconfigSymbol}=y # old`, `${pair.kconfigSymbol}=y`,
+      'CONFIG_SHARP_MIP_ROTATE_180=y', ''
+    ].join('\n'))
+  })
+
+  it('round trips a paired theme without disturbing user settings or line endings', () => {
+    enableFixturePair()
+    const untouched = '# user settings\r\n\n  CONFIG_OTHER = "a#b"  # keep\r\n'
+    const independent = [
+      `${artwork}=y # artwork`, `${style}=y`, 'CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y',
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS="DE,US"', 'CONFIG_SHARP_MIP_ART_DURATION_MS=3000',
+      'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y'
+    ]
+    const original = untouched + independent.join('\r\n') + '\r\nCONFIG_SHARP_MIP_WIDGET_INVERTED=n # panel'
+    expect(validateDisplayPatch(patch)).toEqual(patch)
+    const result = applyKconfigDisplayPatch(original, validateDisplayPatch(patch))
+    expect(result.changed).toBe(true)
+    expect(result.diffLines).toContain(`+${pair.kconfigSymbol}=y`)
+    expect(result.content.startsWith(untouched)).toBe(true)
+    for (const line of independent) expect(result.content).toContain(`# ${line}\r\n`)
+    expect(result.content).toContain('CONFIG_SHARP_MIP_WIDGET_INVERTED=y # panel')
+    expect(parseKconfigDisplayState(result.content)).toMatchObject({
+      keebartPresetEnabled: true, activeKeebartPreset: pair.id,
+      activePresets: [], durationMs: null, inverted: true, rotate180: false
+    })
+    expect(applyKconfigDisplayPatch(result.content, patch)).toEqual({
+      content: result.content, changed: false, diffLines: []
+    })
+    const back = applyKconfigDisplayPatch(result.content, validateDisplayPatch({
+      confPath, presetId: 'static_balloon', centralStyleId: 'compact', centralAddonIds: ['raw_hid_telemetry']
+    }))
+    expect(back.content.startsWith(untouched)).toBe(true)
+    expect(back.content).toContain(`\r\n${style}=y`)
+    expect(back.content).toContain('\r\nCONFIG_SHARP_MIP_CENTRAL_RAW_HID=y')
+    expect(parseKconfigDisplayState(back.content).activePresets).toEqual([artwork])
+    for (const symbol of [flag, pair.kconfigSymbol]) expect(core.isKconfigSymbolEnabled(back.content, symbol)).toBe(false)
+    for (const { content } of [result, back]) {
+      expect(content.endsWith('\n')).toBe(false)
+      expect(content.slice(untouched.length).replaceAll('\r\n', '')).not.toContain('\n')
+    }
+  })
+
+  it('clears the pair for independent commit assignments but keeps it for panel edits', () => {
+    for (const updates of [
+      { enablePresetSymbols: [artwork] }, { setAssignments: { [style]: 'y' } },
+      { enablePresetSymbol: 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT' }
+    ]) {
+      const { content } = applyKconfigDisplayPatch(selected, updates)
+      expect(content).toContain(`# ${flag}=y\r\n# ${pair.kconfigSymbol}=y\r\n`)
+      expect(content.endsWith('\n')).toBe(false)
+    }
+    const { content } = applyKconfigDisplayPatch(selected, { inverted: false })
+    expect(parseKconfigDisplayState(content).activeKeebartPreset).toBe(pair.id)
+  })
+
+  it('refuses to overwrite active unknown choices in either mode', () => {
+    enableFixturePair()
+    const conf = `${selected}\n${unknown}=y`
+    for (const updates of [patch, { enablePresetSymbol: artwork }, { setAssignments: { [style]: 'y' } }]) {
+      expect(() => applyKconfigDisplayPatch(conf, updates)).toThrow(/unknown paired/i)
+    }
+    const { content } = applyKconfigDisplayPatch(`${conf}\n# ${unknown} is not set`, { pairedPresetId: pair.id })
+    expect(parseKconfigDisplayState(content).activeKeebartPreset).toBe(pair.id)
   })
 })
 
