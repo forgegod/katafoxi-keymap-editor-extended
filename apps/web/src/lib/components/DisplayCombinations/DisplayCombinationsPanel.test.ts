@@ -226,6 +226,7 @@ describe('DisplayCombinationsPanel', () => {
     vi.useFakeTimers()
     vi.mocked(downloadText).mockClear()
     stubMatchMedia(false)
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
     target = document.createElement('div')
     document.body.appendChild(target)
     modalRoot = document.createElement('div')
@@ -946,10 +947,8 @@ describe('DisplayCombinationsPanel', () => {
     openCentralPicker(catalog)
     findButton('Paired Community Themes').click()
     flushSync()
-    expect(fetch).not.toHaveBeenCalled()
     const toggle = findButton('Live simulator')
-    toggle.click()
-    flushSync()
+    expect(fetch).toHaveBeenCalledOnce()
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(fetch.mock.calls[0][0]).toBe(`/display-previews/wasm/${first.id}.wasm`)
     clickPreset(second.name)
@@ -969,18 +968,16 @@ describe('DisplayCombinationsPanel', () => {
 
   it('clamps a shrinking layer list and resumes both recordings after a live render trap', async () => {
     const previous = editor.draftKeymap
-    const frame = btoa('\0'.repeat(1360))
+    const frame = new Uint8Array(1360)
     const render = vi.fn((state: simulator.SimulatorState) => {
       if (state.lastKey === 'ENTER') throw new WebAssembly.RuntimeError('unreachable')
       return { left: frame, right: frame }
     })
-    const load = vi.spyOn(simulator, 'loadSimulator').mockResolvedValue(render)
+    const load = vi.spyOn(simulator, 'loadPackedSimulator').mockResolvedValue(render)
     try {
       editor.draftKeymap = { layers: [[], []], layer_names: ['Alpha', 'Travel'] }
       openCentralPicker()
       findButton('Paired Community Themes').click()
-      flushSync()
-      findButton('Live simulator').click()
       flushSync()
       const status = modalRoot.querySelector('.simulation [role=status]')!
       await vi.waitFor(() => expect(modalRoot.querySelectorAll('canvas[data-frame=live]')).toHaveLength(2))

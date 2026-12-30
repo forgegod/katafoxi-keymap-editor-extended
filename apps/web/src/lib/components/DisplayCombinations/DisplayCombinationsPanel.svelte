@@ -7,6 +7,7 @@
     getPairedDisplayPresets,
     isDisplayPresetAvailable,
     isPairedDisplayPresetAvailable,
+    parseDisplayPanelOptions,
     parsePairedDisplayPresetKconfig,
     SHARP_MIP_BONGO_CAT_PRESET_ID
   } from '@keymap-editor/keymap-core'
@@ -49,6 +50,7 @@
   import { editor } from '../../editor.svelte.js'
   import { KEEBART_FORK_GUIDANCE, KEEBART_ZMK_CONFIG_FORK_URL, KEEBART_ZMK_CONFIG_REPO } from '../../keebart-repo'
   import type { KeyboardSelectionSource } from '../../editor/types'
+  import { hasCustomSimulatorStyle } from '../../sharp-mip-simulator'
   import Button from '../Common/Button.svelte'
   import Modal from '../Common/Modal.svelte'
   import CentralStatusPreview from './CentralStatusPreview.svelte'
@@ -641,9 +643,27 @@
     <p role="alert">Total duration must be an integer between 300 and 600000 ms.</p>
   {/if}
 
-  {#if selectedPair && pairAvailable && !wired}
-    <LiveSimulator theme={selectedPair} layers={editor.hostLegendLayerNames}
-      {inverted} rotate180={visualPreviewRotation === 180} {playing} {reducedMotion} />
+  {#if catalog && !wired}
+    {@const rgb = parseDisplayPanelOptions(catalog, previewConfig?.lines ?? stagedResult?.lines ?? currentKconfigLines)}
+    {@const timeout = catalog.centralAddons?.find(addon => addon.id === 'rgb_control_overlay')?.subOptions.find(o => o.id === 'timeout_ms')}
+    {@const common = {
+      layers: editor.hostLegendLayerNames, inverted, rotate180: visualPreviewRotation === 180, playing, reducedMotion,
+      rgbOverlayEnabled: centralStyleSelection.rgbControlOverlay ??
+        (centralStyleSelection.addonIds.includes('rgb_control_overlay') || rgb.rgbControlOverlay),
+      rgbOverlayTimeoutMs: Number((timeout && centralStyleSelection.optionValues[timeout.kconfigSymbol]) ?? rgb.rgbControlOverlayTimeoutMs ?? 2000)
+    }}
+    {#if selectedPair && pairAvailable}
+      <LiveSimulator combination={{ kind: 'paired', theme: selectedPair }} {...common} />
+    {:else if !selectedPair && centralStyle && hasCustomSimulatorStyle(centralStyle.id)
+        && selectedPeripheral && isDisplayPresetAvailable(selectedPeripheral)}
+      {@const options = [...centralStyle.options, ...(catalog.centralAddons ?? []).flatMap(addon => addon.subOptions)]}
+      <LiveSimulator combination={{
+        kind: 'custom', centralStyle: centralStyle.id, centralAddons: centralStyleSelection.addonIds,
+        centralOptions: Object.fromEntries(options.map(o => [o.id, centralStyleSelection.optionValues[o.kconfigSymbol] ?? o.default])),
+        bongoCat: selectedCentral?.id === SHARP_MIP_BONGO_CAT_PRESET_ID,
+        peripheralPreset: selectedPeripheral.id, durationMs: previewDurationMs
+      }} {...common} />
+    {/if}
   {/if}
 
   {#if selectedPair && !previewConfig}

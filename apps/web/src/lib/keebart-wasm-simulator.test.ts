@@ -7,7 +7,7 @@ import {
   decodeKeebartFramePixels, getKeebartPresetPreviewFrames, getPairedDisplayPresets, listKeebartPreviewPresetIds
 } from '@keymap-editor/keymap-core'
 import {
-  initialState, instantiatePreset, loadSimulator, renderSimulatorFrame, startSimulatorClock, typingMeter
+  initialState, instantiatePackedPreset, instantiatePreset, loadSimulator, renderSimulatorFrame, startSimulatorClock, typingMeter
 } from './keebart-wasm-simulator'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -171,4 +171,17 @@ it('ticks only animated modes, freezes hidden time and stops on cleanup or reduc
   stop?.()
   vi.advanceTimersByTime(1000)
   expect(tick).toHaveBeenCalledTimes(6)
+})
+
+it('keeps packed snapshots independent of later WASM renders without encoding them', async () => {
+  const binary = bytes('keebart_horizon')
+  const baseline = (await instantiatePreset(binary))(initialState())
+  const render = await instantiatePackedPreset(binary)
+  const encode = vi.spyOn(globalThis, 'btoa')
+  const snapshot = render(initialState())
+  render({ ...initialState(), centralBattery: 0, peripheralConnected: false })
+  expect(encode).not.toHaveBeenCalled()
+  for (const side of ['left', 'right'] as const) {
+    expect(snapshot[side]).toEqual(Uint8Array.from(atob(baseline[side]), c => c.charCodeAt(0)))
+  }
 })

@@ -1,4 +1,4 @@
-import { getKeebartPresetPreviewFrames, type KeebartPresetPreviewFrames } from '@keymap-editor/keymap-core'
+import { getKeebartPresetPreviewFrames, SHARP_MIP_FRAME_BYTES, type KeebartPresetPreviewFrames } from '@keymap-editor/keymap-core'
 
 export const modifiers = { Ctrl: 1, Shift: 2, Alt: 4, GUI: 8 }
 export const locks = { Caps: 2, Num: 1, Scroll: 4, 'Caps Word': 8 }
@@ -87,21 +87,23 @@ interface PresetExports extends WebAssembly.Exports {
   ksm_preset_render_right: Render
 }
 
-export async function instantiatePreset(bytes: ArrayBuffer) {
+export async function instantiatePackedPreset(bytes: ArrayBuffer, signal?: AbortSignal) {
   if (bytes.byteLength > 64 * 1024) throw new RangeError('Oversized display preset')
-  const { instance } = await WebAssembly.instantiate(bytes, {})
+  const module = await WebAssembly.compile(bytes)
+  // Compilation is asynchronous. Never instantiate an obsolete selection.
+  signal?.throwIfAborted()
+  const instance = new WebAssembly.Instance(module, {})
   const wasm = instance.exports as PresetExports
   const buffer = wasm.memory.buffer
   const state = new Uint8Array(buffer, wasm.state.value, 128)
-  const left = new Uint8Array(buffer, wasm.fb_left.value, 1360)
-  const right = new Uint8Array(buffer, wasm.fb_right.value, 1360)
+  const left = new Uint8Array(buffer, wasm.fb_left.value, SHARP_MIP_FRAME_BYTES)
+  const right = new Uint8Array(buffer, wasm.fb_right.value, SHARP_MIP_FRAME_BYTES)
 
-  // Match the bundled frame format so PairedScreen uses exactly the same
-  // bit order, polarity and rotation for either source.
+  // Snapshot both outputs before the next render reuses the WASM memory.
   function draw(frame: Uint8Array, render: Render) {
     frame.fill(0)
     render(frame.byteOffset, state.byteOffset)
-    return btoa(String.fromCharCode(...frame))
+    return frame.slice()
   }
 
   return (input: SimulatorState) => {
@@ -113,10 +115,23 @@ export async function instantiatePreset(bytes: ArrayBuffer) {
   }
 }
 
+type PackedRenderer = Awaited<ReturnType<typeof instantiatePackedPreset>>
+
+function asBase64(render: PackedRenderer) {
+  return (input: SimulatorState) => {
+    const { left, right } = render(input)
+    return { left: btoa(String.fromCharCode(...left)), right: btoa(String.fromCharCode(...right)) }
+  }
+}
+
+export async function instantiatePreset(bytes: ArrayBuffer) {
+  return asBase64(await instantiatePackedPreset(bytes))
+}
+
 // A trap can occur after many successful frames, including between halves.
 // Discard the whole pair so PairedScreen can resume its synchronized recording.
-export function renderSimulatorFrame(
-  render: Awaited<ReturnType<typeof instantiatePreset>>,
+export function renderSimulatorFrame<T>(
+  render: (input: SimulatorState) => T,
   input: SimulatorState
 ) {
   try {
@@ -129,35 +144,50 @@ export function renderSimulatorFrame(
 // The production Worker in apps/cloudflare forwards the API's CSP, including
 // script-src 'self' 'wasm-unsafe-eval'. A stricter policy without WASM
 // compilation permission rejects instantiate and falls back to recorded frames.
-export async function loadSimulator(id: string, signal: AbortSignal) {
+export async function loadPackedSimulator(id: string, signal: AbortSignal) {
   if (!getKeebartPresetPreviewFrames(id)) return null
   try {
     const response = await fetch(`${import.meta.env.BASE_URL}display-previews/wasm/${id}.wasm`, { signal, redirect: 'error' })
     if (!response.ok) return null
     const bytes = await response.arrayBuffer()
-    return signal.aborted ? null : await instantiatePreset(bytes)
+    return signal.aborted ? null : await instantiatePackedPreset(bytes, signal)
   } catch {
     // Includes disabled WebAssembly, offline/cache misses and invalid assets.
     return null
   }
 }
 
+export async function loadSimulator(id: string, signal: AbortSignal) {
+  const render = await loadPackedSimulator(id, signal)
+  return render ? asBase64(render) : null
+}
+
 export function startSimulatorClock(
   mode: KeebartPresetPreviewFrames['animationMode'],
   reducedMotion: boolean,
-  advance: (deltaMs: number) => void
+  advance: (deltaMs: number) => void,
+  nextDelay?: () => number
 ) {
   if (mode === 'events' || reducedMotion) return
   const period = mode === 'balanced' ? 200 : 50
-  let timer: ReturnType<typeof setInterval>
+  let timer: ReturnType<typeof setTimeout>
+  function schedule() {
+    const delay = nextDelay ? nextDelay() : period
+    if (!Number.isFinite(delay)) return
+    const start = performance.now()
+    timer = setTimeout(() => {
+      advance(Math.max(delay, Math.round(performance.now() - start)))
+      schedule()
+    }, delay)
+  }
   function sync() {
-    clearInterval(timer)
-    if (!document.hidden) timer = setInterval(() => advance(period), period)
+    clearTimeout(timer)
+    if (!document.hidden) schedule()
   }
   sync()
   document.addEventListener('visibilitychange', sync)
   return () => {
-    clearInterval(timer)
+    clearTimeout(timer)
     document.removeEventListener('visibilitychange', sync)
   }
 }
