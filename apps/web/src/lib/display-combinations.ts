@@ -3,16 +3,20 @@ import {
   DEFAULT_INVERTED_SYMBOL,
   DEFAULT_PRESET_PREFIX,
   DEFAULT_ROTATE_180_SYMBOL,
+  applyDisplayConfigPatch,
   emitCentralStyleKconfig,
   emitDisplayPresetKconfig,
+  emitPairedDisplayPresetKconfig,
   getCentralStylePreviewTransform,
   getManagedCentralDisplayKconfigSymbols,
+  getManagedPairedDisplayKconfigSymbols,
   isCentralAddonAvailable,
   isCentralAddonCompatible,
   isCentralStyleAvailable,
   isDisplayPresetAvailable,
   matchDisplayCatalog,
   parseDisplaySlotsFromInfoJson,
+  parsePairedDisplayPresetKconfig,
   pickInfoLayout,
   MAX_DISPLAY_DURATION_MS,
   MIN_DISPLAY_DURATION_MS,
@@ -106,6 +110,7 @@ export interface DisplayKconfigDiffLine {
 }
 
 export interface DisplaySelectionInput {
+  pairedPresetId?: string
   centralPresetId?: string | null
   peripheralPresetId?: string | null
   centralStyle?: CentralStyleSelection | null
@@ -415,6 +420,7 @@ export function deriveDisplayStateFromReport(
 }
 
 export interface StagedDisplayConfig {
+  pairedPresetId?: string
   options: EmitDisplayPresetKconfigOptions
   centralPresetId: string | null
   peripheralPresetId: string | null
@@ -480,7 +486,7 @@ export function configuredCentralStyleDiff(
 
 export function buildDisplayConfExport(
   diffLines: readonly DisplayKconfigDiffLine[],
-  labels: { peripheral?: string; central?: string }
+  labels: { paired?: string; peripheral?: string; central?: string }
 ): string | null {
   const assignments = new Map<string, string>()
   for (const { kind, text } of diffLines) {
@@ -491,7 +497,7 @@ export function buildDisplayConfExport(
   if (assignments.size === 0) return null
 
   const header = ['# Sharp MiP display settings']
-  for (const [role, label] of [['Peripheral', labels.peripheral], ['Central', labels.central]]) {
+  for (const [role, label] of [['Paired theme', labels.paired], ['Peripheral', labels.peripheral], ['Central', labels.central]]) {
     if (label) header.push(`# ${role}: ${label.replace(/[\r\n]+/g, ' ')}`)
   }
   header.push('# Rebuild and reflash firmware to apply.')
@@ -636,6 +642,28 @@ export function stageDisplayCombination(
   catalog: DisplayCatalog,
   selection: DisplaySelectionInput
 ): StagedDisplayConfig {
+  if (selection.pairedPresetId !== undefined) {
+    const { pairedPresetId, inverted, rotate180, previousLines = [] } = selection
+    if (selection.centralPresetId != null || selection.peripheralPresetId != null ||
+        selection.centralStyle || selection.durationMs !== undefined) {
+      throw new Error('Cannot combine a paired display preset with independent display settings.')
+    }
+    const options = { inverted, rotate180 }
+    const lines = emitPairedDisplayPresetKconfig(catalog, pairedPresetId, options)
+    // Let core decide which existing assignments this mode replaces, including runtime switches.
+    const patched = applyDisplayConfigPatch(catalog, previousLines.join('\n'), {
+      confPath: '', pairedPresetId, ...options
+    })
+    const retained = normalizeKconfigLines(patched.split('\n'))
+    const removableSymbols = new Set([...normalizeKconfigLines(previousLines).keys()].filter(key => !retained.has(key)))
+    return {
+      pairedPresetId, options, centralPresetId: null, peripheralPresetId: null,
+      inverted: Boolean(inverted), rotate180: Boolean(rotate180), durationMs: null, lines,
+      diffLines: buildDisplayKconfigDiffLines(previousLines, lines, { removableSymbols }),
+      reflashRequired: true, notice: DISPLAY_REFLASH_NOTICE
+    }
+  }
+
   const selectedPresets: DisplayPreset[] = []
   const centralPreset = selection.centralPresetId
     ? catalog.presets.find(p => p.id === selection.centralPresetId) ?? null
@@ -757,7 +785,7 @@ export function stageDisplayCombination(
   const rotSym = catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL
   const durSym = catalog.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL
   const changedRoles = new Set<DisplayRole>(selectedPresets.map(p => p.role))
-  const removableSymbols = new Set<string>()
+  const removableSymbols = new Set(getManagedPairedDisplayKconfigSymbols(catalog))
   for (const preset of catalog.presets) {
     if (changedRoles.has(preset.role)) removableSymbols.add(preset.kconfigSymbol)
   }
@@ -853,6 +881,7 @@ export interface DisplayKconfigState {
 }
 
 export interface ActiveDisplayPreviews {
+  paired?: { pairedPresetId: string; inverted?: boolean; rotate180?: boolean }
   centralPreset: DisplayPreset | null
   peripheralPreset: DisplayPreset | null
   durationMs?: number
@@ -914,6 +943,9 @@ export function resolveActiveDisplayPreviews(
   if (!catalog) {
     return { centralPreset: null, peripheralPreset: null }
   }
+  const paired = parsePairedDisplayPresetKconfig(catalog, staged?.lines ?? currentKconfigLines)
+  if (paired) return { paired, centralPreset: null, peripheralPreset: null }
+
   const available = catalog.presets.filter(isDisplayPresetAvailable)
   const baseState = readDisplayKconfigState(catalog, currentKconfigLines)
   const effectiveState = staged

@@ -4,7 +4,10 @@
     DEFAULT_INVERTED_SYMBOL,
     DEFAULT_ROTATE_180_SYMBOL,
     findIncompatibleCentralStyleForBongoCat,
+    getPairedDisplayPresets,
     isDisplayPresetAvailable,
+    isPairedDisplayPresetAvailable,
+    parsePairedDisplayPresetKconfig,
     SHARP_MIP_BONGO_CAT_PRESET_ID
   } from '@keymap-editor/keymap-core'
   import {
@@ -48,6 +51,8 @@
   import Button from '../Common/Button.svelte'
   import Modal from '../Common/Modal.svelte'
   import CentralStatusPreview from './CentralStatusPreview.svelte'
+  import PairedThemes from './PairedThemes.svelte'
+  import { livePair, previewClock } from './paired-preview.svelte.js'
   import SharpMipPreview from './SharpMipPreview.svelte'
   import '../MacroPanel.css'
   import '../DefinitionDialog.css'
@@ -135,6 +140,12 @@
 
   let isOpen = $state(false)
   let activeFilter = $state<DisplayFilterTab>('all')
+  let previewOnBoard = $state(false)
+  let pairedMode = $state(false)
+  let pairedPresetId = $state('')
+  const themes = $derived(catalog ? getPairedDisplayPresets(catalog) : [])
+  const selectedPair = $derived(pairedMode ? themes.find(theme => theme.id === pairedPresetId) : undefined)
+  const pairAvailable = $derived(selectedPair && isPairedDisplayPresetAvailable(selectedPair))
   let centralStyleSelection = $state(DEFAULT_CENTRAL_STYLE_SELECTION)
   let centralPresetId = $state<string | null>(null)
   let peripheralPresetId = $state<string | null>(null)
@@ -148,6 +159,7 @@
   let copyFeedback = $state<{ snippet: string; error: boolean } | null>(null)
   let copyRequest = 0
   let initializedForOpen = false
+  let mixInitialized = false
 
   $effect(() => {
     if (initialOpen && !initializedForOpen) {
@@ -208,7 +220,7 @@
     )
   )
 
-  const canInvertPresets = $derived(selectedList.some(preset => preset.supportsInvert))
+  const canInvertPresets = $derived(pairedMode || selectedList.some(preset => preset.supportsInvert))
   const canInvertEffective = $derived(
     canInvertPresets || Boolean(centralStyleSelection.explicit && centralStyle?.supportsInvert)
   )
@@ -227,7 +239,7 @@
       : 0
   )
   const supportsDuration = $derived(
-    selectedList.some(preset => presetSupportsDuration(preset))
+    !pairedMode && selectedList.some(preset => presetSupportsDuration(preset))
   )
   const parsedDurationMs = $derived.by(() => {
     const trimmed = durationMsText.trim()
@@ -271,10 +283,25 @@
       : undefined
   )
 
+  const elapsed = previewClock(() => isOpen && pairedMode, () => playing)
+  $effect(() => {
+    if (!isOpen || !match.eligible) return
+    livePair.set(selectedPair ? { pairedPresetId: selectedPair.id, inverted, rotate180, elapsed: elapsed() } : null)
+  })
+  $effect(() => {
+    if (isOpen) return () => livePair.set(undefined)
+  })
+
   const previewConfig = $derived.by((): StagedDisplayConfig | null => {
-    if (!catalog || !match.eligible || blockedCentralSelection ||
-      (selectedList.length === 0 && !centralStyleSelection.explicit)) return null
+    if (!catalog || !match.eligible) return null
     try {
+      if (pairedMode) {
+        if (!pairAvailable) return null
+        return stageDisplayCombination(catalog, {
+          pairedPresetId, inverted, rotate180, previousLines: currentKconfigLines
+        })
+      }
+      if (blockedCentralSelection || (selectedList.length === 0 && !centralStyleSelection.explicit)) return null
       return stageDisplayCombination(catalog, {
         centralPresetId: selectedCentral?.id ?? null,
         peripheralPresetId: selectedPeripheral?.id ?? null,
@@ -290,7 +317,7 @@
   })
 
   const centralPreview = $derived.by(() => {
-    if (!catalog || !match.eligible || !centralStyle || !centralStyleSelection.explicit) return null
+    if (pairedMode || !catalog || !match.eligible || !centralStyle || !centralStyleSelection.explicit) return null
     try {
       return {
         config: previewCentralStyleConfig(catalog, centralStyleSelection, currentKconfigLines, {
@@ -303,7 +330,7 @@
       return { config: null, error: cause instanceof Error ? cause.message : String(cause) }
     }
   })
-  const previewedCentralStyle = $derived(selectedCentral ? undefined : centralStyle)
+  const previewedCentralStyle = $derived(pairedMode || selectedCentral ? undefined : centralStyle)
   const configuredCentralDiff = $derived(
     catalog && match.eligible && previewedCentralStyle && !centralStyleSelection.explicit
       ? configuredCentralStyleDiff(catalog, previewedCentralStyle, currentKconfigLines, baseKconfigState.active)
@@ -331,7 +358,7 @@
   ])
   const hasAnyReflash = $derived(
     centralPreview?.config?.reflashRequired ||
-      (previewConfig?.reflashRequired ?? selectedList.some(preset => preset.reflashRequired))
+      (previewConfig?.reflashRequired ?? (!pairedMode && selectedList.some(preset => preset.reflashRequired)))
   )
   const durationInputInvalid = $derived(
     supportsDuration && durationMsText.trim().length > 0 && parsedDurationMs === undefined
@@ -340,6 +367,7 @@
     !sandbox && !previewOnly && !stageBlocker && !saving && match.eligible && previewConfig !== null && !durationInputInvalid
   )
   const confExport = $derived(
+    pairedMode ? buildDisplayConfExport(diffLines, { paired: selectedPair?.name }) :
     blockedCentralSelection || durationInputInvalid || centralPreview?.error ? null : buildDisplayConfExport(diffLines, {
       peripheral: selectedPeripheral?.label,
       central: selectedCentral?.label ??
@@ -354,7 +382,8 @@
     if (durationInputInvalid || !previewConfig) return true
     // Compare emitted settings over the same .conf. A blank duration can emit a preset default.
     const preview = readDisplayKconfigState(catalog, previewConfig.lines, baseKconfigState)
-    return previewConfig.centralPresetId !== stagedResult.centralPresetId ||
+    return previewConfig.pairedPresetId !== stagedResult.pairedPresetId ||
+      previewConfig.centralPresetId !== stagedResult.centralPresetId ||
       previewConfig.peripheralPresetId !== stagedResult.peripheralPresetId ||
       JSON.stringify(previewConfig.centralStyle ?? null) !== JSON.stringify(stagedResult.centralStyle ?? null) ||
       preview.invertedVal !== seededKconfigState.invertedVal ||
@@ -365,6 +394,21 @@
 
   function seedDefaults() {
     stagedResult = staged
+    const configuredPair = staged ? staged.pairedPresetId
+      : catalog && parsePairedDisplayPresetKconfig(catalog, currentKconfigLines)?.pairedPresetId
+    pairedPresetId = configuredPair ?? themes[0]?.id ?? ''
+    pairedMode = Boolean(configuredPair && themes.some(theme => theme.id === configuredPair))
+    touchedInverted = false
+    rotate180 = canRotate180 && (seededKconfigState.rotateVal ?? effectiveDefaultRotate180)
+    inverted = seededKconfigState.invertedVal ?? false
+    reducedMotion = getReducedMotionPreference()
+    playing = !reducedMotion
+    stageError = ''
+
+    // The panel is keyed by source and report. Reopening a staged pair in
+    // this session must leave the independent controls as the user left them.
+    if (staged?.pairedPresetId && mixInitialized) return
+    mixInitialized = true
     const effectiveLines = staged ? [...currentKconfigLines, ...staged.lines] : currentKconfigLines
     centralStyleSelection = seedCentralStyleSelection(
       catalog,
@@ -375,7 +419,7 @@
     const compatible = match.compatiblePresets.filter(isDisplayPresetAvailable)
     function initial(role: 'central' | 'peripheral', id: string | null) {
       const presets = compatible.filter(p => p.role === role)
-      if (staged) {
+      if (staged && !staged.pairedPresetId) {
         // A staged role replaces the base choice. Null means "No change".
         const stagedId = role === 'central' ? staged.centralPresetId : staged.peripheralPresetId
         return presets.find(p => p.id === stagedId)?.id ?? null
@@ -389,9 +433,6 @@
 
     centralPresetId = defaultCentral
     peripheralPresetId = defaultPeripheral
-    touchedInverted = false
-    rotate180 = canRotate180 && (seededKconfigState.rotateVal ?? effectiveDefaultRotate180)
-    inverted = seededKconfigState.invertedVal ?? false
     const presetWithDuration =
       compatible.find(p => p.id === defaultPeripheral && p.defaultDurationMs !== undefined) ??
       compatible.find(p => p.id === defaultCentral && p.defaultDurationMs !== undefined)
@@ -400,10 +441,6 @@
         presetWithDuration?.defaultDurationMs ??
         (staged ? '' : DEFAULT_DISPLAY_DURATION_MS)
     )
-    const reduce = getReducedMotionPreference()
-    reducedMotion = reduce
-    playing = !reduce
-    stageError = ''
   }
 
   $effect(() => {
@@ -415,7 +452,14 @@
     }
   })
 
+  function selectMode(paired: boolean) {
+    pairedMode = paired
+    stageError = ''
+    copyFeedback = null
+  }
+
   function openDialog() {
+    previewOnBoard = false
     activeFilter = 'all'
     isOpen = true
   }
@@ -522,6 +566,91 @@
   }
 </script>
 
+{#snippet previewOptions()}
+  <div class="display-controls" role="group" aria-label="Preview controls">
+    <Button
+      variant="outline"
+      aria-label={playing ? 'Pause preview' : 'Play preview'}
+      onclick={() => { playing = !playing }}
+    >
+      {playing ? 'Pause' : 'Play'}
+    </Button>
+    <Button
+      variant="outline"
+      aria-pressed={canInvert ? inverted : false}
+      disabled={!canInvert}
+      onclick={() => { inverted = !inverted; touchedInverted = true }}
+    >
+      {#if pairedMode && inverted}<span aria-hidden="true">✓</span>{/if}Dark background
+    </Button>
+    <Button
+      variant="outline"
+      aria-label="Rotate 180°"
+      aria-pressed={canRotate180 ? rotate180 : false}
+      disabled={!canRotate180}
+      onclick={() => { rotate180 = !rotate180 }}
+    >
+      {#if pairedMode && rotate180}<span aria-hidden="true">✓</span>{/if}180°
+    </Button>
+    {#if supportsDuration}
+      <label class="display-duration-field">
+        Total duration (ms)
+        <input
+          type="text"
+          inputmode="numeric"
+          aria-label="Total duration (ms)"
+          bind:value={durationMsText}
+        />
+      </label>
+    {/if}
+  </div>
+
+  {#if reducedMotion}
+    <p class="display-reflash-notice">Reduced motion is active; previews start paused.</p>
+  {/if}
+  {#if durationInputInvalid}
+    <p role="alert">Total duration must be an integer between 300 and 600000 ms.</p>
+  {/if}
+
+  {#if selectedPair && !previewConfig}
+    <p class="display-warnings" role="status">
+      {selectedPair.name} is preview only.
+      {#if !selectedPair.implemented}
+        Firmware support is pending. Copy, export and staging are unavailable.
+      {:else if !pairAvailable}
+        License clearance is pending.
+      {:else}
+        The current configuration cannot be safely replaced.
+      {/if}
+    </p>
+  {:else}
+    <div class="display-diff-box" aria-label="Staged Kconfig diff section">
+      <div class="display-diff-header">
+        <h3>{selectedPair ? selectedPair.name + ' · ' : ''}{sandbox || previewOnly || !previewConfig ? 'Kconfig preview' : 'Staged Kconfig diff'}</h3>
+        {#if hasAnyReflash}
+          <span class="display-chip is-warn">Reflash required</span>
+        {/if}
+      </div>
+      <pre class="display-diff-pre" aria-label="Staged Kconfig diff">{#if diffLines.length}{#each diffLines as line}<span
+              class="display-diff-line"
+              class:is-add={line.kind === 'add'}
+              class:is-remove={line.kind === 'remove'}
+            >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}{:else}Select a style, add-on, or preset to preview Kconfig changes.{/if}</pre>
+      {#if centralPreview?.error}
+        <p role="alert">{centralPreview.error}</p>
+      {:else if centralPreview?.config && (sandbox || previewOnly)}
+        <p class="display-reflash-notice">Apply central style and add-on changes directly in the firmware <code>.conf</code> file.</p>
+      {/if}
+      {#if canInvert && !canInvertEffective}
+        <p class="display-reflash-notice">Apply central screen polarity changes directly in the firmware <code>.conf</code> file using <code>{invertedChange === undefined ? invertedSymbol : `${invertedSymbol}=${invertedChange ? 'y' : 'n'}`}</code>.</p>
+      {/if}
+      <p class="display-reflash-notice">{sandbox || previewOnly
+        ? 'Preview only. Staging requires a GitHub keymap with a matching .conf file.'
+        : DISPLAY_REFLASH_NOTICE}</p>
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet centralOption(option: CentralStyleOption)}
   {@const value = centralStyleSelection.optionValues[option.kconfigSymbol] ?? option.default}
   <label class="display-central-option" class:is-checkbox={option.type === 'bool'}>
@@ -563,15 +692,18 @@
 <Button
   variant="outline"
   class="display-launcher"
-  aria-label={staged ? launcherLabel + ' · Staged' : launcherLabel}
   aria-haspopup="dialog"
-  aria-expanded={isOpen}
+  aria-expanded={isOpen && !previewOnBoard}
   onclick={openDialog}
 >
-  {launcherLabel}{staged ? ' · Staged' : ''}
+  {previewOnBoard ? 'Return to themes' : launcherLabel}{staged ? ' · Staged' : ''}
 </Button>
 
-{#if isOpen}
+{#if previewOnBoard}
+  <Button variant="outline" aria-label={playing ? 'Pause preview' : 'Play preview'} onclick={() => { playing = !playing }}>
+    {playing ? 'Pause' : 'Play'}
+  </Button>
+{:else if isOpen}
   <Modal ariaLabelledby="display-combinations-title" onBackdrop={closeDialog} size="wide">
     <section class="macro-panel definition-dialog display-combinations-panel">
       <div class="display-header">
@@ -591,8 +723,8 @@
         </div>
       </div>
 
-      <div class="display-gallery">
-        {#if sandbox}
+      <div class="display-gallery" class:paired-gallery={pairedMode}>
+        {#if sandbox && !pairedMode}
           <p class="display-warnings">This preview sandbox shows displays only in the dialog because the layout has no verified x_displays coordinates.</p>
         {/if}
 
@@ -615,6 +747,27 @@
             </div>
           {/if}
 
+          {#if themes.length}
+            <div class="display-mode" role="group" aria-label="Display mode">
+              <strong>Display mode</strong>
+              <Button variant="outline" aria-pressed={!pairedMode} onclick={() => selectMode(false)}>
+                {#if !pairedMode}<span aria-hidden="true">✓</span>{/if} Mix &amp; Match
+              </Button>
+              <Button variant="outline" aria-pressed={pairedMode} onclick={() => selectMode(true)}>
+                {#if pairedMode}<span aria-hidden="true">✓</span>{/if} Paired Community Themes
+              </Button>
+            </div>
+          {/if}
+
+          {#if selectedPair}
+            <p>One Keebart theme controls both halves. Switch back to Mix &amp; Match to restore
+              your LVGL central style, add-ons and peripheral artwork.
+              {#if sandbox}This layout has no display coordinates, so previews appear here only.{/if}</p>
+            {@render previewOptions()}
+            <PairedThemes {themes} selectedId={selectedPair.id} elapsed={elapsed()}
+              {inverted} rotate180={visualPreviewRotation === 180}
+              onSelect={id => { pairedPresetId = id; stageError = '' }} />
+          {:else}
           <div class="display-tabs" role="tablist" aria-label="Filter display presets">
             {#each DISPLAY_FILTER_TABS as tab, tabIndex}
               <button
@@ -881,77 +1034,10 @@
                 />
               </div>
 
-              <div class="display-controls" aria-label="Preview controls">
-                <Button
-                  variant="outline"
-                  aria-label={playing ? 'Pause preview' : 'Play preview'}
-                  onclick={() => { playing = !playing }}
-                >
-                  {playing ? 'Pause' : 'Play'}
-                </Button>
-                <Button
-                  variant="outline"
-                  aria-pressed={canInvert ? inverted : false}
-                  disabled={!canInvert}
-                  onclick={() => { inverted = !inverted; touchedInverted = true }}
-                >
-                  Dark background
-                </Button>
-                <Button
-                  variant="outline"
-                  aria-label="Rotate 180°"
-                  aria-pressed={canRotate180 ? rotate180 : false}
-                  disabled={!canRotate180}
-                  onclick={() => { rotate180 = !rotate180 }}
-                >
-                  180°
-                </Button>
-                {#if supportsDuration}
-                  <label class="display-duration-field">
-                    Total duration (ms)
-                    <input
-                      type="text"
-                      inputmode="numeric"
-                      aria-label="Total duration (ms)"
-                      bind:value={durationMsText}
-                    />
-                  </label>
-                {/if}
-              </div>
-
-              {#if reducedMotion}
-                <p class="display-reflash-notice">Reduced motion is active; previews start paused.</p>
-              {/if}
-              {#if durationInputInvalid}
-                <p role="alert">Total duration must be an integer between 300 and 600000 ms.</p>
-              {/if}
-
-              <div class="display-diff-box" aria-label="Staged Kconfig diff section">
-                <div class="display-diff-header">
-                  <h3>{sandbox || previewOnly || !previewConfig ? 'Kconfig preview' : 'Staged Kconfig diff'}</h3>
-                  {#if hasAnyReflash}
-                    <span class="display-chip is-warn">Reflash required</span>
-                  {/if}
-                </div>
-                <pre class="display-diff-pre" aria-label="Staged Kconfig diff">{#if diffLines.length}{#each diffLines as line}<span
-                        class="display-diff-line"
-                        class:is-add={line.kind === 'add'}
-                        class:is-remove={line.kind === 'remove'}
-                      >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}{:else}Select a style, add-on, or preset to preview Kconfig changes.{/if}</pre>
-                {#if centralPreview?.error}
-                  <p role="alert">{centralPreview.error}</p>
-                {:else if centralPreview?.config && (sandbox || previewOnly)}
-                  <p class="display-reflash-notice">Apply central style and add-on changes directly in the firmware <code>.conf</code> file.</p>
-                {/if}
-                {#if canInvert && !canInvertEffective}
-                  <p class="display-reflash-notice">Apply central screen polarity changes directly in the firmware <code>.conf</code> file using <code>{invertedChange === undefined ? invertedSymbol : `${invertedSymbol}=${invertedChange ? 'y' : 'n'}`}</code>.</p>
-                {/if}
-                <p class="display-reflash-notice">{sandbox || previewOnly
-                  ? 'Preview only. Staging requires a GitHub keymap with a matching .conf file.'
-                  : DISPLAY_REFLASH_NOTICE}</p>
-              </div>
+              {@render previewOptions()}
             </div>
           </div>
+          {/if}
         {/if}
       </div>
 
@@ -962,7 +1048,9 @@
               <p role="alert">{stageBlocker || stageError}</p>
             {/if}
             {#if unstagedChanges}
-              <p role="status">Unstaged changes. Stage again to update the display config.</p>
+              <p role="status">{selectedPair && !previewConfig
+                ? 'Your previous display configuration is still staged.'
+                : 'Unstaged changes. Stage again to update the display config.'}</p>
             {:else if stagedResult}
               <div role="status" aria-label="Display config staged">
                 <p>Display config staged ({stagedResult.lines.length} Kconfig entries). {stagedResult.notice}</p>
@@ -983,6 +1071,9 @@
           {/if}
         </div>
         <div class="display-footer-actions">
+          {#if selectedPair && declared?.source === 'x_displays'}
+            <Button variant="outline" onclick={() => { previewOnBoard = true }}>Preview on keyboard</Button>
+          {/if}
           {#if confExport}
             <Button variant="outline" onclick={exportConf}>Export .conf</Button>
             <Button variant="outline" onclick={copyConf}>Copy .conf</Button>

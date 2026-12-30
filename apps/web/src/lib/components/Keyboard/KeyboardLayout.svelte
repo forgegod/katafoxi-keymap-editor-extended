@@ -13,6 +13,8 @@
     type ActiveDisplayPreviews
   } from '../../display-combinations'
   import { getKeyStyles } from '../../key-units'
+  import PairedScreen from '../DisplayCombinations/PairedScreen.svelte'
+  import { livePair, previewClock } from '../DisplayCombinations/paired-preview.svelte.js'
   import SharpMipPreview from '../DisplayCombinations/SharpMipPreview.svelte'
   import Key from './Keys/Key.svelte'
 
@@ -86,6 +88,9 @@
       media.removeEventListener?.('change', onChange)
     }
   })
+
+  const paired = $derived($livePair === undefined ? displayPreviews?.paired : $livePair)
+  const elapsed = previewClock(() => Boolean(displaySlots?.length && paired && !$livePair), () => !reducedMotion)
 
   const BLANK: KeyBindingNode = { value: '&none', params: [] }
 
@@ -202,17 +207,28 @@
         data-declared-rotation={slot.rotation_deg}
         style={`position: absolute; top: ${slotStyle.top}; left: ${slotStyle.left}; width: ${slotStyle.width}; height: ${slotStyle.height};`}
       >
-        <SharpMipPreview
-          role={slot.role}
-          preset={slotPreset}
-          orientation={slot.orientation}
-          rotationDeg={0}
-          widthPx={slot.width_px}
-          heightPx={slot.height_px}
-          durationMs={slotDurationMs}
-          playing={!reducedMotion}
-          compact={true}
-        />
+        {#if paired}
+          <PairedScreen
+            presetId={paired.pairedPresetId}
+            side={slot.role === 'central' ? 'left' : 'right'}
+            inverted={paired.inverted}
+            rotate180={(paired.rotate180 ?? (slot.rotation_deg === 180)) !== (slot.rotation_deg === 180)}
+            elapsed={$livePair?.elapsed ?? elapsed()}
+            compact
+          />
+        {:else}
+          <SharpMipPreview
+            role={slot.role}
+            preset={slotPreset}
+            orientation={slot.orientation}
+            rotationDeg={0}
+            widthPx={slot.width_px}
+            heightPx={slot.height_px}
+            durationMs={slotDurationMs}
+            playing={!reducedMotion}
+            compact={true}
+          />
+        {/if}
       </div>
     {/each}
   {/if}

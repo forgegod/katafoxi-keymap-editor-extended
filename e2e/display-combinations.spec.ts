@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
+import { HEAD_SHA, REPO_FULL_NAME, installGithubMocks } from './github-mock'
 import { clickAndDownload, openSource, skipCoachAndOpenEditor } from './helpers'
 
 test.beforeEach(async ({ context, baseURL }) => {
@@ -127,7 +128,7 @@ test('Start previews and exports Sharp MiP settings without putting displays on 
   await expect(overlays).toHaveCount(0)
 })
 
-async function loadDisplay(page: Page, rotation: 0 | 180) {
+async function loadDisplay(page: Page, rotation: 0 | 180, both = false) {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await skipCoachAndOpenEditor(page)
   await openSource(page, 'Clipboard')
@@ -143,7 +144,10 @@ async function loadDisplay(page: Page, rotation: 0 | 180) {
   await picker.getByPlaceholder(/rectangular board/).fill(JSON.stringify({
     layouts: { default: { layout: [{ x: 0, y: 0, row: 0, col: 0 }] } },
     x_displays: {
-      default: [{
+      default: [...(both ? [{
+        role: 'central', driver: 'sharp_mip', width_px: 160, height_px: 68,
+        orientation: 'portrait', rotation_deg: rotation, x: 0, y: 1, w: 1, h: 2
+      }] : []), {
         role: 'peripheral', driver: 'sharp_mip', width_px: 160, height_px: 68,
         orientation: 'portrait', rotation_deg: rotation, x: 2, y: 1, w: 1, h: 2
       }]
@@ -190,4 +194,206 @@ test('Clipboard display previews paint extracted pixels and honor reduced motion
   await panel.getByRole('button', { name: 'Play preview' }).click()
   await expect(preview).toHaveAttribute('data-playing', 'true')
   await expect(path).toHaveAttribute('data-frame-asset', /^corro(0[2-9]|1[0-2])$/)
+})
+
+for (const scheme of ['light', 'dark']) {
+  test(`Paired themes offer offline previews and credits in ${scheme} mode`, async ({ page }) => {
+    await page.setViewportSize(scheme === 'light' ? { width: 360, height: 640 } : { width: 1280, height: 800 })
+    await page.addInitScript(value => localStorage.setItem('color-scheme-preference', value), scheme)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await skipCoachAndOpenEditor(page)
+    await page.getByRole('button', { name: 'Displays', exact: true }).click()
+    const panel = page.getByRole('dialog', { name: 'Display combinations' })
+    await panel.getByRole('button', { name: /Compact Available/ }).click()
+    const rgb = panel.getByRole('checkbox', { name: /^RGB Control Overlay/ })
+    await rgb.check()
+    await panel.getByRole('button', { name: /Urchin Loop/ }).click()
+    await panel.getByRole('textbox', { name: 'Total duration (ms)' }).fill('4800')
+    const paired = panel.getByRole('button', { name: 'Paired Community Themes' })
+    await paired.press('Enter')
+    await expect(paired).toHaveAttribute('aria-pressed', 'true')
+    const themes = panel.getByRole('group', { name: 'Keebart themes' })
+    await expect(themes.getByRole('article')).toHaveCount(10)
+    await expect(themes.locator('canvas[width="68"][height="160"]')).toHaveCount(20)
+    await expect(themes.getByText(/OLED 64×128 · Future wired support/)).toHaveCount(5)
+    await expect(themes.getByRole('link')).toHaveCount(10)
+    await expect(themes.getByRole('link', { name: 'Kaaybi on GitHub' })).toHaveAttribute('href', 'https://github.com/kaybi-gh')
+    for (const label of ['Battery saver', 'Balanced', 'Always animated', 'MIT']) {
+      await expect(themes.getByText(label, { exact: true }).first()).toBeVisible()
+    }
+    await expect(panel.getByRole('button', { name: 'Stage display config' })).toBeDisabled()
+    await expect(panel.getByRole('button', { name: /Copy|Export/ })).toHaveCount(0)
+    await expect(panel.getByText(/Firmware support is pending/)).toBeVisible()
+    await expect(panel.locator('.display-diff-pre')).toHaveCount(0)
+    await expect(paired).toBeFocused()
+    const contrast = await panel.evaluate(root => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 1
+      const ctx = canvas.getContext('2d')!
+      function luminance(colors: string[]) {
+        ctx.clearRect(0, 0, 1, 1)
+        for (const color of colors) {
+          ctx.fillStyle = color
+          ctx.fillRect(0, 0, 1, 1)
+        }
+        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, byte => {
+          const value = byte / 255
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+        })
+        return r * 0.2126 + g * 0.7152 + b * 0.0722
+      }
+      function ratio(selector: string, property = 'color') {
+        const node = root.querySelector(selector)!
+        const fills = []
+        for (let el: Element | null = property === 'color' ? node : node.parentElement; el; el = el.parentElement) {
+          fills.unshift(getComputedStyle(el).backgroundColor)
+        }
+        const ink = luminance([...fills, getComputedStyle(node).getPropertyValue(property)])
+        const bg = luminance(fills)
+        return (Math.max(ink, bg) + 0.05) / (Math.min(ink, bg) + 0.05)
+      }
+      return {
+        text: ['.paired-theme .display-preset-title', '.paired-theme .display-preset-meta', '.paired-theme .display-chip',
+          '.paired-theme a', '.paired-theme summary', '.paired-gallery .display-warnings', '.display-mode button'].map(s => ratio(s)),
+        controls: [ratio('.display-mode button:focus-visible', 'outline-color'),
+          ratio('.paired-theme button[aria-pressed=false]', 'border-top-color'), ratio('.display-controls button', 'border-top-color')]
+      }
+    })
+    expect(Math.min(...contrast.text)).toBeGreaterThanOrEqual(4.5)
+    expect(Math.min(...contrast.controls)).toBeGreaterThanOrEqual(3)
+    for (const [name, credit] of [['Keebart Worldwave', /Orion Nebula.*CC BY 4.0/],
+      ['Worldwave Crab Nebula', /NASA.*CC BY 4.0/], ['Z16068 Layer Strip', /Material Design Icons/]] as const) {
+      const card = themes.getByRole('article', { name, exact: true })
+      await card.getByRole('button').press('Space')
+      await expect(card.getByRole('button')).toHaveAttribute('aria-pressed', 'true')
+      await card.locator('summary').press('Enter')
+      await expect(card.getByText(credit)).toBeVisible()
+    }
+    expect(await panel.locator('.display-gallery').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await panel.getByRole('button', { name: 'Mix & Match' }).click()
+    await expect(rgb).toBeChecked()
+    await expect(panel.getByRole('button', { name: /Compact Available/ })).toHaveAttribute('aria-pressed', 'true')
+    await expect(panel.getByRole('button', { name: /Urchin Loop/ })).toHaveAttribute('aria-pressed', 'true')
+    await expect(panel.getByRole('textbox', { name: 'Total duration (ms)' })).toHaveValue('4800')
+  })
+}
+
+test('Both paired screens stay synchronized with the keyboard while paused, inverted and rotated', async ({ page }) => {
+  await loadDisplay(page, 0, true)
+  await page.getByRole('button', { name: 'Displays', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: 'Display combinations' })
+  await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
+  await panel.getByRole('button', { name: 'Frog Pond' }).click()
+  const screens = page.locator('canvas[data-preset="frog_pond"]')
+  await expect(screens).toHaveCount(4)
+  const pixels = () => screens.evaluateAll(nodes => nodes.map(node => {
+    const canvas = node as HTMLCanvasElement
+    const data = canvas.getContext('2d')!.getImageData(0, 0, 68, 160).data
+    return Array.from(data.filter((_, i) => i % 4 === 0), byte => byte / 255).join('')
+  }))
+  const initial = await pixels()
+  expect(initial[0]).toMatch(/01|10/)
+  expect(initial[0]).not.toBe(initial[1])
+  expect(initial.slice(0, 2)).toEqual(initial.slice(2))
+  await panel.getByRole('button', { name: 'Dark background' }).click()
+  const inverted = await pixels()
+  expect(inverted.every((screen, i) => screen === initial[i].replace(/[01]/g, bit => bit === '1' ? '0' : '1'))).toBe(true)
+  await panel.getByRole('button', { name: 'Rotate 180°' }).click()
+  expect((await pixels()).every((screen, i) => screen === [...inverted[i]].reverse().join(''))).toBe(true)
+  await expect(screens.first()).toHaveAttribute('data-frame', '0')
+  await panel.getByRole('button', { name: 'Play preview' }).click()
+  await expect(screens.first()).toHaveAttribute('data-frame', /^[1-5]$/)
+  await panel.getByRole('button', { name: 'Pause preview' }).click()
+  const frames = () => screens.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-frame')))
+  const paused = await frames()
+  expect(new Set(paused).size).toBe(1)
+  await panel.getByRole('button', { name: 'Preview on keyboard' }).click()
+  await expect(panel).toBeHidden()
+  await expect(screens).toHaveCount(2)
+  await page.waitForTimeout(450)
+  expect(await frames()).toEqual(paused.slice(0, 2))
+  await page.getByRole('button', { name: 'Return to themes' }).click()
+  expect(await frames()).toEqual(paused)
+  await panel.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.locator('.display-slot-overlay canvas')).toHaveCount(0)
+})
+
+test('An implemented theme exports and stages a paired GitHub patch, then restores Mix & Match', async ({ page, context }) => {
+  const keymapPath = 'config/display.keymap'
+  const github = await installGithubMocks(page, { paths: [keymapPath] })
+  const pairLines = [
+    'CONFIG_SHARP_MIP_KEEBART_PRESET=y',
+    'CONFIG_SHARP_MIP_KEEBART_PRESET_FAMYLIAR=y',
+    'CONFIG_SHARP_MIP_ROTATE_180=y',
+    'CONFIG_SHARP_MIP_WIDGET_INVERTED=y'
+  ]
+  await page.route('**/github/keyboard-files/**', route =>
+    route.request().method() === 'GET' ? route.fulfill({ json: {
+      info: { layouts: { default: { layout: [{ x: 0, y: 0, row: 0, col: 0 }] } } },
+      keymap: { keyboard: 'test', layer_names: ['base'], layers: [[{ value: '&kp', params: [{ value: 'A', params: [] }] }]] },
+      headSha: HEAD_SHA, keymapPath, ownershipMode: 'scoped', jsonChoiceRequired: false,
+      displayConfig: {
+        supported: true, driver: 'sharp_mip', confPath: 'config/display.conf',
+        confLines: github.commits.length ? pairLines : ['CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y']
+      }
+    } }) : route.fallback())
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await skipCoachAndOpenEditor(page)
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
+  // Enable one fixture in this isolated Vite page. Production firmware support stays gated.
+  await page.evaluate(async () => {
+    const moduleUrl = performance.getEntriesByType('resource').find(entry =>
+      entry.name.includes('/keymap-core/src/display-combinations.ts'))!.name
+    const core = await import(moduleUrl)
+    core.findPairedDisplayPreset(core.getSharpMipDisplayCatalog(), 'famyliar').implemented = true
+  })
+  await openSource(page, 'GitHub')
+  await page.getByLabel('Keymap file', { exact: true }).selectOption(keymapPath)
+  await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName(`${REPO_FULL_NAME} · main`)
+  const launcher = page.getByRole('button', { name: /^Displays/ })
+  await launcher.click()
+  const panel = page.getByRole('dialog', { name: 'Display combinations' })
+  const stage = panel.getByRole('button', { name: 'Stage display config' })
+  await panel.getByRole('button', { name: /Urchin Loop/ }).click()
+  await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
+  await expect(stage).toBeDisabled()
+  await panel.getByRole('button', { name: 'Famyliar' }).click()
+  await panel.getByRole('button', { name: 'Dark background' }).click()
+  await panel.getByRole('button', { name: 'Rotate 180°' }).click()
+  const diff = panel.locator('.display-diff-pre')
+  await expect(diff).toContainText('- CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y')
+  for (const line of pairLines) await expect(diff).toContainText('+ ' + line)
+  const download = await clickAndDownload(page, panel.getByRole('button', { name: 'Export .conf' }))
+  const snippet = await readFile(await download.path(), 'utf8')
+  expect(snippet.split('\n').filter(line => line.startsWith('CONFIG_'))).toEqual(pairLines)
+  await panel.getByRole('button', { name: 'Copy .conf' }).click()
+  await expect(panel.getByText('Copied .conf snippet.')).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(snippet)
+  await stage.click()
+  await expect(panel.getByRole('status', { name: 'Display config staged' })).toBeVisible()
+  await panel.getByRole('button', { name: 'Done' }).click()
+  await launcher.click()
+  await expect(panel.getByRole('button', { name: 'Famyliar', pressed: true })).toBeVisible()
+  await panel.getByRole('button', { name: 'Mix & Match' }).click()
+  await expect(panel.getByRole('button', { name: /Urchin Loop/, pressed: true })).toBeVisible()
+  await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
+  await panel.getByRole('button', { name: 'Done' }).click()
+  const commit = page.getByRole('button', { name: 'Commit', exact: true })
+  await commit.click()
+  await expect.poll(() => github.commits.length).toBe(1)
+  expect((github.commits[0] as { displayConfig: unknown }).displayConfig).toEqual({
+    confPath: 'config/display.conf', pairedPresetId: 'famyliar', inverted: true, rotate180: true
+  })
+  await expect(commit).toBeDisabled()
+  await expect(launcher).toHaveAccessibleName('Displays')
+  await launcher.click()
+  await expect(panel.getByRole('button', { name: 'Famyliar', pressed: true })).toBeVisible()
+  await panel.getByRole('button', { name: 'Mix & Match' }).click()
+  await panel.getByRole('button', { name: /Compact Available/ }).click()
+  await expect(diff).toContainText('- CONFIG_SHARP_MIP_KEEBART_PRESET=y')
+  await expect(diff).toContainText('- CONFIG_SHARP_MIP_KEEBART_PRESET_FAMYLIAR=y')
+  await stage.click()
+  await panel.getByRole('button', { name: 'Done' }).click()
+  await launcher.click()
+  await expect(panel.getByRole('button', { name: 'Mix & Match', pressed: true })).toBeVisible()
 })

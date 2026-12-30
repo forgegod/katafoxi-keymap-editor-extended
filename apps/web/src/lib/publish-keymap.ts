@@ -1,5 +1,6 @@
 import {
   BONGO_CAT_STYLE_REQUIREMENT,
+  applyDisplayConfigPatch,
   cloneParsedKeymap,
   emitCentralStyleKconfig,
   encodeHostKeymapSnapshot,
@@ -80,7 +81,20 @@ export async function publishKeymap(
   try {
     const staged = editor.stagedDisplayConfig
     let patch: DisplayConfigPatch | undefined
-    if (staged) {
+    if (staged?.pairedPresetId !== undefined) {
+      const report = editor.displayConfig
+      if (sourceAtStart !== 'github' || !report?.supported || !report.confPath ||
+          staged.centralPresetId || staged.peripheralPresetId || staged.centralStyle ||
+          staged.durationMs != null || staged.options.durationMs !== undefined) {
+        throw new Error('Cannot publish this staged paired display configuration.')
+      }
+      patch = {
+        confPath: report.confPath, pairedPresetId: staged.pairedPresetId,
+        inverted: staged.options.inverted, rotate180: staged.options.rotate180
+      }
+      // Validate against the bundled catalog again before sending a structured patch.
+      applyDisplayConfigPatch(getSharpMipDisplayCatalog(), (report.confLines ?? []).join('\n'), patch)
+    } else if (staged) {
       const report = editor.displayConfig
       const { centralPresetId, peripheralPresetId, centralStyle, options } = staged
       const presetId = peripheralPresetId ?? centralPresetId
