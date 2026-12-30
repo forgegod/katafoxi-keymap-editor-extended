@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte'
-  import { getSharpMipDisplayCatalog, type PairedDisplayPreset } from '@keymap-editor/keymap-core'
+  import { tick, untrack, type Snippet } from 'svelte'
+  import { getSharpMipDisplayCatalog, SHARP_MIP_FRAME_BYTES, type PairedDisplayPreset } from '@keymap-editor/keymap-core'
   import {
     initialState, loadPackedSimulator, locks, modifiers, renderSimulatorFrame, startSimulatorClock, transports, typingMeter
   } from '../../keebart-wasm-simulator'
@@ -15,15 +15,16 @@
     | ({ kind: 'custom'; name?: string; tagline?: string; description?: string } & CustomSimulatorConfig)
 
   let {
-    combination, layers, inverted, rotate180, playing, reducedMotion,
+    playback, combination, layers, inverted, rotate180, playing, reducedMotion = false,
     rgbOverlayEnabled = false, rgbOverlayTimeoutMs = 2000
   }: {
+    playback?: Snippet
     combination: Combination
     layers: string[]
     inverted: boolean
     rotate180: boolean
     playing: boolean
-    reducedMotion: boolean
+    reducedMotion?: boolean
     rgbOverlayEnabled?: boolean
     rgbOverlayTimeoutMs?: number
   } = $props()
@@ -105,11 +106,12 @@
 
   let rgb = $state.raw<RgbOverlayState>()
   let sample = 0
-  const left = $derived(rgb && frames ? composeRgbOverlay(frames.left, rgb) : frames?.left)
+  // The overlay covers the full screen, so recorded fallback needs no live framebuffer.
+  const left = $derived(rgb ? composeRgbOverlay(frames?.left ?? new Uint8Array(SHARP_MIP_FRAME_BYTES), rgb) : frames?.left)
 
   // The panel spreads playback and orientation together with the RGB props.
   // Only selection changes, collapse or disabling the overlay should dismiss it.
-  const overlaySelection = $derived(expanded && rgbOverlayEnabled ? custom ?? render : null)
+  const overlaySelection = $derived(expanded && rgbOverlayEnabled ? custom ?? theme : null)
   const timeoutMs = $derived(
     Number.isFinite(rgbOverlayTimeoutMs) && rgbOverlayTimeoutMs > 0 ? rgbOverlayTimeoutMs : 2000
   )
@@ -149,15 +151,21 @@
 </script>
 
 <div class="simulation">
-  <Button aria-expanded={expanded} aria-controls={id} aria-label="Live simulator"
-    onclick={toggle}>
-    <span aria-hidden="true">{expanded ? '−' : '+'}</span> Live simulator
-  </Button>
+  <div class="simulator-heading">
+    <Button aria-expanded={expanded} aria-controls={id} aria-label="Live simulator"
+      onclick={toggle}>
+      <span aria-hidden="true">{expanded ? '−' : '+'}</span> Live simulator
+    </Button>
+    {@render playback?.()}
+  </div>
   <div {id} hidden={!expanded}>
     {#if expanded}
       <section class="definition-group simulator-body" aria-label="Display simulator">
+        <div class="simulator-title">
+          <h3>Previewing · {details.name}</h3>
+          <strong>Left · Central / Right · Peripheral</strong>
+        </div>
         <div class="simulator-preview">
-          <h3>{details.name}</h3>
           <div class="paired-screens">
             <SharpMipScreen presetId={theme?.id} side="left" frameBytes={left} elapsedMs={input.nowMs} {inverted} {rotate180} />
             <SharpMipScreen presetId={theme?.id} side="right" frameBytes={frames?.right} elapsedMs={input.nowMs} {inverted} {rotate180} />
@@ -166,102 +174,95 @@
             <p>Last key {input.lastKey || '—'} · {input.wpm} WPM</p>
           {/if}
         </div>
-        <div class="simulator-fields">
-          <div class="simulator-info">
-            <strong>Left · Central / Right · Peripheral</strong>
-            <p>{details.tagline}</p>
-            <p>{details.description}</p>
-          </div>
-          <p role="status">
-            {#if custom}
-              Live layout preview · Firmware artwork and poses with simplified lettering.
-              {#if custom.centralAddons?.includes('raw_hid_telemetry')} Sample host data.{/if}
-            {:else if render === null}
-              Live simulator unavailable. Showing recorded frames. Close and reopen the simulator to retry.
-            {:else if frames}
-              Preview only. Each theme shows different details.
-            {:else}
-              Loading live simulator…
-            {/if}
-          </p>
+        <div class="simulator-primary">
           {#if frames}
-            <div class="simulator-row">
-              <label>Live typing
-                <input type="text" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" oninput={type}
-                  onkeydown={event => {
-                    if (event.key === 'Enter') event.preventDefault()
-                    if (event.key === 'Enter' || event.key === 'Backspace') press(event.key, performance.now(), input)
-                  }} />
-              </label>
-              <Button onclick={() => press(' ', performance.now(), input)}>Press Space</Button>
-            </div>
-            <div class="simulator-row">
-              <label>Active layer
-                <select bind:value={input.layer}>
-                  {#each layers as name, index}
-                    <option value={index}>{name}</option>
-                  {:else}
-                    <option value={0}>Base</option>
-                  {/each}
-                </select>
-              </label>
-              {#if rgbOverlayEnabled}
-                <Button onclick={testOverlay}>Test RGB overlay</Button>
-              {/if}
-            </div>
-            {#if rgb}
-              <p role="status">RGB {rgb.on ? 'ON' : 'OFF'} · {rgbEffects[rgb.effect]} · H {rgb.hue}° · S {rgb.saturation}% · B {rgb.brightness}%</p>
-            {/if}
-            <details>
-              <summary>More simulator inputs</summary>
-              <div class="simulator-fields">
-                <label>Typing speed (WPM)
-                  <input type="range" min="0" max="255" value={input.wpm}
-                    oninput={event => {
-                      input.wpm = event.currentTarget.valueAsNumber
-                      input.wpmHistory = [...input.wpmHistory.slice(-9), input.wpm]
-                    }} />
-                </label>
-                {#each groups as group}
-                  <fieldset>
-                    <legend>{group.label}</legend>
-                    {#each Object.entries(group.choices) as [label, bit]}
-                      <label class="definition-check">
-                        <input type="checkbox" checked={Boolean(input[group.key] & bit)}
-                          onchange={() => { input[group.key] ^= bit }} /> {label}
-                      </label>
-                    {/each}
-                  </fieldset>
+            <label>Live typing
+              <input type="text" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" oninput={type}
+                onkeydown={event => {
+                  if (event.key === 'Enter') event.preventDefault()
+                  if (event.key === 'Enter' || event.key === 'Backspace') press(event.key, performance.now(), input)
+                }} />
+            </label>
+            <label>Active layer
+              <select bind:value={input.layer}>
+                {#each layers as name, index}
+                  <option value={index}>{name}</option>
+                {:else}
+                  <option value={0}>Base</option>
                 {/each}
-                <div class="simulator-row">
-                  <label>Transport
-                    <select bind:value={input.transport}>
-                      {#each Object.keys(transports) as name}<option>{name}</option>{/each}
-                    </select>
-                  </label>
-                  <label>BLE profile
-                    <select bind:value={input.profile} disabled={input.transport !== 'BLE'}>
-                      {#each [1, 2, 3, 4, 5] as profile}<option value={profile}>{profile}</option>{/each}
-                    </select>
-                  </label>
-                </div>
-                <div class="simulator-row">
-                  <label>Central battery ({input.centralBattery}%)
-                    <input type="range" min="0" max="100" bind:value={input.centralBattery} />
-                  </label>
-                  <label class="definition-check"><input type="checkbox" bind:checked={input.centralCharging} /> Central charging</label>
-                </div>
-                <div class="simulator-row">
-                  <label>Peripheral battery ({input.peripheralBattery}%)
-                    <input type="range" min="0" max="100" bind:value={input.peripheralBattery} />
-                  </label>
-                  <label class="definition-check"><input type="checkbox" bind:checked={input.peripheralCharging} /> Peripheral charging</label>
-                </div>
-                <label class="definition-check"><input type="checkbox" bind:checked={input.peripheralConnected} /> Peripheral connected</label>
-              </div>
-            </details>
+              </select>
+            </label>
+            <Button onclick={() => press(' ', performance.now(), input)}>Press Space</Button>
+          {:else}
+            <p role="status">{render === null
+              ? 'Live simulator unavailable. Showing recorded frames. Close and reopen the simulator to retry.'
+              : 'Loading live simulator…'}</p>
+          {/if}
+          {#if rgbOverlayEnabled}
+            <Button onclick={testOverlay}>Test RGB overlay</Button>
           {/if}
         </div>
+        <div class="simulator-info">
+          <p>{details.tagline}</p>
+          <p>{details.description}</p>
+        </div>
+        {#if rgb}
+          <p role="status">RGB {rgb.on ? 'ON' : 'OFF'} · {rgbEffects[rgb.effect]} · H {rgb.hue}° · S {rgb.saturation}% · B {rgb.brightness}%</p>
+        {/if}
+        {#if frames}
+          <details>
+            <summary>More simulator inputs</summary>
+            {#if custom}
+              <p>Live layout preview · Firmware artwork and poses with simplified lettering.
+                {#if custom.centralAddons?.includes('raw_hid_telemetry')} Sample host data.{/if}</p>
+            {/if}
+            <div class="simulator-fields">
+              <label>Typing speed (WPM)
+                <input type="range" min="0" max="255" value={input.wpm}
+                  oninput={event => {
+                    input.wpm = event.currentTarget.valueAsNumber
+                    input.wpmHistory = [...input.wpmHistory.slice(-9), input.wpm]
+                  }} />
+              </label>
+              {#each groups as group}
+                <fieldset>
+                  <legend>{group.label}</legend>
+                  {#each Object.entries(group.choices) as [label, bit]}
+                    <label class="definition-check">
+                      <input type="checkbox" checked={Boolean(input[group.key] & bit)}
+                        onchange={() => { input[group.key] ^= bit }} /> {label}
+                    </label>
+                  {/each}
+                </fieldset>
+              {/each}
+              <div class="simulator-row">
+                <label>Transport
+                  <select bind:value={input.transport}>
+                    {#each Object.keys(transports) as name}<option>{name}</option>{/each}
+                  </select>
+                </label>
+                <label>BLE profile
+                  <select bind:value={input.profile} disabled={input.transport !== 'BLE'}>
+                    {#each [1, 2, 3, 4, 5] as profile}<option value={profile}>{profile}</option>{/each}
+                  </select>
+                </label>
+              </div>
+              <div class="simulator-row">
+                <label>Central battery ({input.centralBattery}%)
+                  <input type="range" min="0" max="100" bind:value={input.centralBattery} />
+                </label>
+                <label class="definition-check"><input type="checkbox" bind:checked={input.centralCharging} /> Central charging</label>
+              </div>
+              <div class="simulator-row">
+                <label>Peripheral battery ({input.peripheralBattery}%)
+                  <input type="range" min="0" max="100" bind:value={input.peripheralBattery} />
+                </label>
+                <label class="definition-check"><input type="checkbox" bind:checked={input.peripheralCharging} /> Peripheral charging</label>
+              </div>
+              <label class="definition-check"><input type="checkbox" bind:checked={input.peripheralConnected} /> Peripheral connected</label>
+            </div>
+          </details>
+        {/if}
       </section>
     {/if}
   </div>
@@ -269,7 +270,6 @@
 
 <style>
   .simulation {
-    container-type: inline-size;
     min-width: 0;
     overflow-wrap: anywhere;
   }
@@ -301,22 +301,5 @@
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
-  }
-
-  @container (min-width: 270px) and (max-width: 510px) {
-    .simulation .simulator-body {
-      grid-template-columns: 110px minmax(0, 1fr);
-      gap: 8px;
-      padding: 8px;
-    }
-
-    .simulator-preview .paired-screens {
-      gap: 6px;
-    }
-
-    .simulator-preview :global(.mip-bezel) {
-      width: 44px;
-      padding: 3px;
-    }
   }
 </style>

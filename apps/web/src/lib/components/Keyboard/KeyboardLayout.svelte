@@ -7,17 +7,16 @@
     LayoutKey,
     LegendHover
   } from '@keymap-editor/keymap-core'
-  import {
-    getReducedMotionPreference,
-    presetSupportsDuration,
-    type ActiveDisplayPreviews
-  } from '../../display-combinations'
+  import { untrack } from 'svelte'
+  import { startSimulatorClock } from '../../keebart-wasm-simulator'
+  import { nextCustomFrameDelay } from '../../sharp-mip-simulator'
   import { editor } from '../../editor.svelte.js'
   import { oledScreen } from '../DisplayCombinations/PairedThemes.svelte'
   import { getKeyStyles } from '../../key-units'
   import PairedScreen from '../DisplayCombinations/PairedScreen.svelte'
-  import { livePair } from '../DisplayCombinations/paired-preview.svelte.js'
-  import SharpMipPreview from '../DisplayCombinations/SharpMipPreview.svelte'
+  import type { ActiveDisplayPreviews } from '../../display-combinations'
+  import { configuredPreview, customFrames, displayPlaying, liveDisplayPreview } from '../DisplayCombinations/paired-preview.svelte.js'
+  import SharpMipScreen from '../DisplayCombinations/SharpMipScreen.svelte'
   import Key from './Keys/Key.svelte'
 
   interface KeyGeometry {
@@ -73,30 +72,21 @@
     displayPreviews = null
   }: Props = $props()
 
-  let reducedMotion = $state(getReducedMotionPreference())
-
+  const preview = $derived($liveDisplayPreview ?? configuredPreview(displayPreviews, editor.displayConfLines, editor.stagedDisplayConfig))
+  const custom = $derived(firmwareSlots?.length && preview?.kind === 'custom' ? preview : undefined)
+  let elapsed = $state(0)
   $effect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      reducedMotion = false
-      return
-    }
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
-    reducedMotion = media.matches
-    const onChange = (event: MediaQueryListEvent) => {
-      reducedMotion = event.matches
-    }
-    media.addEventListener?.('change', onChange)
-    return () => {
-      media.removeEventListener?.('change', onChange)
-    }
+    const config = custom
+    if (!config || !$displayPlaying) return
+    return startSimulatorClock('always', false, delta => { elapsed += delta },
+      () => nextCustomFrameDelay(config, 0, untrack(() => elapsed)))
   })
-
-  const paired = $derived($livePair === undefined ? displayPreviews?.paired : $livePair)
+  const frames = $derived(custom && customFrames(custom, editor.hostLegendLayerNames, elapsed))
 
   const wired = $derived(editor.source === 'demo' && !editor.schemeMode && !firmwareSlots
     ? editor.displayConfig?.preview : null)
   const displaySlots = $derived(firmwareSlots ?? wired?.slots)
-  const oledTheme = $derived(wired?.themes.find(theme => theme.id === paired?.pairedPresetId) ?? wired?.themes[0])
+  const oledTheme = $derived(wired?.themes.find(theme => preview?.kind === 'paired' && theme.id === preview.presetId) ?? wired?.themes[0])
 
   const BLANK: KeyBindingNode = { value: '&none', params: [] }
 
@@ -202,12 +192,8 @@
         { x: slot.x, y: slot.y },
         { u: slot.w, h: slot.h }
       )}
-      {@const slotPreset = displayPreviews
-        ? (slot.role === 'central' ? displayPreviews.centralPreset : displayPreviews.peripheralPreset)
-        : null}
-      {@const slotDurationMs = slotPreset && presetSupportsDuration(slotPreset)
-        ? displayPreviews?.durationMs
-        : undefined}
+      {@const side = slot.role === 'central' ? 'left' : 'right'}
+      {@const rotate180 = (preview?.rotate180 ?? (slot.rotation_deg === 180)) !== (slot.rotation_deg === 180)}
       <div
         class="display-slot-overlay"
         data-display-slot-role={slot.role}
@@ -216,27 +202,11 @@
         style={`position: absolute; top: ${slotStyle.top}; left: ${slotStyle.left}; width: ${slotStyle.width}; height: ${slotStyle.height};`}
       >
         {#if oledTheme}
-          {@render oledScreen(oledTheme.id, slot.role === 'central' ? 'left' : 'right', $livePair ? 'preview' : 'idle')}
-        {:else if paired}
-          <PairedScreen
-            presetId={paired.pairedPresetId}
-            side={slot.role === 'central' ? 'left' : 'right'}
-            inverted={paired.inverted}
-            rotate180={(paired.rotate180 ?? (slot.rotation_deg === 180)) !== (slot.rotation_deg === 180)}
-            compact
-          />
+          {@render oledScreen(oledTheme.id, side, $liveDisplayPreview ? 'preview' : 'idle')}
+        {:else if preview?.kind === 'paired'}
+          <PairedScreen presetId={preview.presetId} {side} inverted={preview.inverted} {rotate180} compact />
         {:else}
-          <SharpMipPreview
-            role={slot.role}
-            preset={slotPreset}
-            orientation={slot.orientation}
-            rotationDeg={0}
-            widthPx={slot.width_px}
-            heightPx={slot.height_px}
-            durationMs={slotDurationMs}
-            playing={!reducedMotion}
-            compact={true}
-          />
+          <SharpMipScreen {side} frameBytes={frames?.[side]} inverted={preview?.inverted} {rotate180} compact />
         {/if}
       </div>
     {/each}

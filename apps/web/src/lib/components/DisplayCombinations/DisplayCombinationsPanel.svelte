@@ -1,10 +1,9 @@
 <script lang="ts">
   import {
-    BONGO_CAT_STYLE_REQUIREMENT,
-    DEFAULT_INVERTED_SYMBOL,
-    DEFAULT_ROTATE_180_SYMBOL,
-    findIncompatibleCentralStyleForBongoCat,
+    findPairedIncompatibleDisplayBindings,
+    type ParsedKeymap,
     getPairedDisplayPresets,
+    getSharpMipPresetPreviewFrames,
     isDisplayPresetAvailable,
     isPairedDisplayPresetAvailable,
     parseDisplayPanelOptions,
@@ -14,22 +13,14 @@
   import {
     DEFAULT_CENTRAL_STYLE_SELECTION,
     DEFAULT_DISPLAY_DURATION_MS,
-    DISPLAY_FILTER_TABS,
     DISPLAY_REFLASH_NOTICE,
     MAX_DISPLAY_DURATION_MS,
     MIN_DISPLAY_DURATION_MS,
     buildDisplayConfExport,
-    buildDisplayKconfigDiffLines,
     centralAddonAvailability,
     centralStyleAvailability,
     configuredCentralStyleDiff,
-    displayModeLabel,
-    filterDisplayPresets,
-    formatFlashBytes,
-    getReducedMotionPreference,
-    pairPresetsByRole,
     presetSupportsDuration,
-    previewCentralStyleConfig,
     readDisplayKconfigState,
     resolveCentralStyle,
     resolveDisplayDialogDeclaration,
@@ -42,7 +33,6 @@
     type CentralStyleOption,
     type DeclaredDisplayState,
     type DisplayCatalog,
-    type DisplayFilterTab,
     type DisplayPreset,
     type StagedDisplayConfig
   } from '../../display-combinations'
@@ -53,10 +43,10 @@
   import { hasCustomSimulatorStyle } from '../../sharp-mip-simulator'
   import Button from '../Common/Button.svelte'
   import Modal from '../Common/Modal.svelte'
-  import CentralStatusPreview from './CentralStatusPreview.svelte'
+  import SharpMipScreen from './SharpMipScreen.svelte'
   import LiveSimulator from './LiveSimulator.svelte'
   import PairedThemes from './PairedThemes.svelte'
-  import { livePair, pairedPlaying } from './paired-preview.svelte.js'
+  import { customFrames, customSelection, displayPlaying, liveDisplayPreview, type DisplaySelection } from './paired-preview.svelte.js'
   import SharpMipPreview from './SharpMipPreview.svelte'
   import '../MacroPanel.css'
   import '../DefinitionDialog.css'
@@ -111,6 +101,7 @@
     initialPeripheralPresetId?: string | null
     previewOnly?: boolean
     unavailableReason?: string
+    keymap?: ParsedKeymap | null
     stageBlocker?: string | null
     saving?: boolean
     staged?: StagedDisplayConfig | null
@@ -131,6 +122,7 @@
     initialPeripheralPresetId = null,
     previewOnly = false,
     unavailableReason,
+    keymap,
     stageBlocker,
     saving = false,
     staged = null,
@@ -139,121 +131,47 @@
     onClose
   }: Props = $props()
   const panelId = $props.id()
-  const rgbOverlayNoteId = `${panelId}-rgb-overlay`
-  const bongoCatNoteId = `${panelId}-bongo-cat-style`
+
+  let wide = $state(false)
+  let composerOpen = $state(true)
+  $effect(() => {
+    const media = window.matchMedia?.('(min-width: 768px)')
+    if (!media) return
+    const resize = () => { wide = media.matches }
+    resize()
+    media.addEventListener?.('change', resize)
+    return () => media.removeEventListener?.('change', resize)
+  })
 
   let isOpen = $state(false)
-  let activeFilter = $state<DisplayFilterTab>('all')
   let previewOnBoard = $state(false)
-  let pairedRequested = $state(false)
-  let pairedPresetId = $state('')
   const wired = $derived(source === 'demo' ? editor.displayConfig?.preview : null)
   const themes = $derived(wired?.themes ?? (catalog ? getPairedDisplayPresets(catalog) : []))
-  const selectedPair = $derived(pairedRequested ? themes.find(theme => theme.id === pairedPresetId) : undefined)
-  const pairedMode = $derived(Boolean(selectedPair))
-  const pairAvailable = $derived(selectedPair && isPairedDisplayPresetAvailable(selectedPair))
+  const { declared, sandbox } = $derived(resolveDisplayDialogDeclaration(isOpen && !wired ? source : null, wired ? null : declaredDisplay))
+  const match = $derived(resolveDisplayMatch(catalog, declared))
+  const available = $derived(match.compatiblePresets.filter(isDisplayPresetAvailable))
+  const artwork = $derived(available.filter(p => p.role === 'peripheral'))
+  const cat = $derived(available.find(p => p.id === SHARP_MIP_BONGO_CAT_PRESET_ID))
+  const styles = $derived(catalog?.centralStyles?.filter(s => centralStyleAvailability(s) === 'Available') ?? [])
+  const baseKconfigState = $derived(readDisplayKconfigState(catalog, currentKconfigLines))
+  const configuredPair = $derived(catalog && parsePairedDisplayPresetKconfig(catalog, currentKconfigLines)?.pairedPresetId)
+  const unsupported = $derived([
+    ...(catalog?.centralStyles ?? []).filter(style => centralStyleAvailability(style) !== 'Available'),
+    ...(catalog?.presets ?? []).filter(preset => !isDisplayPresetAvailable(preset))
+  ].filter(item => baseKconfigState.active.has(item.kconfigSymbol)))
+  let replaced = $state(false)
+  const needsReplacement = $derived(unsupported.length > 0 && !replaced)
+
+  // Keep the composer alive when a paired theme owns both screens.
+  let pairId = $state<string | undefined>()
   let centralStyleSelection = $state(DEFAULT_CENTRAL_STYLE_SELECTION)
   let centralPresetId = $state<string | null>(null)
   let peripheralPresetId = $state<string | null>(null)
-  let inverted = $state(false)
-  let rotate180 = $state(false)
   let durationMsText = $state(String(DEFAULT_DISPLAY_DURATION_MS))
-  let mixPlaying = $state(false)
-  const playing = $derived(pairedMode ? $pairedPlaying : mixPlaying)
-
-  function togglePlayback() {
-    if (pairedMode) $pairedPlaying = !$pairedPlaying
-    else mixPlaying = !mixPlaying
-  }
-
-  let reducedMotion = $state(false)
-  let stagedResult = $state<StagedDisplayConfig | null>(null)
-  let stageError = $state('')
-  let copyFeedback = $state<{ snippet: string; error: boolean } | null>(null)
-  let copyRequest = 0
-  let initializedForOpen = false
-  let mixInitialized = false
-
-  $effect(() => {
-    if (initialOpen && !initializedForOpen) {
-      isOpen = true
-    }
-  })
-
-  $effect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      reducedMotion = false
-      return
-    }
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)')
-    reducedMotion = media.matches
-    if (media.matches) mixPlaying = false
-    const onChange = (event: MediaQueryListEvent) => {
-      reducedMotion = event.matches
-      if (event.matches) mixPlaying = false
-    }
-    media.addEventListener?.('change', onChange)
-    return () => {
-      media.removeEventListener?.('change', onChange)
-    }
-  })
-
-  const { declared, sandbox } = $derived(resolveDisplayDialogDeclaration(isOpen && !wired ? source : null, wired ? null : declaredDisplay))
-  const match = $derived(resolveDisplayMatch(catalog, declared))
-  const centralStyle = $derived(
-    declared?.roles?.length && !declared.roles.includes('central')
-      ? undefined
-      : resolveCentralStyle(catalog, centralStyleSelection)
-  )
-  const filteredPresets = $derived(
-    match.eligible ? filterDisplayPresets(match.compatiblePresets, activeFilter) : []
-  )
-  const pairedFiltered = $derived(pairPresetsByRole(filteredPresets))
-  const bongoCatConflict = $derived(
-    catalog && match.compatiblePresets.some(preset => preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID)
-      ? findIncompatibleCentralStyleForBongoCat(catalog, currentKconfigLines)
-      : null
-  )
-  const blockedCentralSelection = $derived(bongoCatConflict !== null && centralPresetId === SHARP_MIP_BONGO_CAT_PRESET_ID)
-
-  const selectedCentral = $derived(
-    centralPresetId
-      ? match.compatiblePresets.find(preset => preset.id === centralPresetId) ?? null
-      : null
-  )
-  const selectedPeripheral = $derived(
-    peripheralPresetId
-      ? match.compatiblePresets.find(preset => preset.id === peripheralPresetId) ?? null
-      : null
-  )
-
-  const selectedList = $derived(
-    [selectedCentral, selectedPeripheral].filter(
-      (preset): preset is DisplayPreset => preset !== null
-    )
-  )
-
-  const canInvertPresets = $derived(pairedMode || selectedList.some(preset => preset.supportsInvert))
-  const canInvertEffective = $derived(
-    canInvertPresets || Boolean(centralStyleSelection.explicit && centralStyle?.supportsInvert)
-  )
-  const canInvert = $derived(canInvertPresets || Boolean(centralStyle?.supportsInvert &&
-    (centralStyleSelection.explicit || selectedList.length === 0)))
-  const canRotate180 = $derived(
-    Boolean(catalog?.capability.rotation_supported.includes(180))
-  )
-  const previewRotation = $derived(canRotate180 && rotate180 ? 180 : 0)
-  // The declared firmware rotation compensates for the panel's mounting.
-  const baselineRotationDeg = $derived(declared?.rotation_deg ?? 0)
-  const hasRotationBaseline = $derived(baselineRotationDeg === 0 || baselineRotationDeg === 180)
-  const visualPreviewRotation = $derived(
-    canRotate180 && hasRotationBaseline
-      ? Math.abs(previewRotation - baselineRotationDeg)
-      : 0
-  )
-  const supportsDuration = $derived(
-    !pairedMode && selectedList.some(preset => presetSupportsDuration(preset))
-  )
+  const centralStyle = $derived(declared?.roles?.length && !declared.roles.includes('central')
+    ? undefined : resolveCentralStyle(catalog, centralStyleSelection))
+  const selectedCentral = $derived(available.find(p => p.id === centralPresetId))
+  const selectedPeripheral = $derived(artwork.find(p => p.id === peripheralPresetId))
   const parsedDurationMs = $derived.by(() => {
     const trimmed = durationMsText.trim()
     if (!/^[1-9][0-9]*$/.test(trimmed)) return undefined
@@ -270,14 +188,71 @@
       selectedCentral?.defaultDurationMs ??
       DEFAULT_DISPLAY_DURATION_MS
   )
-  const centralPreviewDurationMs = $derived(
-    selectedCentral && presetSupportsDuration(selectedCentral) ? previewDurationMs : undefined
-  )
-  const peripheralPreviewDurationMs = $derived(
-    selectedPeripheral && presetSupportsDuration(selectedPeripheral) ? previewDurationMs : undefined
-  )
+  // A central-only layout or patch still needs a sample right frame. Keep that
+  // artwork out of the selected presets so it cannot enter the firmware patch.
+  const previewArt = $derived(selectedPeripheral ??
+    artwork.find(p => baseKconfigState.active.has(p.kconfigSymbol)) ??
+    catalog?.presets.find(p => p.role === 'peripheral' && isDisplayPresetAvailable(p)))
+  const custom = $derived(catalog && previewArt ? customSelection(catalog, centralStyleSelection,
+    centralPresetId, previewArt.id, previewDurationMs) : null)
+  const selection = $derived<DisplaySelection | null>(pairId
+    ? { kind: 'paired', presetId: pairId } : custom)
+  const pairedMode = $derived(selection?.kind === 'paired')
+  const selectedPair = $derived(selection?.kind === 'paired'
+    ? themes.find(theme => theme.id === selection.presetId) : undefined)
+  const pairAvailable = $derived(selectedPair && isPairedDisplayPresetAvailable(selectedPair))
+  const incompatible = $derived(pairedMode && !wired && keymap ? findPairedIncompatibleDisplayBindings(keymap) : [])
+  const hasCustomPreview = $derived(custom && hasCustomSimulatorStyle(custom.centralStyle) &&
+    getSharpMipPresetPreviewFrames(previewArt).length > 0)
+  const simulator = $derived(selectedPair && pairAvailable
+    ? { kind: 'paired' as const, theme: selectedPair }
+    : !pairedMode && hasCustomPreview ? custom : null)
+  const thumbnail = $derived(isOpen && custom && hasCustomPreview ? customFrames(custom, editor.hostLegendLayerNames) : null)
+  const leftSummary = $derived([
+    centralStyle?.label ?? 'Status', selectedCentral?.label.split(' (')[0],
+    ...centralStyleSelection.addonIds.map(id => catalog?.centralAddons?.find(addon => addon.id === id)?.label)
+  ].filter(Boolean).join(' + '))
+  const rightSummary = $derived(selectedPeripheral?.label.split(' (')[0] ?? 'Preview only')
+  const customSummary = $derived(`Left: ${leftSummary} · Right: ${rightSummary}`)
 
-  const baseKconfigState = $derived(readDisplayKconfigState(catalog, currentKconfigLines))
+  let inverted = $state(false)
+  let rotate180 = $state(false)
+  let rgb = $state(false)
+  let timeout = $state<number | undefined>(2000)
+  const rgbOption = $derived(catalog?.centralAddons?.find(addon => addon.id === 'rgb_control_overlay'))
+  const timeoutInvalid = $derived(rgb && (!timeout || !Number.isInteger(timeout) || timeout < 500 || timeout > 10000))
+  const canInvert = $derived(pairedMode || Boolean(centralStyle?.supportsInvert || selectedPeripheral?.supportsInvert || selectedCentral?.supportsInvert))
+  const playing = $derived($displayPlaying)
+  function togglePlayback() {
+    $displayPlaying = !playing
+  }
+
+  let stagedResult = $state<StagedDisplayConfig | null>(null)
+  let stageError = $state('')
+  let copyFeedback = $state<{ snippet: string; error: boolean } | null>(null)
+  let copyRequest = 0
+  let initializedForOpen = false
+  let customInitialized = false
+
+  $effect(() => {
+    if (initialOpen && !initializedForOpen) {
+      isOpen = true
+    }
+  })
+
+  const canRotate180 = $derived(
+    Boolean(catalog?.capability.rotation_supported.includes(180))
+  )
+  const previewRotation = $derived(canRotate180 && rotate180 ? 180 : 0)
+  // The declared firmware rotation compensates for the panel's mounting.
+  const baselineRotationDeg = $derived(declared?.rotation_deg ?? 0)
+  const hasRotationBaseline = $derived(baselineRotationDeg === 0 || baselineRotationDeg === 180)
+  const visualPreviewRotation = $derived(
+    canRotate180 && hasRotationBaseline
+      ? Math.abs(previewRotation - baselineRotationDeg)
+      : 0
+  )
+  const supportsDuration = $derived(!pairedMode && Boolean(selectedPeripheral && presetSupportsDuration(selectedPeripheral)))
   const seededKconfigState = $derived(
     stagedResult ? readDisplayKconfigState(catalog, stagedResult.lines, baseKconfigState) : baseKconfigState
   )
@@ -286,7 +261,6 @@
   )
 
   let touchedInverted = $state(false)
-  const invertedSymbol = $derived(catalog?.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL)
   const invertedChange = $derived(
     touchedInverted || seededKconfigState.invertedVal !== undefined ? inverted : undefined
   )
@@ -297,101 +271,62 @@
   )
 
   $effect(() => {
-    if (!isOpen || (!match.eligible && !wired)) return
-    livePair.set(selectedPair ? { pairedPresetId: selectedPair.id, inverted, rotate180 } : null)
-  })
-  $effect(() => {
-    if (isOpen) return () => livePair.set(undefined)
+    if (!isOpen || !selection || (!match.eligible && !wired) || needsReplacement ||
+        (selection.kind === 'custom' && !hasCustomPreview)) return
+    liveDisplayPreview.set({ ...selection, inverted, rotate180 })
+    return () => liveDisplayPreview.set(undefined)
   })
 
-  const previewConfig = $derived.by((): StagedDisplayConfig | null => {
-    if (!catalog || !match.eligible) return null
+  const durationInputInvalid = $derived(supportsDuration && durationMsText.trim().length > 0 && parsedDurationMs === undefined)
+  const plan = $derived.by(() => {
+    if (!catalog || !match.eligible || !selection || needsReplacement || timeoutInvalid ||
+        (pairedMode && !pairAvailable)) return null
+    const wasEnabled = rgbOption && baseKconfigState.active.has(rgbOption.kconfigSymbol)
+    const shared = {
+      previousLines: currentKconfigLines,
+      rgbControlOverlay: rgb || wasEnabled ? rgb : undefined,
+      rgbControlOverlayTimeoutMs: rgb ? timeout : undefined
+    }
     try {
-      if (pairedMode) {
-        if (!pairAvailable) return null
-        return stageDisplayCombination(catalog, {
-          pairedPresetId, inverted, rotate180, previousLines: currentKconfigLines
-        })
+      if (selection.kind === 'paired') {
+        return stageDisplayCombination(catalog, { ...shared, pairedPresetId: selection.presetId, inverted, rotate180 })
       }
-      if (blockedCentralSelection || (selectedList.length === 0 && !centralStyleSelection.explicit)) return null
       return stageDisplayCombination(catalog, {
+        ...shared,
         centralPresetId: selectedCentral?.id ?? null,
         peripheralPresetId: selectedPeripheral?.id ?? null,
         centralStyle: centralStyleSelection.explicit ? centralStyleSelection : undefined,
-        inverted: canInvertEffective ? invertedChange : undefined,
+        inverted: canInvert ? invertedChange : undefined,
         rotate180: rotationChange,
-        durationMs: supportsDuration ? parsedDurationMs : undefined,
-        previousLines: currentKconfigLines
+        durationMs: supportsDuration ? parsedDurationMs : undefined
       })
-    } catch {
-      return null
-    }
-  })
-
-  const centralPreview = $derived.by(() => {
-    if (pairedMode || !catalog || !match.eligible || !centralStyle || !centralStyleSelection.explicit) return null
-    try {
-      return {
-        config: previewCentralStyleConfig(catalog, centralStyleSelection, currentKconfigLines, {
-          inverted: previewConfig?.options.inverted === undefined ? invertedChange : undefined,
-          rotate180: previewConfig?.options.rotate180 === undefined ? rotationChange : undefined
-        }),
-        error: ''
-      }
     } catch (cause) {
-      return { config: null, error: cause instanceof Error ? cause.message : String(cause) }
+      return { error: cause instanceof Error ? cause.message : String(cause) }
     }
   })
-  const previewedCentralStyle = $derived(pairedMode || selectedCentral ? undefined : centralStyle)
-  const configuredCentralDiff = $derived(
-    catalog && match.eligible && previewedCentralStyle && !centralStyleSelection.explicit
-      ? configuredCentralStyleDiff(catalog, previewedCentralStyle, currentKconfigLines, baseKconfigState.active)
-      : []
-  )
-  const centralControlsDiff = $derived.by(() => {
-    if (!catalog || !match.eligible || !previewedCentralStyle || previewConfig || centralStyleSelection.explicit) {
-      return []
-    }
-    const lines: string[] = []
-    if (previewedCentralStyle.supportsInvert && invertedChange !== undefined) {
-      lines.push(`${invertedSymbol}=${invertedChange ? 'y' : 'n'}`)
-    }
-    if (previewedCentralStyle.supportsRotate180 && rotationChange !== undefined) {
-      const symbol = catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL
-      lines.push(`${symbol}=${rotationChange ? 'y' : 'n'}`)
-    }
-    return buildDisplayKconfigDiffLines(currentKconfigLines, lines, { removableSymbols: new Set() })
-  })
+  const previewConfig = $derived(plan && 'lines' in plan ? plan : null)
   const diffLines = $derived([
     ...(previewConfig?.diffLines ?? []),
-    ...(!previewConfig?.centralStyle ? (centralPreview?.config?.diffLines ?? []) : []),
-    ...configuredCentralDiff,
-    ...centralControlsDiff
+    ...(previewConfig && !pairedMode && catalog && centralStyle && !centralStyleSelection.explicit
+      ? configuredCentralStyleDiff(catalog, centralStyle, currentKconfigLines, baseKconfigState.active)
+        .filter(line => !previewConfig.diffLines.some(entry => entry.text === line.text))
+      : [])
   ])
-  const hasAnyReflash = $derived(
-    centralPreview?.config?.reflashRequired ||
-      (previewConfig?.reflashRequired ?? (!pairedMode && selectedList.some(preset => preset.reflashRequired)))
-  )
-  const durationInputInvalid = $derived(
-    supportsDuration && durationMsText.trim().length > 0 && parsedDurationMs === undefined
-  )
-  const canStage = $derived(
-    !wired && !sandbox && !previewOnly && !stageBlocker && !saving && match.eligible && previewConfig !== null && !durationInputInvalid
-  )
-  const confExport = $derived(
-    wired ? null : pairedMode ? buildDisplayConfExport(diffLines, { paired: selectedPair?.name }) :
-    blockedCentralSelection || durationInputInvalid || centralPreview?.error ? null : buildDisplayConfExport(diffLines, {
+  const changes = $derived(diffLines.filter(line => line.kind !== 'context').length)
+  const canStage = $derived(!wired && !sandbox && !previewOnly && !stageBlocker && !saving &&
+    !incompatible.length && previewConfig !== null && !durationInputInvalid)
+  const confExport = $derived(!previewConfig || durationInputInvalid ? null :
+    buildDisplayConfExport(diffLines, selectedPair ? { paired: selectedPair.name } : {
       peripheral: selectedPeripheral?.label,
-      central: selectedCentral?.label ??
-        (centralPreview?.config || configuredCentralDiff.length || centralControlsDiff.length
-          ? previewedCentralStyle?.label
-          : undefined)
-    })
-  )
+      central: selectedCentral?.label ?? (centralStyleSelection.explicit ||
+        (centralStyle && baseKconfigState.active.has(centralStyle.kconfigSymbol)) ? centralStyle?.label : undefined)
+    }))
 
   const unstagedChanges = $derived.by(() => {
     if (!stagedResult) return false
     if (durationInputInvalid || !previewConfig) return true
+    if (previewConfig.options.rgbControlOverlay !== stagedResult.options.rgbControlOverlay ||
+        previewConfig.options.rgbControlOverlayTimeoutMs !== stagedResult.options.rgbControlOverlayTimeoutMs) return true
     // Compare emitted settings over the same .conf. A blank duration can emit a preset default.
     const preview = readDisplayKconfigState(catalog, previewConfig.lines, baseKconfigState)
     return previewConfig.pairedPresetId !== stagedResult.pairedPresetId ||
@@ -406,31 +341,29 @@
 
   function seedDefaults() {
     stagedResult = staged
-    const configuredPair = staged ? staged.pairedPresetId
-      : catalog && parsePairedDisplayPresetKconfig(catalog, currentKconfigLines)?.pairedPresetId
-    pairedRequested = themes.some(theme => theme.id === configuredPair)
-    pairedPresetId = validPairId(configuredPair)
+    composerOpen = true
+
+    const activeId = staged ? staged.pairedPresetId : configuredPair
+    pairId = themes.find(theme => theme.id === activeId)?.id
+    replaced = Boolean(staged)
+    const effectiveLines = staged ? [...currentKconfigLines, ...staged.lines] : currentKconfigLines
+    const shared = catalog && parseDisplayPanelOptions(catalog, effectiveLines)
+    rgb = shared?.rgbControlOverlay ?? false
+    timeout = shared?.rgbControlOverlayTimeoutMs ?? 2000
     touchedInverted = false
     rotate180 = canRotate180 && (seededKconfigState.rotateVal ?? effectiveDefaultRotate180)
     inverted = seededKconfigState.invertedVal ?? false
-    reducedMotion = getReducedMotionPreference()
-    mixPlaying = !reducedMotion
     stageError = ''
-
-    // The panel is keyed by source and report. Reopening a staged pair in
-    // this session must leave the independent controls as the user left them.
-    if (staged?.pairedPresetId && mixInitialized) return
-    mixInitialized = true
-    const effectiveLines = staged ? [...currentKconfigLines, ...staged.lines] : currentKconfigLines
-    centralStyleSelection = seedCentralStyleSelection(
-      catalog,
-      seededKconfigState.active,
-      effectiveLines,
-      staged?.centralStyle ?? null
-    )
-    const compatible = match.compatiblePresets.filter(isDisplayPresetAvailable)
+    if (staged?.pairedPresetId && customInitialized) return
+    customInitialized = true
+    const seeded = seedCentralStyleSelection(catalog, seededKconfigState.active, effectiveLines, staged?.centralStyle)
+    centralStyleSelection = {
+      ...seeded,
+      explicit: seeded.explicit || (Boolean(resolveCentralStyle(catalog, seeded)) && artwork.length === 0),
+      addonIds: seeded.addonIds.filter(id => id !== 'rgb_control_overlay')
+    }
     function initial(role: 'central' | 'peripheral', id: string | null) {
-      const presets = compatible.filter(p => p.role === role)
+      const presets = available.filter(p => p.role === role)
       if (staged && !staged.pairedPresetId) {
         // A staged role replaces the base choice. Null means "No change".
         const stagedId = role === 'central' ? staged.centralPresetId : staged.peripheralPresetId
@@ -443,11 +376,12 @@
     const defaultCentral = initial('central', initialCentralPresetId)
     const defaultPeripheral = initial('peripheral', initialPeripheralPresetId)
 
-    centralPresetId = defaultCentral
+    centralPresetId = defaultCentral === SHARP_MIP_BONGO_CAT_PRESET_ID && seeded.styleId !== 'default'
+      ? null : defaultCentral
     peripheralPresetId = defaultPeripheral
     const presetWithDuration =
-      compatible.find(p => p.id === defaultPeripheral && p.defaultDurationMs !== undefined) ??
-      compatible.find(p => p.id === defaultCentral && p.defaultDurationMs !== undefined)
+      available.find(p => p.id === defaultPeripheral && p.defaultDurationMs !== undefined) ??
+      available.find(p => p.id === defaultCentral && p.defaultDurationMs !== undefined)
     durationMsText = String(
       seededKconfigState.durationVal ??
         presetWithDuration?.defaultDurationMs ??
@@ -455,11 +389,10 @@
     )
   }
 
-  $effect(() => {
+  $effect.pre(() => {
     if (isOpen && !initializedForOpen && wired) {
       initializedForOpen = true
-      pairedRequested = true
-      pairedPresetId = validPairId(null)
+      pairId = themes[0]?.id
     } else if (isOpen && !initializedForOpen && match.eligible) {
       initializedForOpen = true
       seedDefaults()
@@ -468,31 +401,24 @@
     }
   })
 
-  function validPairId(id: string | null | undefined) {
-    return themes.find(theme => theme.id === id)?.id ?? themes[0]?.id ?? ''
-  }
-
   function clearCopyFeedback() {
     copyRequest++
     copyFeedback = null
   }
 
-  function selectMode(paired: boolean) {
-    if (paired) pairedPresetId = validPairId(pairedPresetId)
-    pairedRequested = paired
-    stageError = ''
-    clearCopyFeedback()
-  }
-
-  function selectPair(id: string) {
-    pairedPresetId = id
+  function selectCombination(id?: string) {
+    composerOpen = !id && Boolean(pairId || needsReplacement || !composerOpen)
+    pairId = id
+    if (!id && centralStyle && unsupported.length) {
+      centralStyleSelection = { ...centralStyleSelection, explicit: true }
+    }
+    replaced = true
     stageError = ''
     clearCopyFeedback()
   }
 
   function openDialog() {
     previewOnBoard = false
-    activeFilter = 'all'
     isOpen = true
   }
 
@@ -509,38 +435,9 @@
     closeDialog()
   }
 
-  function clearRole(role: 'central' | 'peripheral') {
-    if (role === 'central') centralPresetId = null
-    else peripheralPresetId = null
-    stageError = ''
-  }
-
-  function handleTabKeydown(event: KeyboardEvent, index: number) {
-    const count = DISPLAY_FILTER_TABS.length
-    let next = -1
-    if (event.key === 'ArrowRight') next = (index + 1) % count
-    else if (event.key === 'ArrowLeft') next = (index - 1 + count) % count
-    else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = count - 1
-    if (next !== -1) {
-      event.preventDefault()
-      activeFilter = DISPLAY_FILTER_TABS[next]!.id
-      const tabs = (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-      tabs?.[next]?.focus()
-    }
-  }
-
   function selectPreset(preset: DisplayPreset) {
-    if (!isDisplayPresetAvailable(preset) || (preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID && bongoCatConflict)) return
-    if (preset.role === 'central') {
-      centralStyleSelection = DEFAULT_CENTRAL_STYLE_SELECTION
-      centralPresetId = preset.id
-    } else {
-      peripheralPresetId = preset.id
-    }
-    if (preset.defaultDurationMs !== undefined && presetSupportsDuration(preset)) {
-      durationMsText = String(preset.defaultDurationMs)
-    }
+    peripheralPresetId = preset.id
+    if (presetSupportsDuration(preset)) durationMsText = String(preset.defaultDurationMs ?? DEFAULT_DISPLAY_DURATION_MS)
     stageError = ''
   }
 
@@ -549,7 +446,7 @@
     const next = selectCentralStyle(catalog, centralStyleSelection, styleId)
     if (next === centralStyleSelection) return
     centralStyleSelection = next
-    centralPresetId = null
+    if (styleId !== 'default') centralPresetId = null
   }
 
   function handleStage() {
@@ -581,130 +478,7 @@
     if (request === copyRequest) copyFeedback = { snippet, error }
   }
 
-  function presetAttribution(preset: DisplayPreset): string {
-    const parts = [
-      `Code: ${preset.license.code}`,
-      `Artwork: ${preset.license.artwork}${preset.license.cleared ? '' : ' (review pending)'}`
-    ]
-    if (preset.license.attribution) parts.push(`Attribution: ${preset.license.attribution}`)
-    if (preset.license.noticePath) parts.push(`Notice: ${preset.license.noticePath}`)
-    if (preset.externalWestModule) {
-      parts.push(`External module: ${preset.externalWestModule.name} (shield ${preset.externalWestModule.shield}, ${preset.externalWestModule.vendoredBytes} B vendored)`)
-    }
-    if (preset.sourceFork) parts.push(`Source: ${preset.sourceFork}`)
-    if (preset.pinnedRef) parts.push(`Ref: ${preset.pinnedRef}`)
-    return parts.join(' · ')
-  }
 </script>
-
-{#snippet previewOptions()}
-  <div class="display-controls" role="group" aria-label="Preview controls">
-    <Button
-      variant="outline"
-      aria-label={playing ? 'Pause preview' : 'Play preview'}
-      onclick={togglePlayback}
-    >
-      {playing ? 'Pause' : 'Play'}
-    </Button>
-    <Button
-      variant="outline"
-      aria-pressed={canInvert ? inverted : false}
-      disabled={!canInvert}
-      onclick={() => { inverted = !inverted; touchedInverted = true }}
-    >
-      {#if pairedMode && inverted}<span aria-hidden="true">✓</span>{/if} Dark background
-    </Button>
-    <Button
-      variant="outline"
-      aria-label="Rotate 180°"
-      aria-pressed={canRotate180 ? rotate180 : false}
-      disabled={!canRotate180}
-      onclick={() => { rotate180 = !rotate180 }}
-    >
-      {#if pairedMode && rotate180}<span aria-hidden="true">✓</span>{/if} 180°
-    </Button>
-    {#if supportsDuration}
-      <label class="display-duration-field">
-        Total duration (ms)
-        <input
-          type="text"
-          inputmode="numeric"
-          aria-label="Total duration (ms)"
-          bind:value={durationMsText}
-        />
-      </label>
-    {/if}
-  </div>
-
-  {#if reducedMotion}
-    <p class="display-reflash-notice">Reduced motion is active; previews start paused.</p>
-  {/if}
-  {#if durationInputInvalid}
-    <p role="alert">Total duration must be an integer between 300 and 600000 ms.</p>
-  {/if}
-
-  {#if catalog && !wired}
-    {@const rgb = parseDisplayPanelOptions(catalog, previewConfig?.lines ?? stagedResult?.lines ?? currentKconfigLines)}
-    {@const timeout = catalog.centralAddons?.find(addon => addon.id === 'rgb_control_overlay')?.subOptions.find(o => o.id === 'timeout_ms')}
-    {@const common = {
-      layers: editor.hostLegendLayerNames, inverted, rotate180: visualPreviewRotation === 180, playing, reducedMotion,
-      rgbOverlayEnabled: centralStyleSelection.rgbControlOverlay ??
-        (centralStyleSelection.addonIds.includes('rgb_control_overlay') || rgb.rgbControlOverlay),
-      rgbOverlayTimeoutMs: Number((timeout && centralStyleSelection.optionValues[timeout.kconfigSymbol]) ?? rgb.rgbControlOverlayTimeoutMs ?? 2000)
-    }}
-    {#if selectedPair && pairAvailable}
-      <LiveSimulator {...common} combination={{ kind: 'paired', theme: selectedPair }} />
-    {:else if !selectedPair && centralStyle && hasCustomSimulatorStyle(centralStyle.id)
-        && selectedPeripheral && isDisplayPresetAvailable(selectedPeripheral)}
-      {@const options = [...centralStyle.options, ...(catalog.centralAddons ?? []).flatMap(addon => addon.subOptions)]}
-      {@const combination = {
-        kind: 'custom' as const, centralStyle: centralStyle.id, centralAddons: centralStyleSelection.addonIds,
-        centralOptions: Object.fromEntries(options.map(o => [o.id, centralStyleSelection.optionValues[o.kconfigSymbol] ?? o.default])),
-        bongoCat: selectedCentral?.id === SHARP_MIP_BONGO_CAT_PRESET_ID,
-        peripheralPreset: selectedPeripheral.id, durationMs: previewDurationMs
-      }}
-      <LiveSimulator {...common} {combination} />
-    {/if}
-  {/if}
-
-  {#if selectedPair && !previewConfig}
-    <p class="display-warnings" role="status">
-      {selectedPair.name} is preview only.
-      {#if !selectedPair.implemented}
-        Firmware support is pending. Copy, export and staging are unavailable.
-      {:else if !pairAvailable}
-        License clearance is pending.
-      {:else}
-        The current configuration cannot be safely replaced.
-      {/if}
-    </p>
-  {:else}
-    <div class="display-diff-box" aria-label="Staged Kconfig diff section">
-      <div class="display-diff-header">
-        <h3>{selectedPair ? selectedPair.name + ' · ' : ''}{sandbox || previewOnly || !previewConfig ? 'Kconfig preview' : 'Staged Kconfig diff'}</h3>
-        {#if hasAnyReflash}
-          <span class="display-chip is-warn">Reflash required</span>
-        {/if}
-      </div>
-      <pre class="display-diff-pre" aria-label="Staged Kconfig diff">{#if diffLines.length}{#each diffLines as line}<span
-              class="display-diff-line"
-              class:is-add={line.kind === 'add'}
-              class:is-remove={line.kind === 'remove'}
-            >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}{:else}Select a style, add-on, or preset to preview Kconfig changes.{/if}</pre>
-      {#if centralPreview?.error}
-        <p role="alert">{centralPreview.error}</p>
-      {:else if centralPreview?.config && (sandbox || previewOnly)}
-        <p class="display-reflash-notice">Apply central style and add-on changes directly in the firmware <code>.conf</code> file.</p>
-      {/if}
-      {#if canInvert && !canInvertEffective}
-        <p class="display-reflash-notice">Apply central screen polarity changes directly in the firmware <code>.conf</code> file using <code>{invertedChange === undefined ? invertedSymbol : `${invertedSymbol}=${invertedChange ? 'y' : 'n'}`}</code>.</p>
-      {/if}
-      <p class="display-reflash-notice">{sandbox || previewOnly
-        ? 'Preview only. Staging requires a GitHub keymap with a matching .conf file.'
-        : DISPLAY_REFLASH_NOTICE}</p>
-    </div>
-  {/if}
-{/snippet}
 
 {#snippet centralOption(option: CentralStyleOption)}
   {@const value = centralStyleSelection.optionValues[option.kconfigSymbol] ?? option.default}
@@ -744,399 +518,293 @@
   </label>
 {/snippet}
 
-<Button
-  variant="outline"
-  class="display-launcher"
-  aria-haspopup="dialog"
-  aria-expanded={isOpen && !previewOnBoard}
-  onclick={openDialog}
->
+{#snippet playback()}
+  <Button aria-label={playing ? 'Pause preview' : 'Play preview'} onclick={togglePlayback}>
+    {playing ? 'Pause' : 'Play'}
+  </Button>
+{/snippet}
+
+{#snippet sharedControls()}
+  <details class="display-options" open={wide}>
+    <summary>Shared display options{#if rgb} · RGB on{/if}</summary>
+    <div class="display-controls" role="group" aria-label="Preview controls">
+      <Button aria-label="Dark background" aria-pressed={inverted} disabled={!canInvert} onclick={() => { inverted = !inverted; touchedInverted = true }}>
+        {#if inverted}<span aria-hidden="true">✓</span>{/if} Dark background
+      </Button>
+      <Button aria-label="Rotate 180°" aria-pressed={rotate180} disabled={!canRotate180} onclick={() => { rotate180 = !rotate180 }}>
+        {#if rotate180}<span aria-hidden="true">✓</span>{/if} 180°
+      </Button>
+      {#if rgbOption}
+        <label class="definition-check">
+          <input type="checkbox" aria-describedby={rgbOption.description ? panelId + '-rgb' : undefined} bind:checked={rgb} /> RGB Control Overlay
+        </label>
+        {#if rgbOption.description}<span hidden id={panelId + '-rgb'}>{rgbOption.description}</span>{/if}
+        {#if rgb}
+          <label class="display-timeout">Timeout (ms)
+            <input type="number" min="500" max="10000" step="1" required bind:value={timeout} aria-invalid={timeoutInvalid} />
+          </label>
+          {#if timeoutInvalid}<p role="alert">Use a whole number from 500 to 10000 ms.</p>{/if}
+        {/if}
+      {/if}
+    </div>
+    {#if rgb && !baseKconfigState.active.has('CONFIG_ZMK_RGB_UNDERGLOW')}
+      <p>RGB Control Overlay requires <code>CONFIG_ZMK_RGB_UNDERGLOW=y</code>.</p>
+    {/if}
+    {#if rgb && pairedMode}
+      <p>Paired RGB requires the updated <code>sharp_mip</code> shield in your <code>keebart-zmk-config</code> fork.</p>
+    {/if}
+  </details>
+{/snippet}
+
+{#snippet composer()}
+  <div class="display-composer">
+    {#if catalog && centralStyle}
+      {@const currentCatalog = catalog}
+      {@const addons = currentCatalog.centralAddons?.filter(addon =>
+        addon.id !== 'rgb_control_overlay' && centralAddonAvailability(centralStyle, addon) === 'Available') ?? []}
+      <section class="display-central-picker" aria-labelledby="central-status-title">
+        <h3 id="central-status-title">Left · Central style</h3>
+        <div class="display-choices" role="group" aria-label="Central status style">
+          {#each styles as style (style.id)}
+            <button type="button" class="display-central-style" aria-pressed={centralStyle.id === style.id}
+              onclick={() => chooseCentralStyle(style.id)}>
+              {#if centralStyle.id === style.id}<span aria-hidden="true">✓</span>{/if}
+              <span class="display-preset-title">{style.label}</span>
+            </button>
+          {/each}
+        </div>
+        {#if centralStyle.usesWpm}
+          <p>WPM tracking uses extra RAM and can increase battery use.</p>
+        {/if}
+        {#each centralStyle.options as option (option.id)}
+          {@render centralOption(option)}
+        {/each}
+        {#if centralStyle.id === 'default' && cat}
+          <label class="definition-check">
+            <input type="checkbox" checked={centralPresetId === cat.id}
+              onchange={event => {
+                centralPresetId = event.currentTarget.checked ? SHARP_MIP_BONGO_CAT_PRESET_ID : null
+                chooseCentralStyle('default')
+              }} />
+            Bongo Cat
+          </label>
+        {/if}
+        {#if addons.length}
+          <fieldset class="display-central-addons">
+            <legend>Add-ons</legend>
+            <p>Modifiers and HID locks work over USB or BLE. Raw HID host telemetry requires USB and a desktop companion app.</p>
+            {#each addons as addon (addon.id)}
+              {@const enabled = centralStyleSelection.addonIds.includes(addon.id)}
+              {@const descriptionId = addon.description ? `display-addon-desc-${addon.id}` : undefined}
+              {@const companionNoticeId = addon.companionApp ? `display-addon-companion-${addon.id}` : undefined}
+              <label class="display-central-addon definition-check">
+                <input
+                  type="checkbox"
+                  checked={enabled}
+                  aria-describedby={[descriptionId, companionNoticeId].filter(Boolean).join(' ') || undefined}
+                  onchange={() => {
+                    centralStyleSelection = toggleCentralAddon(currentCatalog, centralStyleSelection, addon.id)
+                  }}
+                />
+                {addon.id === 'hid_indicators' ? 'HID locks' : addon.label}
+              </label>
+              {#if descriptionId}
+                <p id={descriptionId} class="display-preset-meta">{addon.description}</p>
+              {/if}
+              {#if addon.companionApp}
+                {@const appHref = githubRepositoryHref(addon.companionApp.sourceFork)}
+                {@const docsHref = companionDocsHref(addon.companionApp.docsPath)}
+                <p id={companionNoticeId} class="display-preset-meta">
+                  Host telemetry requires
+                  {#if appHref}
+                    <a class="display-addon-link" href={appHref} target="_blank" rel="noopener noreferrer">{addon.companionApp.name}</a>
+                  {:else}
+                    {addon.companionApp.name}
+                  {/if}.
+                  See
+                  {#if docsHref}
+                    <a class="display-addon-link" href={docsHref} target="_blank" rel="noopener noreferrer"><code>{addon.companionApp.docsPath}</code></a>
+                  {:else}
+                    <code>{addon.companionApp.docsPath}</code>
+                  {/if}
+                  in the firmware repository.
+                </p>
+              {/if}
+              {#if enabled}
+                {#each addon.subOptions as option (option.id)}
+                  {@render centralOption(option)}
+                {/each}
+              {/if}
+            {/each}
+          </fieldset>
+        {/if}
+        {#if centralStyle.id === 'compact'}
+          <p>Compact reuses Modifiers and HID locks in its reserved slot.</p>
+        {/if}
+      </section>
+    {/if}
+    {#if artwork.length}
+      <section class="display-art" aria-label="Peripheral presets">
+        <h3>Right · Peripheral artwork</h3>
+        <div class="display-choices">
+          {#each artwork as preset (preset.id)}
+            <button type="button" class="display-preset-card" aria-pressed={peripheralPresetId === preset.id}
+              onclick={() => selectPreset(preset)}>
+              {#if peripheralPresetId === preset.id}<span aria-hidden="true">✓</span>{/if}
+              <span class="display-preset-title">{preset.label}</span>
+            </button>
+          {/each}
+        </div>
+        {#if supportsDuration}
+          <label class="display-duration-field">Total duration (ms)
+            <input type="text" aria-label="Total duration (ms)" inputmode="numeric" bind:value={durationMsText} aria-invalid={durationInputInvalid} />
+          </label>
+          {#if durationInputInvalid}<p role="alert">Total duration must be an integer between 300 and 600000 ms.</p>{/if}
+        {/if}
+        {#if selectedPeripheral?.flashWarning}<p>High flash use · {selectedPeripheral.estimatedFlashBytes} bytes</p>{/if}
+        <a class="display-addon-link" href="/licenses/sharp-mip-artwork-LICENSE.txt" target="_blank" rel="noopener noreferrer">MIT notice</a>
+      </section>
+    {/if}
+  </div>
+{/snippet}
+
+<Button variant="outline" class="display-launcher" aria-haspopup="dialog"
+  aria-expanded={isOpen && !previewOnBoard} onclick={openDialog}>
   {previewOnBoard ? 'Return to themes' : launcherLabel}{staged ? ' · Staged' : ''}
 </Button>
 
 {#if previewOnBoard}
-  <Button variant="outline" aria-label={playing ? 'Pause preview' : 'Play preview'} onclick={togglePlayback}>
-    {playing ? 'Pause' : 'Play'}
-  </Button>
+  {@render playback()}
 {:else if isOpen}
   <Modal ariaLabelledby="display-combinations-title" onBackdrop={closeDialog} size="wide">
     <section class="macro-panel definition-dialog display-combinations-panel">
-      <div class="display-header">
+      <header class="display-header">
         <h2 id="display-combinations-title">Display combinations</h2>
-        <div class="display-header-meta">
-          {#if wired}
-            <span class="display-chip">OLED 64×128 · Wired preview</span>
-          {:else if declared}
-            <span class="display-chip">
-              {declared.width_px}x{declared.height_px} · {declared.driver} · {declared.orientation}
-            </span>
-            {#if match.eligible || declared.rotation_deg !== undefined}
-              {@const usePreview = match.eligible && hasRotationBaseline}
-              <span class="display-chip">{usePreview ? previewRotation : declared.rotation_deg}°</span>
+        {#if wired}
+          <span class="display-chip">OLED 64×128 · Wired preview</span>
+        {:else if declared}
+          <span class="display-chip display-hardware">{declared.width_px}x{declared.height_px} · {declared.driver} · {declared.orientation}</span>
+          <span class="display-chip">{hasRotationBaseline ? previewRotation : declared.rotation_deg}°</span>
+          {#if source === 'github' && !previewOnly}
+            <span>Configured · {unsupported.length ? 'Unavailable' : themes.find(t => t.id === configuredPair)?.name ?? 'Custom Split'}</span>
+          {/if}
+          {#if stagedResult}
+            <strong>Staged · {themes.find(t => t.id === stagedResult?.pairedPresetId)?.name ?? 'Custom Split'}</strong>
+          {/if}
+        {:else}
+          <span>No declared display</span>
+        {/if}
+      </header>
+
+      <div class="display-workspace" class:split={match.eligible && !wired}>
+        {#if match.eligible && !wired}
+          <div class="display-preview-column">
+            {#if simulator}
+              <LiveSimulator combination={simulator} layers={editor.hostLegendLayerNames}
+                {inverted} rotate180={visualPreviewRotation === 180} {playing}
+                rgbOverlayEnabled={rgb} rgbOverlayTimeoutMs={timeout} {playback} />
+            {:else}
+              {@render playback()}
+              <div class="display-stage-pair">
+                {#each ['central', 'peripheral'] as role}
+                  <SharpMipPreview role={role === 'central' ? 'central' : 'peripheral'}
+                    preset={(role === 'central' ? selectedCentral : selectedPeripheral) ?? null}
+                    orientation="portrait" {inverted} rotationDeg={visualPreviewRotation}
+                    firmwareRotationDeg={previewRotation} {hasRotationBaseline} durationMs={previewDurationMs} {playing} />
+                {/each}
+              </div>
             {/if}
+            {@render sharedControls()}
+          </div>
+        {/if}
+        <div class="display-gallery">
+          {#if wired}
+            <p>Wired OLED boards use QMK. This gallery is preview only.</p>
+            {@render playback()}
+            <PairedThemes oled {themes} selectedId={pairId ?? ''} inverted={false} rotate180={false} onSelect={selectCombination} />
+          {:else if !match.eligible}
+            <div class="display-unavailable" role="alert" aria-label="Display presets unavailable">
+              <strong>Display presets are unavailable for this layout.</strong>
+              <ul>
+                {#each unavailableReason ? [unavailableReason] : match.reasons as reason}
+                  <li>{reason}</li>
+                {/each}
+              </ul>
+              <p>Hardware capabilities must be declared explicitly. Filenames are never used to guess display support.</p>
+            </div>
           {:else}
-            <span class="display-chip is-warn">No declared display</span>
+            {#if needsReplacement}
+              <p role="alert">Unsupported/unavailable display preset in current .conf ({unsupported.map(p => p.label).join(', ')}).
+                Select Custom Split or a paired theme to replace it.</p>
+            {/if}
+            <button type="button" class="display-preset-card custom-card"
+              aria-pressed={!pairedMode && !needsReplacement} aria-expanded={!pairedMode && !needsReplacement && composerOpen}
+              aria-label="Custom Split" aria-describedby={panelId + '-summary'}
+              aria-controls={!pairedMode && !needsReplacement && composerOpen ? panelId + '-composer' : undefined}
+              onclick={() => selectCombination()}>
+              {#if thumbnail}
+                <span class="paired-screens">
+                  <SharpMipScreen side="left" frameBytes={thumbnail.left} {inverted} rotate180={visualPreviewRotation === 180} />
+                  <SharpMipScreen side="right" frameBytes={thumbnail.right} {inverted} rotate180={visualPreviewRotation === 180} />
+                </span>
+              {/if}
+              <span>
+                <span class="display-preset-title-row">
+                  <strong class="display-preset-title">Custom Split</strong>
+                  {#if !pairedMode && !needsReplacement}
+                    <span>✓ Selected <span aria-hidden="true">{composerOpen ? '▾' : '▸'}</span></span>
+                  {/if}
+                </span>
+                <span id={panelId + '-summary'}>{customSummary}</span>
+              </span>
+            </button>
+            {#if !pairedMode && !needsReplacement && composerOpen}
+              <div id={panelId + '-composer'}>{@render composer()}</div>
+            {/if}
+            {#if themes.length}
+              <h3>Paired community themes</h3>
+              <PairedThemes {themes} selectedId={pairId ?? ''} {inverted}
+                rotate180={visualPreviewRotation === 180} onSelect={selectCombination} />
+            {/if}
+            {#each match.warnings as warning}<p>{warning}</p>{/each}
+            {#if sandbox}
+              <p>This preview sandbox shows displays only in the dialog because the layout has no verified x_displays coordinates.</p>
+            {/if}
+            {#if previewOnly && declared?.driver === 'sharp_mip' && source !== 'github'}
+              <div class="definition-group firmware-starter">
+                <a class="display-addon-link" href={KEEBART_ZMK_CONFIG_FORK_URL} target="_blank" rel="noopener noreferrer">
+                  Fork {KEEBART_ZMK_CONFIG_REPO} ↗
+                </a>
+                <p>{KEEBART_FORK_GUIDANCE}</p>
+              </div>
+            {/if}
           {/if}
         </div>
       </div>
 
-      <div class="display-gallery" class:paired-gallery={pairedMode}>
-        {#if sandbox && !pairedMode}
-          <p class="display-warnings">This preview sandbox shows displays only in the dialog because the layout has no verified x_displays coordinates.</p>
-        {/if}
-
-        {#if previewOnly && declared?.driver === 'sharp_mip' && source !== 'github'}
-          <div class="definition-group firmware-starter">
-            <a class="display-addon-link" href={KEEBART_ZMK_CONFIG_FORK_URL} target="_blank" rel="noopener noreferrer">
-              Fork {KEEBART_ZMK_CONFIG_REPO} ↗
-            </a>
-            <p>{KEEBART_FORK_GUIDANCE}</p>
-          </div>
-        {/if}
-
-        {#if wired}
-          <p id={panelId + '-wired'}>Wired OLED boards use QMK. Copy, export and GitHub staging require ZMK Sharp MiP Kconfig.</p>
-          <div class="display-mode">
-            <strong>Paired Community Themes</strong>
-            <Button aria-label={playing ? 'Pause preview' : 'Play preview'} onclick={togglePlayback}>
-              {playing ? 'Pause' : 'Play'}
-            </Button>
-          </div>
-          <PairedThemes oled {themes} selectedId={pairedPresetId}
-            inverted={false} rotate180={false} onSelect={selectPair} />
-        {:else if !match.eligible}
-          <div class="display-unavailable" role="alert" aria-label="Display presets unavailable">
-            <p><strong>Display presets are unavailable for this layout.</strong></p>
-            <ul>
-              {#each unavailableReason ? [unavailableReason] : match.reasons as reason}
-                <li>{reason}</li>
-              {/each}
-            </ul>
-            <p>Hardware capabilities must be declared explicitly; filenames are never used to guess display support.</p>
-          </div>
-        {:else}
-          {#if match.warnings.length > 0}
-            <div class="display-warnings" role="status" aria-label="Display compatibility warnings">
-              {#each match.warnings as warning}
-                <p>{warning}</p>
-              {/each}
-            </div>
+      <footer class="display-footer">
+        {#if !wired && match.eligible}
+          {#if selectedPair && !pairAvailable}
+            <p role="status">{selectedPair.name} is preview only. {selectedPair.implemented ? 'License clearance is pending.' : 'Firmware support is pending.'}</p>
+          {:else if plan && 'error' in plan}
+            <p role="alert">{plan.error}</p>
+          {:else if !needsReplacement}
+            <details class="display-diff-box">
+              <summary>Review .conf changes ({changes}) {#if previewConfig?.reflashRequired} · Reflash required{/if}</summary>
+              <p>{sandbox || previewOnly ? 'Preview only. Staging requires a GitHub keymap with a matching .conf file.' : DISPLAY_REFLASH_NOTICE}</p>
+              <pre class="display-diff-pre" aria-label="Kconfig diff">{#each diffLines as line}<span
+                class="display-diff-line" class:is-add={line.kind === 'add'} class:is-remove={line.kind === 'remove'}
+              >{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '- ' : '  '}{line.text}</span>{/each}</pre>
+            </details>
           {/if}
-
-          {#if themes.length}
-            <div class="display-mode" role="group" aria-label="Display mode">
-              <strong>Display mode</strong>
-              <Button variant="outline" aria-pressed={!pairedMode} onclick={() => selectMode(false)}>
-                {#if !pairedMode}<span aria-hidden="true">✓</span>{/if} Mix &amp; Match
-              </Button>
-              <Button variant="outline" aria-pressed={pairedMode} onclick={() => selectMode(true)}>
-                {#if pairedMode}<span aria-hidden="true">✓</span>{/if} Paired Community Themes
-              </Button>
-            </div>
+          {#if incompatible.length}
+            <p role="alert">Remove {incompatible.join(' and ')} from the keymap before switching to a paired theme.</p>
           {/if}
-
-          {#if selectedPair}
-            <p>One Keebart theme controls both halves. Switch back to Mix &amp; Match to restore
-              your LVGL central style, add-ons and peripheral artwork.
-              {#if sandbox}This layout has no display coordinates, so previews appear here only.{/if}</p>
-            {@render previewOptions()}
-            <PairedThemes {themes} selectedId={selectedPair.id}
-              {inverted} rotate180={visualPreviewRotation === 180}
-              onSelect={selectPair} />
-          {:else}
-          <div class="display-tabs" role="tablist" aria-label="Filter display presets">
-            {#each DISPLAY_FILTER_TABS as tab, tabIndex}
-              <button
-                type="button"
-                role="tab"
-                id={`display-tab-${tab.id}`}
-                aria-controls="display-preset-tabpanel"
-                tabindex={activeFilter === tab.id ? 0 : -1}
-                class="display-tab"
-                aria-selected={activeFilter === tab.id}
-                onclick={() => { activeFilter = tab.id }}
-                onkeydown={e => handleTabKeydown(e, tabIndex)}
-              >
-                {tab.label}
-              </button>
-            {/each}
-          </div>
-
-          <div class="display-body" id="display-preset-tabpanel" role="tabpanel" aria-labelledby={`display-tab-${activeFilter}`}>
-            <div class="display-presets-column">
-              {#if catalog && centralStyle}
-                {@const currentCatalog = catalog}
-                <section class="display-central-picker" aria-labelledby="central-status-title">
-                  <h3 id="central-status-title">Central status screen</h3>
-                  <div class="display-central-styles" role="group" aria-label="Central status style">
-                    {#each currentCatalog.centralStyles ?? [] as style (style.id)}
-                      {@const status = centralStyleAvailability(style)}
-                      {@const selected = centralStyle.id === style.id && !selectedCentral}
-                      <button
-                        type="button"
-                        class="display-central-style"
-                        aria-pressed={selected}
-                        disabled={status !== 'Available'}
-                        onclick={() => chooseCentralStyle(style.id)}
-                      >
-                        <span class="display-preset-title">{style.label}</span>
-                        <span class="display-preset-badges">
-                          <span class="display-chip" class:is-ok={status === 'Available'} class:is-warn={status !== 'Available'}>
-                            {status}
-                          </span>
-                          {#if selected}
-                            <span class="display-chip is-accent" aria-hidden="true">✓ Selected</span>
-                          {/if}
-                        </span>
-                      </button>
-                    {/each}
-                  </div>
-                  {#if centralStyle.usesWpm}
-                    <p class="display-preset-meta">WPM tracking uses extra RAM and can increase battery use.</p>
-                  {/if}
-                  {#each centralStyle.options as option (option.id)}
-                    {@render centralOption(option)}
-                  {/each}
-                  <fieldset class="display-central-addons">
-                    <legend class="display-role-heading">Add-ons</legend>
-                    <p class="display-preset-meta">
-                      Modifiers, HID locks, and RGB Control Overlay work over standard USB/BLE HID — no PC software required. Only Raw HID host telemetry requires a USB connection and desktop companion app (BLE does not carry telemetry).
-                    </p>
-                    {#each currentCatalog.centralAddons ?? [] as addon (addon.id)}
-                      {@const status = centralAddonAvailability(centralStyle, addon)}
-                      {@const enabled = status === 'Available' && centralStyleSelection.addonIds.includes(addon.id)}
-                      {@const descriptionId = addon.description ? `display-addon-desc-${addon.id}` : undefined}
-                      {@const companionNoticeId = addon.companionApp ? `display-addon-companion-${addon.id}` : undefined}
-                      {@const overlayNoteId = addon.id === 'rgb_control_overlay' ? rgbOverlayNoteId : undefined}
-                      <label class="display-central-addon">
-                        <input
-                          type="checkbox"
-                          checked={enabled}
-                          disabled={status !== 'Available'}
-                          aria-describedby={[descriptionId, companionNoticeId, overlayNoteId].filter(Boolean).join(' ') || undefined}
-                          onchange={() => {
-                            centralStyleSelection = toggleCentralAddon(currentCatalog, centralStyleSelection, addon.id)
-                            centralPresetId = null
-                          }}
-                        />
-                        {addon.id === 'hid_indicators' ? 'HID locks' : addon.id === 'raw_hid_telemetry' ? 'Raw HID host telemetry' : addon.label}
-                        <span class="display-chip" class:is-ok={status === 'Available'} class:is-warn={status !== 'Available'}>
-                          {status}
-                        </span>
-                      </label>
-                      {#if descriptionId}
-                        <p id={descriptionId} class="display-preset-meta">{addon.description}</p>
-                      {/if}
-                      {#if addon.companionApp}
-                        {@const appHref = githubRepositoryHref(addon.companionApp.sourceFork)}
-                        {@const docsHref = companionDocsHref(addon.companionApp.docsPath)}
-                        <p id={companionNoticeId} class="display-preset-meta">
-                          Host telemetry requires
-                          {#if appHref}
-                            <a class="display-addon-link" href={appHref} target="_blank" rel="noopener noreferrer">{addon.companionApp.name}</a>
-                          {:else}
-                            {addon.companionApp.name}
-                          {/if}.
-                          See
-                          {#if docsHref}
-                            <a class="display-addon-link" href={docsHref} target="_blank" rel="noopener noreferrer"><code>{addon.companionApp.docsPath}</code></a>
-                          {:else}
-                            <code>{addon.companionApp.docsPath}</code>
-                          {/if}
-                          in the firmware repository.
-                        </p>
-                      {/if}
-                      {#if overlayNoteId}
-                        <p id={overlayNoteId} class="display-preset-meta">
-                          Requires <code>CONFIG_ZMK_RGB_UNDERGLOW</code>. Wakes only on direct <code>&amp;rgb_ug</code>
-                          effect-cycle (<code>EFF</code>/<code>EFR</code>) and hue, saturation, or brightness step
-                          (<code>HUI</code>/<code>HUD</code>/<code>SAI</code>/<code>SAD</code>/<code>BRI</code>/<code>BRD</code>) bindings. Ignores
-                          <code>RGB_TOG</code>, <code>RGB_ON</code>, <code>RGB_OFF</code>, <code>RGB_SPI</code>,
-                          <code>RGB_SPD</code>, <code>RGB_COLOR_HSB</code>, auto-off, combos, hold-taps, macros, and ZMK Studio.
-                          Hides after the configured timeout.
-                        </p>
-                      {/if}
-                      {#if enabled}
-                        {#each addon.subOptions as option (option.id)}
-                          {@render centralOption(option)}
-                        {/each}
-                      {/if}
-                    {/each}
-                  </fieldset>
-                  {#if currentCatalog.centralStyles?.some(style => style.id === 'compact')}
-                    <p class="display-preset-meta">Compact reuses Modifiers and HID locks in its reserved slot.</p>
-                  {/if}
-                </section>
-              {/if}
-
-              <div class="display-role-section" aria-label="Central presets">
-                <div class="display-role-heading">Central presets</div>
-                <div class="display-preset-list">
-                  <button
-                    type="button"
-                    class="display-preset-card"
-                    data-role-none="central"
-                    aria-pressed={centralPresetId === null}
-                    onclick={() => clearRole('central')}
-                  >
-                    <div class="display-preset-title-row">
-                      <span class="display-preset-title">No change (keep current)</span>
-                    </div>
-                  </button>
-                {#if pairedFiltered.central.length === 0}
-                  <div class="display-empty-note">No central presets match this filter.</div>
-                {:else}
-                    {#each pairedFiltered.central as preset (preset.id)}
-                      {@const blocked = preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID && bongoCatConflict !== null}
-                      <button
-                        type="button"
-                        class="display-preset-card"
-                        aria-pressed={centralPresetId === preset.id}
-                        disabled={blocked || !isDisplayPresetAvailable(preset)}
-                        aria-describedby={blocked ? bongoCatNoteId : undefined}
-                        onclick={() => selectPreset(preset)}
-                      >
-                        <div class="display-preset-title-row">
-                          <span class="display-preset-title">{preset.label}</span>
-                          <div class="display-preset-badges">
-                            <span class="display-chip is-accent">{displayModeLabel(preset.mode)}</span>
-                            <span class="display-chip" class:is-warn={preset.flashWarning}>
-                              {formatFlashBytes(preset.estimatedFlashBytes)}{preset.flashWarning ? ' · High flash' : ''}
-                            </span>
-                            {#if !isDisplayPresetAvailable(preset)}
-                              <span class="display-chip is-warn">{preset.implemented === false ? 'Not implemented' : 'License pending'}</span>
-                            {/if}
-                            {#if preset.reflashRequired}
-                              <span class="display-chip is-warn">Reflash required</span>
-                            {/if}
-                          </div>
-                        </div>
-                        <span class="display-preset-meta">
-                          {preset.frameCount} {preset.frameCount === 1 ? 'frame' : 'frames'} · LVGL {preset.requiresLvgl} · <code>{preset.kconfigSymbol}</code>
-                        </span>
-                        <span class="display-preset-meta">{presetAttribution(preset)}</span>
-                      </button>
-                    {/each}
-                {/if}
-                  {#if bongoCatConflict}
-                    <p class="display-preset-meta" id={bongoCatNoteId}>
-                      {bongoCatConflict.label} is active. {BONGO_CAT_STYLE_REQUIREMENT}
-                    </p>
-                  {/if}
-                </div>
-              </div>
-
-              <div class="display-role-section" aria-label="Peripheral presets">
-                <div class="display-role-heading">Peripheral presets</div>
-                <div class="display-preset-list">
-                  <button
-                    type="button"
-                    class="display-preset-card"
-                    data-role-none="peripheral"
-                    aria-pressed={peripheralPresetId === null}
-                    onclick={() => clearRole('peripheral')}
-                  >
-                    <div class="display-preset-title-row">
-                      <span class="display-preset-title">No change (keep current)</span>
-                    </div>
-                  </button>
-                {#if pairedFiltered.peripheral.length === 0}
-                  <div class="display-empty-note">No peripheral presets match this filter.</div>
-                {:else}
-                    {#each pairedFiltered.peripheral as preset (preset.id)}
-                      <button
-                        type="button"
-                        class="display-preset-card"
-                        aria-pressed={peripheralPresetId === preset.id}
-                        disabled={!isDisplayPresetAvailable(preset)}
-                        onclick={() => selectPreset(preset)}
-                      >
-                        <div class="display-preset-title-row">
-                          <span class="display-preset-title">{preset.label}</span>
-                          <div class="display-preset-badges">
-                            <span class="display-chip is-accent">{displayModeLabel(preset.mode)}</span>
-                            <span class="display-chip" class:is-warn={preset.flashWarning}>
-                              {formatFlashBytes(preset.estimatedFlashBytes)}{preset.flashWarning ? ' · High flash' : ''}
-                            </span>
-                            {#if !isDisplayPresetAvailable(preset)}
-                              <span class="display-chip is-warn">{preset.implemented === false ? 'Not implemented' : 'License pending'}</span>
-                            {/if}
-                            {#if preset.reflashRequired}
-                              <span class="display-chip is-warn">Reflash required</span>
-                            {/if}
-                          </div>
-                        </div>
-                        <span class="display-preset-meta">
-                          {preset.frameCount} {preset.frameCount === 1 ? 'frame' : 'frames'} · LVGL {preset.requiresLvgl} · <code>{preset.kconfigSymbol}</code>
-                        </span>
-                        <span class="display-preset-meta">{presetAttribution(preset)}</span>
-                      </button>
-                    {/each}
-                {/if}
-                </div>
-              </div>
-            </div>
-
-            <div class="display-preview-column">
-              <div class="display-stage-pair" aria-label="Paired display previews">
-                {#if previewedCentralStyle}
-                  {#key previewedCentralStyle.id}
-                    <CentralStatusPreview style={previewedCentralStyle} rotationDeg={visualPreviewRotation} {inverted} {playing} />
-                  {/key}
-                {:else}
-                  <SharpMipPreview
-                    role="central"
-                    preset={selectedCentral}
-                    orientation="portrait"
-                    inverted={Boolean(selectedCentral?.supportsInvert && inverted)}
-                    rotationDeg={visualPreviewRotation}
-                    firmwareRotationDeg={previewRotation}
-                    {hasRotationBaseline}
-                    durationMs={centralPreviewDurationMs}
-                    {playing}
-                    {reducedMotion}
-                  />
-                {/if}
-                <SharpMipPreview
-                  role="peripheral"
-                  preset={selectedPeripheral}
-                  orientation="portrait"
-                  inverted={Boolean(selectedPeripheral?.supportsInvert && inverted)}
-                  rotationDeg={visualPreviewRotation}
-                  firmwareRotationDeg={previewRotation}
-                  {hasRotationBaseline}
-                  durationMs={peripheralPreviewDurationMs}
-                  {playing}
-                />
-              </div>
-
-              {@render previewOptions()}
-            </div>
-          </div>
-          {/if}
-        {/if}
-      </div>
-
-      <div class="display-footer">
-        {#if stageBlocker || stageError || unstagedChanges || stagedResult}
-          <div class="display-stage-feedback">
-            {#if stageBlocker || stageError}
-              <p role="alert">{stageBlocker || stageError}</p>
-            {/if}
-            {#if unstagedChanges}
-              <p role="status">{selectedPair && !previewConfig
-                ? 'Your previous display configuration is still staged.'
-                : 'Unstaged changes. Stage again to update the display config.'}</p>
-            {:else if stagedResult}
-              <div role="status" aria-label="Display config staged">
-                <p>Display config staged ({stagedResult.lines.length} Kconfig entries). {stagedResult.notice}</p>
-              </div>
-            {/if}
-          </div>
-        {/if}
-        <div class="display-header-meta">
-          {#if stagedResult && !unstagedChanges}
-            <span class="display-chip is-ok">Staged</span>
+          {#if stageBlocker || stageError}<p role="alert">{stageBlocker || stageError}</p>{/if}
+          {#if unstagedChanges}
+            <p role="status">Unstaged changes. Stage again to update the display config.</p>
+          {:else if stagedResult}
+            <p role="status" aria-label="Display config staged">Display config staged for the next commit.</p>
           {/if}
           {#if copyFeedback && copyFeedback.snippet === confExport}
             {#if copyFeedback.error}
@@ -1145,27 +813,20 @@
               <p role="status">Copied .conf snippet.</p>
             {/if}
           {/if}
-        </div>
+        {/if}
         <div class="display-footer-actions">
-          {#if selectedPair && (wired || declared?.source === 'x_displays')}
-            <Button variant="outline" onclick={() => { previewOnBoard = true }}>Preview on keyboard</Button>
+          {#if wired || (match.eligible && declared?.source === 'x_displays')}
+            <Button onclick={() => { previewOnBoard = true }}>Preview on keyboard</Button>
           {/if}
-          {#if wired}
-            <Button disabled aria-describedby={panelId + '-wired'}>Export .conf</Button>
-            <Button disabled aria-describedby={panelId + '-wired'}>Copy .conf</Button>
-          {:else if confExport}
-            <Button variant="outline" onclick={exportConf}>Export .conf</Button>
-            <Button variant="outline" onclick={copyConf}>Copy .conf</Button>
+          {#if confExport}
+            <Button onclick={exportConf}>Export .conf</Button>
+            <Button onclick={copyConf}>Copy .conf</Button>
           {/if}
-          <Button variant="outline" onclick={cancelDialog}>Cancel</Button>
-          {#if stagedResult && !unstagedChanges}
-            <Button variant="outline" onclick={closeDialog}>Done</Button>
-          {/if}
-          <Button variant="accent" disabled={!canStage} aria-describedby={wired ? panelId + '-wired' : undefined} onclick={handleStage}>
-            Stage display config
-          </Button>
+          <Button onclick={cancelDialog}>Cancel</Button>
+          {#if stagedResult && !unstagedChanges}<Button onclick={closeDialog}>Done</Button>{/if}
+          {#if !wired}<Button variant="accent" disabled={!canStage} onclick={handleStage}>Stage display config</Button>{/if}
         </div>
-      </div>
+      </footer>
     </section>
   </Modal>
 {/if}

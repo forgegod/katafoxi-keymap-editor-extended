@@ -22,7 +22,8 @@ import { editor } from '../../editor.svelte.js'
 import * as simulator from '../../keebart-wasm-simulator'
 import KeyboardLayout from '../Keyboard/KeyboardLayout.svelte'
 import SharpMipPreview from './SharpMipPreview.svelte'
-import panelCss from './DisplayCombinationsPanel.css?raw'
+import { displayPlaying } from './paired-preview.svelte.js'
+import * as custom from '../../sharp-mip-simulator'
 import DisplayCombinationsPanel from './DisplayCombinationsPanel.svelte'
 
 vi.mock('../../download', async importOriginal => ({
@@ -199,15 +200,6 @@ function findButton(label: string): HTMLButtonElement {
   return found!
 }
 
-function clickTab(label: string) {
-  const tab = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
-    el => el.textContent?.trim() === label
-  )
-  expect(tab, `tab "${label}"`).toBeDefined()
-  tab!.click()
-  flushSync()
-}
-
 function clickPreset(title: string) {
   const card = [...document.querySelectorAll<HTMLButtonElement>('.display-preset-card')].find(
     el => el.querySelector('.display-preset-title')?.textContent?.trim() === title
@@ -225,6 +217,7 @@ describe('DisplayCombinationsPanel', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.mocked(downloadText).mockClear()
+    displayPlaying.set(true)
     stubMatchMedia(false)
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
     target = document.createElement('div')
@@ -264,12 +257,12 @@ describe('DisplayCombinationsPanel', () => {
   }
 
   function centralInput(label: string) {
-    return [...modalRoot.querySelectorAll<HTMLLabelElement>('.display-central-picker label')]
+    return [...modalRoot.querySelectorAll<HTMLLabelElement>('.display-central-picker label, .display-controls label')]
       .find(element => element.textContent?.trim().startsWith(label))!.querySelector('input')!
   }
 
   function centralDiff() {
-    return modalRoot.querySelector('.display-diff-pre')!.textContent ?? ''
+    return modalRoot.querySelector('.display-diff-pre')?.textContent ?? ''
   }
 
   function selectStyle(label: string) {
@@ -289,36 +282,25 @@ describe('DisplayCombinationsPanel', () => {
     })
   }
 
-  it('lists the audited statuses and keeps untouched Default out of the peripheral diff', () => {
+  it('opens one gallery and keeps untouched Default out of the peripheral diff', () => {
     openCentralPicker()
-    expect(centralStyleButton('Default').getAttribute('aria-pressed')).toBe('true')
-    expect(centralStyleButton('Default').disabled).toBe(false)
-    for (const [label, status] of [
-      ['Strata', 'Available'],
-      ['Gem', 'License pending'],
-      ['Battery', 'License pending'],
-      ['Elemental', 'License pending'],
-      ['Compact', 'Available']
-    ]) {
-      expect(centralStyleButton(label).disabled).toBe(status !== 'Available')
-      expect(centralStyleButton(label).textContent).toContain(status)
-      if (status !== 'Available') selectStyle(label)
+    const cards = modalRoot.querySelectorAll('.custom-card, .paired-theme button')
+    expect(cards).toHaveLength(11)
+    expect(cards[0].getAttribute('aria-pressed')).toBe('true')
+    expect(modalRoot.querySelector('[role=tab]')).toBeNull()
+    expect(modalRoot.querySelectorAll('.display-art button')).toHaveLength(4)
+    expect(modalRoot.querySelectorAll('.display-central-style')).toHaveLength(6)
+    expect(modalRoot.querySelector('.display-diff-box[open]')).toBeNull()
+    expect(modalRoot.querySelectorAll('.simulation canvas[data-frame=live]')).toHaveLength(2)
+    expect(centralDiff()).not.toContain('CONFIG_SHARP_MIP_CENTRAL_')
+    for (const style of ['Default', 'Compact', 'Strata', 'WPM Gauge', 'Battery Minimal', 'Bold Type']) {
+      selectStyle(style)
+      expect(centralStyleButton(style).getAttribute('aria-pressed')).toBe('true')
+      expect(modalRoot.querySelector('.simulator-info')?.textContent).toContain(style)
     }
-    for (const [label, status] of [
-      ['Modifiers', 'Available'],
-      ['HID locks', 'Available'],
-      ['Raw HID host telemetry', 'Available'],
-      ['RGB Control Overlay', 'Available']
-    ]) {
-      const input = centralInput(label)
-      expect(input.disabled).toBe(status !== 'Available')
-      expect(input.checked).toBe(false)
-      expect(input.closest('label')?.textContent).toContain(status)
-    }
+    selectStyle('Default')
     expect(modalRoot.textContent).toContain('docs/qmk-hid-host.md')
     expect(modalRoot.textContent).toContain('WPM tracking uses extra RAM')
-    expect(centralDiff()).not.toContain('CONFIG_SHARP_MIP_CENTRAL_')
-    selectStyle('Default')
     expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y')
     expect(centralDiff()).toContain('CONFIG_SHARP_MIP_DISPLAY_PRESET_')
   })
@@ -328,14 +310,14 @@ describe('DisplayCombinationsPanel', () => {
     openCentralPicker(catalog)
     const fieldset = modalRoot.querySelector('.display-central-addons')!
     const checkboxes = fieldset.querySelectorAll<HTMLInputElement>('.display-central-addon input[type="checkbox"]')
-    const addons = catalog.centralAddons!
+    const addons = catalog.centralAddons!.filter(addon => addon.id !== 'rgb_control_overlay')
     expect(checkboxes).toHaveLength(addons.length)
     for (const [index, addon] of addons.entries()) {
       const input = checkboxes[index]!
       const label = input.closest('label')!
       const ids = input.getAttribute('aria-describedby')!.split(/\s+/)
       expect(ids[0]).toBe(`display-addon-desc-${addon.id}`)
-      expect(ids).toHaveLength(addon.companionApp || addon.id === 'rgb_control_overlay' ? 2 : 1)
+      expect(ids).toHaveLength(addon.companionApp ? 2 : 1)
       expect(new Set(ids).size).toBe(ids.length)
       const paragraphs = [...fieldset.querySelectorAll('p.display-preset-meta')]
       let previous: Element = label
@@ -356,7 +338,6 @@ describe('DisplayCombinationsPanel', () => {
         expect(previous.textContent).toContain(addon.companionApp.docsPath)
       }
     }
-    expect(modalRoot.textContent).toContain('Compact reuses Modifiers and HID locks in its reserved slot.')
   })
 
   it('keeps the HID and USB telemetry note directly under the Add-ons legend', () => {
@@ -366,7 +347,7 @@ describe('DisplayCombinationsPanel', () => {
     expect(legend.textContent).toBe('Add-ons')
     expect(note.matches('p')).toBe(true)
     expect(note.textContent?.trim()).toBe(
-      'Modifiers, HID locks, and RGB Control Overlay work over standard USB/BLE HID — no PC software required. Only Raw HID host telemetry requires a USB connection and desktop companion app (BLE does not carry telemetry).'
+      'Modifiers and HID locks work over USB or BLE. Raw HID host telemetry requires USB and a desktop companion app.'
     )
     expect(note.closest('[hidden], [aria-hidden="true"]')).toBeNull()
     selectStyle('Compact')
@@ -391,7 +372,7 @@ describe('DisplayCombinationsPanel', () => {
     }
 
     function companionNotice() {
-      const ids = centralInput('Raw HID host telemetry').getAttribute('aria-describedby')!.split(/\s+/)
+      const ids = centralInput('Raw HID Telemetry').getAttribute('aria-describedby')!.split(/\s+/)
       expect(ids).toEqual(['display-addon-desc-raw_hid_telemetry', 'display-addon-companion-raw_hid_telemetry'])
       return document.getElementById(ids[1]!)!
     }
@@ -487,8 +468,7 @@ describe('DisplayCombinationsPanel', () => {
     expect(centralInput('Modifiers').hasAttribute('aria-describedby')).toBe(false)
     expect(centralInput('HID locks').hasAttribute('aria-describedby')).toBe(false)
     for (const [label, notice] of [
-      ['Raw HID host telemetry', 'Host telemetry requires qmk-hid-host.'],
-      ['RGB Control Overlay', 'CONFIG_ZMK_RGB_UNDERGLOW']
+      ['Raw HID Telemetry', 'Host telemetry requires qmk-hid-host.']
     ]) {
       const id = centralInput(label).getAttribute('aria-describedby')!
       expect(document.getElementById(id)?.textContent).toContain(notice)
@@ -500,22 +480,16 @@ describe('DisplayCombinationsPanel', () => {
     openCentralPicker()
     selectStyle('Strata')
     const overlay = centralInput('RGB Control Overlay')
-    const [, noteId] = overlay.getAttribute('aria-describedby')!.split(/\s+/)
-    const note = document.getElementById(noteId!)!
-    for (const text of [
-      'CONFIG_ZMK_RGB_UNDERGLOW', '&rgb_ug', 'effect-cycle (EFF/EFR)',
-      'hue, saturation, or brightness step', '(HUI/HUD/SAI/SAD/BRI/BRD) bindings',
-      'RGB_TOG', 'RGB_ON', 'RGB_OFF', 'RGB_SPI', 'RGB_SPD', 'RGB_COLOR_HSB',
-      'auto-off', 'combos', 'hold-taps', 'macros', 'ZMK Studio', 'configured timeout'
-    ]) expect(note.textContent).toContain(text)
-
-    const timeoutInput = () => modalRoot.querySelector('.display-central-addons input[type="number"]')
+    expect(modalRoot.querySelector('.display-central-picker')?.textContent).not.toContain('RGB')
+    expect(modalRoot.textContent).not.toContain('CONFIG_ZMK_RGB_UNDERGLOW')
+    const timeoutInput = () => modalRoot.querySelector('.display-controls input[type="number"]')
     const symbol = 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY'
     expect(timeoutInput()).toBeNull()
     expect(centralDiff()).not.toContain(symbol)
     overlay.click()
     flushSync()
-    const timeout = centralInput('Overlay timeout (ms)')
+    expect(modalRoot.textContent).toContain('CONFIG_ZMK_RGB_UNDERGLOW=y')
+    const timeout = centralInput('Timeout (ms)')
     expect(timeout).toBe(timeoutInput())
     expect(timeout.value).toBe('2000')
     expect(timeout.min).toBe('500')
@@ -523,6 +497,10 @@ describe('DisplayCombinationsPanel', () => {
     expect(centralDiff()).toContain(`+ ${symbol}=y`)
     expect(centralDiff()).toContain(`+ ${symbol}_TIMEOUT_MS=2000`)
 
+    timeout.value = '499'
+    timeout.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+    expect(findButton('Stage display config').disabled).toBe(true)
     timeout.value = '10000'
     timeout.dispatchEvent(new Event('input', { bubbles: true }))
     flushSync()
@@ -554,51 +532,71 @@ describe('DisplayCombinationsPanel', () => {
     expect(simulator.textContent).not.toContain('RGB ON · SOLID')
   })
 
-  it('applies the existing mounting baseline and widget polarity to the central SVG', () => {
-    openCentralPicker(getSharpMipDisplayCatalog(), { rotation_deg: 180 })
-    const screen = modalRoot.querySelector('.display-central-screen')!
-    expect(screen.closest('.mip-screen.display-central-surface')).not.toBeNull()
-    expect(screen.getAttribute('viewBox')).toBe('0 0 68 160')
-    expect(screen.querySelector('image')?.getAttribute('href')).toBe('/display-previews/central-default.svg')
-    expect(screen.querySelector('g')?.getAttribute('transform')).toBe('rotate(0 34 80)')
-    expect(screen.classList.contains('is-light')).toBe(true)
-    findButton('Rotate 180°').click()
-    findButton('Dark background').click()
-    flushSync()
-    expect(screen.querySelector('g')?.getAttribute('transform')).toBe('rotate(180 34 80)')
-    expect(screen.classList.contains('is-light')).toBe(false)
-    expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_ROTATE_180=n')
-    expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_WIDGET_INVERTED=y')
-    expect(centralDiff()).not.toContain('CONFIG_SHARP_MIP_CENTRAL_')
-  })
-
-  it('shows manual polarity instructions when only the central style supports inversion', () => {
+  it('shares playback, polarity, rotation and RGB while keeping the custom draft out of paired staging', () => {
+    const onStage = vi.fn()
     const catalog = getSharpMipDisplayCatalog()
     view = mount(DisplayCombinationsPanel, {
-      target,
-      props: {
-        catalog,
-        declared: makeDeclared({ width_px: catalog.capability.width_px, height_px: catalog.capability.height_px }),
-        source: 'github',
-        open: true
+      target, props: {
+        catalog, declared: makeDeclared({ width_px: 160, height_px: 68, rotation_deg: 180 }), open: true,
+        currentKconfigLines: ['CONFIG_ZMK_RGB_UNDERGLOW=y', 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY=y',
+          'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS=900'], onStage
       }
     })
     flushSync()
-    const notice = 'Apply central screen polarity changes directly in the firmware .conf file using'
-    expect(modalRoot.textContent).not.toContain(notice)
+    selectStyle('Compact')
+    centralInput('Modifiers').click()
+    clickPreset('Urchin Loop (12 frames)')
+    expect(modalRoot.querySelector('.custom-card')?.textContent).toContain('Left: Compact + Modifiers · Right: Urchin Loop')
+    findButton('Pause preview').click()
+    findButton('Dark background').click()
+    toggleRotation()
+    clickPreset('Famyliar')
+    expect(modalRoot.textContent).toContain('updated sharp_mip')
+    expect(modalRoot.textContent).not.toContain('CONFIG_ZMK_RGB_UNDERGLOW')
+    expect(modalRoot.querySelectorAll('.simulation [data-inverted=true][data-rotation="180"]')).toHaveLength(2)
+    findButton('Stage display config').click()
+    const staged = onStage.mock.calls[0][0]
+    expect(staged.lines.join(' ')).not.toMatch(/COMPACT|MODIFIERS|URCHIN/)
+    expect(staged.options).toMatchObject({ inverted: true, rotate180: false, rgbControlOverlay: true, rgbControlOverlayTimeoutMs: 900 })
+    clickPreset('Custom Split')
+    expect(findButton('Play preview')).toBeTruthy()
+    expect(centralInput('Modifiers').checked).toBe(true)
+    expect(centralInput('Timeout (ms)').value).toBe('900')
+    expect(centralDiff()).toContain('URCHIN_LOOP=y')
+  })
 
-    modalRoot.querySelector<HTMLButtonElement>('[data-role-none="peripheral"]')!.click()
-    flushSync()
-    const polarity = findButton('Dark background')
-    expect(polarity.disabled).toBe(false)
-    polarity.click()
-    findButton('Rotate 180°').click()
-    flushSync()
+  it.each(['CENTRAL_STYLE_GEM', 'CENTRAL_STYLE_BATTERY', 'CENTRAL_STYLE_ELEMENTAL', 'DISPLAY_PRESET_HAMMERBEAM_SLIDESHOW'])(
+    'requires explicit replacement of %s', symbol => {
+      const onStage = vi.fn()
+      view = mount(DisplayCombinationsPanel, {
+        target, props: {
+          catalog: getSharpMipDisplayCatalog(), declared: makeDeclared({ width_px: 160, height_px: 68 }), open: true,
+          currentKconfigLines: [`CONFIG_SHARP_MIP_${symbol}=y`], onStage
+        }
+      })
+      flushSync()
+      expect(modalRoot.textContent).toContain('Unsupported/unavailable display preset in current .conf')
+      expect(modalRoot.textContent).not.toMatch(/Export \.conf|Copy \.conf/)
+      expect(findButton('Stage display config').disabled).toBe(true)
+      clickPreset('Custom Split')
+      findButton('Stage display config').click()
+      expect(onStage.mock.calls[0][0].diffLines).toContainEqual({ kind: 'remove', text: `CONFIG_SHARP_MIP_${symbol}=y` })
+    }
+  )
 
-    expect(polarity.getAttribute('aria-pressed')).toBe('true')
+  it.each(['&sharp_mip_art_next', '&sharp_mip_central_style_next'])('blocks paired staging for %s', value => {
+    view = mount(DisplayCombinationsPanel, {
+      target, props: {
+        catalog: getSharpMipDisplayCatalog(), declared: makeDeclared({ width_px: 160, height_px: 68 }), open: true,
+        keymap: { layers: [[{ value, params: [] }]] }
+      }
+    })
+    flushSync()
+    clickPreset('Famyliar')
     expect(findButton('Stage display config').disabled).toBe(true)
-    expect(modalRoot.querySelector('.display-diff-header h3')?.textContent).toBe('Kconfig preview')
-    expect(modalRoot.textContent).toContain(`${notice} CONFIG_SHARP_MIP_WIDGET_INVERTED=y.`)
+    expect(modalRoot.querySelector('[role=alert]')?.textContent).toContain('Remove ' + value)
+    clickPreset('Custom Split')
+    expect(findButton('Stage display config').disabled).toBe(false)
   })
 
   it('emits compatible add-ons and active options from a synthetic available catalog', () => {
@@ -611,7 +609,7 @@ describe('DisplayCombinationsPanel', () => {
       openCentralPicker(catalog)
       selectStyle('Compact')
       expect(modalRoot.textContent).toContain('Compact reuses Modifiers and HID locks in its reserved slot.')
-      for (const label of ['Modifiers', 'HID locks', 'Raw HID host telemetry']) centralInput(label).click()
+      for (const label of ['Modifiers', 'HID locks', 'Raw HID Telemetry']) centralInput(label).click()
       flushSync()
       centralInput('Show host time').click()
       const layouts = centralInput('Host input layout names')
@@ -635,9 +633,7 @@ describe('DisplayCombinationsPanel', () => {
       )
 
       selectStyle('Strata')
-      expect(centralInput('Modifiers').disabled).toBe(true)
-      expect(centralInput('Modifiers').closest('label')?.textContent).toContain('Incompatible with Strata')
-      expect(centralInput('Raw HID host telemetry').checked).toBe(false)
+      expect(modalRoot.querySelector('.display-central-addons')).toBeNull()
       const baseLayerSecond = centralInput('Base layer second from bottom')
       expect(baseLayerSecond.checked).toBe(false)
       expect(centralDiff()).toContain('+ CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND=n')
@@ -683,18 +679,14 @@ describe('DisplayCombinationsPanel', () => {
     })
     flushSync()
 
-    modalRoot.querySelector<HTMLButtonElement>('[data-role-none="peripheral"]')!.click()
-    flushSync()
-    expect(findButton('Stage display config').disabled).toBe(true)
-
-    centralInput('Raw HID host telemetry').click()
+    centralInput('Raw HID Telemetry').click()
     flushSync()
     const layouts = centralInput('Host input layout names')
     layouts.value = 'EN,DE'
     layouts.dispatchEvent(new Event('input', { bubbles: true }))
     flushSync()
 
-    expect(modalRoot.querySelector('.display-diff-header h3')?.textContent).toBe('Staged Kconfig diff')
+    expect(modalRoot.querySelector('.display-diff-box summary')?.textContent).toContain('Review .conf changes')
     expect(modalRoot.textContent).not.toContain('Apply central style and add-on changes directly in the firmware .conf file.')
     expect(findButton('Stage display config').disabled).toBe(false)
     findButton('Stage display config').click()
@@ -703,7 +695,7 @@ describe('DisplayCombinationsPanel', () => {
     expect(onStage).toHaveBeenCalledTimes(1)
     const staged = onStage.mock.calls[0][0]
     expect(staged.centralPresetId).toBeNull()
-    expect(staged.peripheralPresetId).toBeNull()
+    expect(staged.peripheralPresetId).toBe('random_boot_balloon_mountain')
     expect(staged.centralStyle).toEqual({
       styleId: 'default',
       addonIds: ['raw_hid_telemetry'],
@@ -732,7 +724,7 @@ describe('DisplayCombinationsPanel', () => {
       }
     })
     flushSync()
-    expect(centralInput('Raw HID host telemetry').checked).toBe(true)
+    expect(centralInput('Raw HID Telemetry').checked).toBe(true)
     expect(centralInput('Host input layout names').value).toBe('EN,DE')
   })
 
@@ -749,33 +741,11 @@ describe('DisplayCombinationsPanel', () => {
       }
     })
     flushSync()
-    centralInput('Raw HID host telemetry').click()
+    centralInput('Raw HID Telemetry').click()
     flushSync()
     expect(findButton('Stage display config').disabled).toBe(true)
-    expect(modalRoot.querySelector('.display-diff-header h3')?.textContent).toBe('Kconfig preview')
-    expect(modalRoot.textContent).toContain('Apply central style and add-on changes directly in the firmware .conf file.')
+    expect(modalRoot.textContent).toContain('Preview only. Staging requires a GitHub keymap')
     expect(modalRoot.querySelector('a[href$="/fork"]')).toBeNull()
-  })
-
-  it('starts animated central SVGs paused with reduced motion and permits explicit playback', () => {
-    stubMatchMedia(true)
-    openCentralPicker(availableCentralCatalog())
-    selectStyle('Elemental')
-    const object = modalRoot.querySelector<HTMLObjectElement>('.display-central-screen object')!
-    expect(object.getAttribute('data')).toBe('/display-previews/central-elemental.svg')
-    const documentElement = { localName: 'svg', pauseAnimations: vi.fn(), unpauseAnimations: vi.fn() }
-    Object.defineProperty(object, 'contentDocument', { value: { documentElement } })
-    object.dispatchEvent(new Event('load'))
-    flushSync()
-    expect(documentElement.pauseAnimations).toHaveBeenCalled()
-    expect(documentElement.unpauseAnimations).not.toHaveBeenCalled()
-    findButton('Play preview').click()
-    flushSync()
-    expect(documentElement.unpauseAnimations).toHaveBeenCalledTimes(1)
-    documentElement.pauseAnimations.mockClear()
-    findButton('Pause preview').click()
-    flushSync()
-    expect(documentElement.pauseAnimations).toHaveBeenCalledTimes(1)
   })
 
   it('uses an outline launcher button and opens the modal dialog', async () => {
@@ -837,7 +807,7 @@ describe('DisplayCombinationsPanel', () => {
     flushSync()
     expect(modalRoot.textContent).toContain('This preview sandbox shows displays only in the dialog')
     expect(modalRoot.querySelector('a[href$="/fork"]')).toBeNull()
-    expect(modalRoot.querySelectorAll('.display-stage-pair .mip-preview')).toHaveLength(2)
+    expect(modalRoot.querySelectorAll('.simulator-preview .mip-preview')).toHaveLength(2)
     expect(findButton('Stage display config').disabled).toBe(true)
     findButton('Export .conf').click()
     findButton('Cancel').click()
@@ -855,6 +825,25 @@ describe('DisplayCombinationsPanel', () => {
     expect(modalRoot.querySelector('[aria-label="Display presets unavailable"]')).not.toBeNull()
     expect(modalRoot.textContent).not.toMatch(/preview sandbox|Export \.conf|Copy \.conf/)
     expect(findButton('Stage display config').disabled).toBe(true)
+  })
+
+  it('simulates a central-only layout without staging sample peripheral artwork', () => {
+    const onStage = vi.fn()
+    view = mount(DisplayCombinationsPanel, {
+      target, props: {
+        catalog: getSharpMipDisplayCatalog(), source: 'github', open: true, onStage,
+        declared: makeDeclared({ width_px: 160, height_px: 68, roles: ['central'] })
+      }
+    })
+    flushSync()
+    selectStyle('Compact')
+    expect(modalRoot.querySelectorAll('.simulation canvas[data-frame=live]')).toHaveLength(2)
+    expect(modalRoot.querySelector('.display-art')).toBeNull()
+    expect(centralDiff()).not.toContain('DISPLAY_PRESET')
+    findButton('Stage display config').click()
+    expect(onStage.mock.calls[0][0]).toMatchObject({
+      centralStyle: { styleId: 'compact' }, peripheralPresetId: null
+    })
   })
 
   it('uses the real declaration when Start has display metadata', () => {
@@ -947,11 +936,7 @@ describe('DisplayCombinationsPanel', () => {
       clickPreset('Famyliar')
       expect(modalRoot.querySelector('[aria-pressed=true]')?.textContent).toContain('Famyliar')
       expect(modalRoot.textContent).not.toMatch(/CONFIG_SHARP_MIP|Future wired|Mix & Match/)
-      for (const label of ['Export .conf', 'Copy .conf', 'Stage display config']) {
-        const button = findButton(label)
-        expect(button.disabled).toBe(true)
-        button.click()
-      }
+      expect(modalRoot.textContent).not.toMatch(/Export \.conf|Copy \.conf|Stage display config|Custom Split|RGB Control Overlay/)
       expect(downloadText).not.toHaveBeenCalled()
       expect(onStage).not.toHaveBeenCalled()
     } finally {
@@ -966,7 +951,7 @@ describe('DisplayCombinationsPanel', () => {
     const catalog = getSharpMipDisplayCatalog()
     const [first, second] = catalog.pairedPresets!
     openCentralPicker(catalog)
-    findButton('Paired Community Themes').click()
+    clickPreset('Keebart Horizon')
     flushSync()
     const toggle = findButton('Live simulator')
     expect(fetch).toHaveBeenCalledOnce()
@@ -998,10 +983,9 @@ describe('DisplayCombinationsPanel', () => {
     try {
       editor.draftKeymap = { layers: [[], []], layer_names: ['Alpha', 'Travel'] }
       openCentralPicker()
-      findButton('Paired Community Themes').click()
+      clickPreset('Keebart Horizon')
       flushSync()
-      const status = modalRoot.querySelector('.simulation [role=status]')!
-      await vi.waitFor(() => expect(modalRoot.querySelectorAll('canvas[data-frame=live]')).toHaveLength(2))
+      await vi.waitFor(() => expect(modalRoot.querySelectorAll('.simulation canvas[data-frame=live]')).toHaveLength(2))
       const select = modalRoot.querySelector<HTMLSelectElement>('.simulation select')!
       select.selectedIndex = 1
       // happy-dom 15 lacks the option :checked selector used by bind:value.
@@ -1020,7 +1004,7 @@ describe('DisplayCombinationsPanel', () => {
       modalRoot.querySelector('.simulation input[type=text]')!.dispatchEvent(enter)
       flushSync()
       expect(enter.defaultPrevented).toBe(true)
-      expect(status.isConnected).toBe(true)
+      const status = modalRoot.querySelector('.simulation [role=status]')!
       expect(status.textContent).toContain('Showing recorded frames')
       expect(modalRoot.querySelectorAll('.simulation canvas[data-frame="0"]')).toHaveLength(2)
       expect(load).toHaveBeenCalledOnce()
@@ -1044,7 +1028,7 @@ describe('DisplayCombinationsPanel', () => {
       }
     })
     flushSync()
-    findButton('Paired Community Themes').click()
+    clickPreset('Keebart Horizon')
     flushSync()
     const cards = modalRoot.querySelectorAll('.paired-theme')
     expect(cards[0].querySelector('button')?.getAttribute('aria-pressed')).toBe('true')
@@ -1060,7 +1044,7 @@ describe('DisplayCombinationsPanel', () => {
     pending.implemented = false
     uncleared.license.cleared = false
     openCentralPicker(catalog)
-    findButton('Paired Community Themes').click()
+    clickPreset('Keebart Horizon')
     flushSync()
     for (const [theme, reason] of [[pending, 'Firmware support'], [uncleared, 'License clearance']] as const) {
       clickPreset(theme.name)
@@ -1079,7 +1063,7 @@ describe('DisplayCombinationsPanel', () => {
     const writeText = vi.fn(() => pending)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
     openCentralPicker(catalog)
-    findButton('Paired Community Themes').click()
+    clickPreset('Keebart Horizon')
     flushSync()
     findButton('Copy .conf').click()
     expect(writeText).toHaveBeenCalledOnce()
@@ -1108,8 +1092,6 @@ describe('DisplayCombinationsPanel', () => {
     })
     flushSync()
     expect(centralDiff()).toContain('  CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y')
-    modalRoot.querySelector<HTMLButtonElement>('[data-role-none="peripheral"]')!.click()
-    flushSync()
     findButton('Dark background').click()
     findButton('Rotate 180°').click()
     flushSync()
@@ -1120,10 +1102,10 @@ describe('DisplayCombinationsPanel', () => {
     expect(snippet).toContain('CONFIG_SHARP_MIP_CENTRAL_MODIFIERS=y\n')
     expect(snippet).toContain('CONFIG_SHARP_MIP_WIDGET_INVERTED=y\n')
     expect(snippet).toContain('CONFIG_SHARP_MIP_ROTATE_180=y\n')
-    expect(snippet).not.toMatch(/# enabled|STRATA_BASE_LAYER|DISPLAY_PRESET/)
+    expect(snippet).not.toMatch(/# enabled|STRATA_BASE_LAYER/)
   })
 
-  it('skips unavailable initial presets and disables their cards for both roles', () => {
+  it('skips unavailable initial presets and hides their cards for both roles', () => {
     const catalog = makeCatalog()
     catalog.presets[0].implemented = false
     catalog.presets.find(p => p.id === 'boot-random')!.license.cleared = false
@@ -1136,204 +1118,32 @@ describe('DisplayCombinationsPanel', () => {
       }
     })
     flushSync()
-    const disabled = modalRoot.querySelectorAll('.display-preset-card:disabled')
-    expect(disabled).toHaveLength(2)
-    expect(disabled[0].textContent).toContain('Not implemented')
-    expect(disabled[1].textContent).toContain('License pending')
+    expect(modalRoot.querySelectorAll('.display-preset-card:disabled')).toHaveLength(0)
+    expect(modalRoot.querySelector('.display-art')?.textContent).not.toContain('Boot Random')
     findButton('Stage display config').click()
     expect(onStage.mock.calls[0][0].centralPresetId).toBeNull()
     expect(onStage.mock.calls[0][0].peripheralPresetId).not.toBe('boot-random')
   })
-
-  it('filters presets across all tabs and highlights flash warnings and provenance', async () => {
-    view = mount(DisplayCombinationsPanel, {
-      target,
-      props: { catalog: makeCatalog(), declared: makeDeclared(), open: true }
-    })
-    flushSync()
-    await tick()
-
-    const tabs = [...modalRoot.querySelectorAll('[role="tab"]')].map(el => el.textContent?.trim())
-    expect(tabs).toEqual(['All', 'Static', 'Random boot', 'Animated', 'Slideshow'])
-
-    expect(modalRoot.textContent).toContain('High flash')
-    expect(modalRoot.textContent).toContain('Ref: def5678')
-    expect(modalRoot.textContent).toContain('Source: example/widgets')
-    expect(modalRoot.textContent).toContain('Code: MIT')
-
-    const realCards = () => modalRoot.querySelectorAll('.display-preset-card:not([data-role-none])')
-    clickTab('Static')
-    expect(realCards()).toHaveLength(1)
-    expect(modalRoot.textContent).toContain('No peripheral presets match this filter.')
-
-    clickTab('Animated')
-    expect(realCards()).toHaveLength(2)
-    expect(modalRoot.textContent).toContain('Urchin Wave')
-    expect(modalRoot.textContent).toContain('Bongo Cat')
-
-    clickTab('Slideshow')
-    expect(realCards()).toHaveLength(1)
-    expect(modalRoot.textContent).toContain('Slideshow Loop')
-  })
-
-  function openBundledPreview(initialPeripheralPresetId: string) {
-    const catalog = getSharpMipDisplayCatalog()
-    view = mount(DisplayCombinationsPanel, {
-      target,
-      props: {
-        catalog,
-        declared: makeDeclared({ width_px: 160, height_px: 68 }),
-        open: true,
-        initialPeripheralPresetId
-      }
-    })
-    flushSync()
-    return modalRoot.querySelector<HTMLElement>('.mip-preview[data-role="peripheral"]')!
-  }
 
   function advance(ms: number) {
     vi.advanceTimersByTime(ms)
     flushSync()
   }
 
-  function expectFrame(preview: HTMLElement, id: string, count: number) {
-    expect(preview.dataset.previewSource).toBe('extracted')
-    expect(preview.dataset.frameCount).toBe(String(count))
-    const path = preview.querySelector('path')!
-    expect(path.getAttribute('data-frame-asset')).toBe(id)
-    expect(path.getAttribute('shape-rendering')).toBe('crispEdges')
-    expect(path.parentElement?.getAttribute('transform')).toBe('translate(0, 20)')
-    expect(path.getAttribute('d')).toBe(decodePreviewFramePath(getSharpMipPreviewFrame(id)!, 'portrait').path)
-  }
-
-  it('cycles boot art, switches to static pixels and applies polarity and rotation', () => {
-    const preview = openBundledPreview('random_boot_balloon_mountain')
-    const central = modalRoot.querySelector('.mip-preview[data-role="central"]')!
-    expect(central.querySelector('image')?.getAttribute('href')).toBe('/display-previews/central-default.svg')
-    expectFrame(preview, 'balloon', 2)
-    advance(600)
-    expectFrame(preview, 'mountain', 2)
-    advance(600)
-    expectFrame(preview, 'balloon', 2)
-
-    clickPreset('Mountain (Static)')
-    expectFrame(preview, 'mountain', 1)
-    findButton('Dark background').click()
+  it('limits Bongo Cat to Default, preserving compatible add-ons and clearing stale selections', () => {
+    openCentralPicker()
+    centralInput('Bongo Cat').click()
     flushSync()
-    expect(preview.dataset.inverted).toBe('true')
-    toggleRotation()
-    expect(preview.dataset.rotation).toBe('180')
-    expect(preview.querySelector('.is-rotated-180 path[data-frame-asset="mountain"]')).not.toBeNull()
-    clickPreset('Balloon (Static)')
-    advance(1200)
-    expectFrame(preview, 'balloon', 1)
-    expect(preview.dataset.playing).toBe('false')
-  })
-
-  it('plays all twelve Corro frames at 800 ms each, pauses and resumes', () => {
-    const preview = openBundledPreview('anim_urchin_loop')
-    expectFrame(preview, 'corro01', 12)
-    advance(799)
-    expectFrame(preview, 'corro01', 12)
-    advance(1)
-    expectFrame(preview, 'corro02', 12)
-
-    findButton('Pause preview').click()
+    centralInput('Modifiers').click()
     flushSync()
-    advance(1600)
-    expectFrame(preview, 'corro02', 12)
-    findButton('Play preview').click()
-    flushSync()
-    for (let i = 3; i <= 12; i++) {
-      advance(800)
-      expectFrame(preview, `corro${String(i).padStart(2, '0')}`, 12)
-    }
-    advance(800)
-    expectFrame(preview, 'corro01', 12)
-    const duration = modalRoot.querySelector<HTMLInputElement>('[aria-label="Total duration (ms)"]')!
-    duration.value = '1200'
-    duration.dispatchEvent(new Event('input', { bubbles: true }))
-    flushSync()
-    advance(100)
-    expectFrame(preview, 'corro02', 12)
-  })
-
-  it('starts paused for reduced motion and permits explicit playback', () => {
-    stubMatchMedia(true)
-    const preview = openBundledPreview('anim_urchin_loop')
-    expect(modalRoot.textContent).toContain('Reduced motion is active')
-    expect(preview.dataset.playing).toBe('false')
-    advance(2000)
-    expectFrame(preview, 'corro01', 12)
-    findButton('Play preview').click()
-    flushSync()
-    expect(preview.dataset.playing).toBe('true')
-    advance(800)
-    expectFrame(preview, 'corro02', 12)
-  })
-
-  it('selects and stages Bongo Cat, renders each central pose and honors reduced motion', () => {
-    const changeMotion = stubMatchMedia(true)
-    const onStage = vi.fn()
-    view = mount(DisplayCombinationsPanel, {
-      target,
-      props: {
-        catalog: getSharpMipDisplayCatalog(),
-        declared: makeDeclared({ width_px: 160, height_px: 68 }),
-        source: 'github', open: true, onStage
-      }
-    })
-    flushSync()
-    clickPreset('Bongo Cat (WPM Reactive)')
-    const hammerbeam = [...modalRoot.querySelectorAll<HTMLButtonElement>('.display-preset-card')]
-      .find(card => card.querySelector('.display-preset-title')?.textContent === 'Hammerbeam Slideshow (30 images)')
-    expect(hammerbeam?.disabled).toBe(true)
-
-    const preview = modalRoot.querySelector<HTMLElement>('.mip-preview[data-role="central"]')!
-    const bitmap = preview.querySelector('[data-frame-asset]')!
-    expect(preview.dataset.previewSource).toBe('extracted')
-    expect(preview.dataset.frameCount).toBe('4')
-    expect(preview.dataset.playing).toBe('false')
-    expect(bitmap.parentElement?.getAttribute('transform')).toBe('translate(0, 18)')
-    expect(preview.querySelectorAll('[data-bt-profile]')).toHaveLength(5)
-    expect(preview.querySelector('a')?.getAttribute('href')).toBe('/licenses/sharp-mip-artwork-LICENSE.txt')
-
-    const ariaLabel = preview.getAttribute('aria-label')
-    expect(ariaLabel).not.toContain('frame 1 of 4')
-
-    function expectPose(id: string, wpm: number) {
-      expect(bitmap.getAttribute('data-frame-asset')).toBe(id)
-      expect(bitmap.getAttribute('d')).toBe(decodePreviewFramePath(getSharpMipPreviewFrame(id)!, 'portrait').path)
-      expect(preview.querySelector('[data-wpm-readout]')?.textContent?.trim()).toBe(String(wpm))
-      expect(preview.getAttribute('aria-label')).toBe(ariaLabel)
-    }
-
-    advance(1500)
-    expectPose('bongo_cat_idle', 0)
-    findButton('Play preview').click()
-    flushSync()
-    for (const [id, wpm] of [
-      ['bongo_cat_left', 30], ['bongo_cat_right', 40], ['bongo_cat_fast', 60]
-    ] as const) {
-      advance(150)
-      expectPose(id, wpm)
-    }
-    findButton('Pause preview').click()
-    flushSync()
-    advance(1500)
-    expectPose('bongo_cat_fast', 0)
-    changeMotion(false)
-    flushSync()
-    changeMotion(true)
-    flushSync()
-    expectPose('bongo_cat_idle', 0)
-    expect(preview.dataset.playing).toBe('false')
-
-    findButton('Stage display config').click()
-    expect(onStage).toHaveBeenCalledWith(expect.objectContaining({
-      centralPresetId: 'central_bongo_cat',
-      lines: expect.arrayContaining(['CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y'])
-    }))
+    expect(centralDiff()).toContain('CENTRAL_BONGO_CAT=y')
+    expect(centralDiff()).toContain('CENTRAL_MODIFIERS=y')
+    selectStyle('Compact')
+    expect(modalRoot.querySelector('.display-central-picker')?.textContent).not.toContain('Bongo Cat')
+    expect(centralDiff()).not.toContain('BONGO_CAT=y')
+    selectStyle('Default')
+    expect(centralInput('Bongo Cat').checked).toBe(false)
+    expect(centralInput('Modifiers').checked).toBe(true)
   })
 
   it('keeps the compact Bongo Cat idle even when playback is enabled', () => {
@@ -1348,45 +1158,6 @@ describe('DisplayCombinationsPanel', () => {
     expect(bitmap.getAttribute('data-frame-asset')).toBe('bongo_cat_idle')
   })
 
-  it('blocks Bongo Cat selection and staging under Strata until runtime switching is enabled', () => {
-    const conf = writable<string[]>([])
-    const confLines = fromStore(conf)
-    const onStage = vi.fn()
-    view = mount(DisplayCombinationsPanel, {
-      target,
-      props: {
-        catalog: getSharpMipDisplayCatalog(),
-        declared: makeDeclared({ width_px: 160, height_px: 68 }),
-        get currentKconfigLines() { return confLines.current },
-        source: 'github', open: true, onStage
-      }
-    })
-    flushSync()
-    clickPreset('Bongo Cat (WPM Reactive)')
-    const stage = findButton('Stage display config')
-    expect(stage.disabled).toBe(false)
-
-    conf.set(['CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=y'])
-    flushSync()
-    const card = [...modalRoot.querySelectorAll<HTMLButtonElement>('.display-preset-card')]
-      .find(button => button.querySelector('.display-preset-title')?.textContent === 'Bongo Cat (WPM Reactive)')!
-    expect(card.disabled).toBe(true)
-    const note = document.getElementById(card.getAttribute('aria-describedby')!)
-    expect(note?.textContent).toContain(
-      'Strata is active. Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
-    )
-    expect(stage.disabled).toBe(true)
-    stage.click()
-    expect(onStage).not.toHaveBeenCalled()
-
-    conf.update(lines => [...lines, 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y'])
-    flushSync()
-    expect(card.disabled).toBe(false)
-    expect(stage.disabled).toBe(false)
-    stage.click()
-    expect(onStage).toHaveBeenCalledWith(expect.objectContaining({ centralPresetId: 'central_bongo_cat' }))
-  })
-
   it.each(['slideshow_hammerbeam', 'urchin-wave'])(
     'shows a static notice for %s without starting playback', id => {
       const catalog = id === 'urchin-wave' ? makeCatalog() : getSharpMipDisplayCatalog()
@@ -1394,7 +1165,7 @@ describe('DisplayCombinationsPanel', () => {
       const notice = id === 'urchin-wave'
         ? 'Preview unavailable'
         : 'Preview unavailable — artwork clearance pending'
-      // The panel disables blocked cards. Exercise the renderer directly.
+      // The panel hides blocked cards. Exercise the renderer directly.
       view = mount(SharpMipPreview, { target, props: { role: preset.role, preset, playing: true } })
       flushSync()
       const preview = target.querySelector<HTMLElement>('.mip-preview')!
@@ -1432,7 +1203,7 @@ describe('DisplayCombinationsPanel', () => {
 
   function expectRotation(firmware: 0 | 180, visual: 0 | 180, badge: number = firmware) {
     expect(findButton('Rotate 180°').getAttribute('aria-pressed')).toBe(String(firmware === 180))
-    expect(modalRoot.querySelector('.display-header .display-chip:last-child')?.textContent)
+    expect(modalRoot.querySelector('.display-header .display-chip:nth-of-type(2)')?.textContent)
       .toBe(`${badge}°`)
     const captions = {
       0: { 0: '0°', 180: '0° fw · Flipped' },
@@ -1549,7 +1320,7 @@ describe('DisplayCombinationsPanel', () => {
       props: { catalog, declared: makeDeclared(), open: true, currentKconfigLines, staged }
     })
     flushSync()
-    expect(modalRoot.querySelector('[data-role-none="central"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(centralDiff()).not.toContain('STATUS_STATIC=y')
     expect(modalRoot.textContent).not.toContain('Unstaged changes')
   })
 
@@ -1655,15 +1426,6 @@ describe('DisplayCombinationsPanel', () => {
     expect(rotationDiff()).toEqual([])
   })
 
-  it('highlights pressed preview controls, including on hover', () => {
-    const selector = ".display-controls .ui-btn[aria-pressed='true']:not(:disabled)"
-    const css = panelCss.replace(/\s+/g, ' ')
-    const rule = css.split(selector + ' {')[1]?.split('}')[0] ?? ''
-    expect(rule).toContain('border-color: var(--accent)')
-    expect(rule).toContain('background: color-mix')
-    expect(css).toContain(selector + ':hover')
-  })
-
   it('toggles polarity and 180-degree rotation live and stages deterministic Kconfig diff', async () => {
     const onStage = vi.fn<(staged: StagedDisplayConfig) => void>()
     const onClose = vi.fn()
@@ -1697,7 +1459,7 @@ describe('DisplayCombinationsPanel', () => {
     flushSync()
     expect(central.getAttribute('data-inverted')).toBe('true')
 
-    const diffText = modalRoot.querySelector('pre[aria-label="Staged Kconfig diff"]')?.textContent ?? ''
+    const diffText = modalRoot.querySelector('pre[aria-label="Kconfig diff"]')?.textContent ?? ''
     expect(diffText).toContain('- CONFIG_SHARP_MIP_PRESET_OLD=y')
     expect(diffText).toContain('+ CONFIG_SHARP_MIP_PRESET_STATUS_STATIC=y')
     expect(diffText).toContain('+ CONFIG_SHARP_MIP_PRESET_URCHIN_WAVE=y')
@@ -1833,6 +1595,7 @@ describe('KeyboardLayout optional displaySlots', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.useRealTimers()
     vi.unstubAllGlobals()
     if (view) unmount(view)
@@ -1932,7 +1695,7 @@ describe('KeyboardLayout optional displaySlots', () => {
     const preview = overlay?.querySelector('.mip-preview')
     expect(preview?.getAttribute('data-compact')).toBe('true')
     expect(preview?.getAttribute('data-rotation')).toBe('0')
-    expect(preview?.getAttribute('aria-label')).toContain(', 0 deg rotation')
+    expect(preview?.querySelector('[role=img]')?.getAttribute('aria-label')).toBe('Left display preview')
     expect(preview?.querySelector('.is-rotated-180')).toBeNull()
     expect(overlay?.getAttribute('data-declared-rotation')).toBe('180')
   })
@@ -1965,6 +1728,7 @@ describe('KeyboardLayout optional displaySlots', () => {
       removeEventListener: vi.fn()
     }))
     const catalog = getSharpMipDisplayCatalog()
+    const render = vi.spyOn(custom, 'renderCustomDisplayFrames')
     const urchin = catalog.presets.find(entry => entry.id === 'anim_urchin_loop')!
     const slots: DisplaySlot[] = [
       {
@@ -2010,20 +1774,12 @@ describe('KeyboardLayout optional displaySlots', () => {
 
     const central = target.querySelector<HTMLElement>('.display-slot-overlay[data-display-slot-role="central"] .mip-preview')!
     const peripheral = target.querySelector<HTMLElement>('.display-slot-overlay[data-display-slot-role="peripheral"] .mip-preview')!
-    expect(central.dataset.previewSource).toBe('idle')
-    expect(central.querySelector('[data-central-status="sharp_mip"]')).not.toBeNull()
-    expect(central.querySelector('[data-wpm-curve="true"]')).not.toBeNull()
-    expect(central.querySelectorAll('[data-bt-profile]')).toHaveLength(5)
-    expect(central.querySelector('[data-bt-profile="1"]')?.getAttribute('data-selected')).toBe('true')
-    expect(central.querySelector('[data-bt-profile="2"]')?.getAttribute('data-selected')).toBe('false')
-    expect(central.querySelector('[data-layer-label="true"]')?.textContent?.trim()).toBe('default')
-    expect(peripheral.dataset.previewSource).toBe('extracted')
-    expect(peripheral.dataset.playing).toBe('true')
-    expect(peripheral.querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro01')
-
+    expect(central.querySelector('canvas[data-side=left][data-frame=live]')).not.toBeNull()
+    expect(peripheral.querySelector('canvas[data-side=right][data-frame=live]')).not.toBeNull()
+    expect(render).toHaveBeenLastCalledWith(expect.objectContaining({ peripheralPreset: urchin.id }), expect.objectContaining({ nowMs: 0 }))
     vi.advanceTimersByTime(100)
     flushSync()
-    expect(peripheral.querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro02')
+    expect(render).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ nowMs: 100 }))
   })
 
   it('pauses the compact peripheral animation when prefers-reduced-motion is active', () => {
@@ -2034,6 +1790,7 @@ describe('KeyboardLayout optional displaySlots', () => {
       removeEventListener: vi.fn()
     }))
     const catalog = getSharpMipDisplayCatalog()
+    const render = vi.spyOn(custom, 'renderCustomDisplayFrames')
     const urchin = catalog.presets.find(entry => entry.id === 'anim_urchin_loop')!
     const slots: DisplaySlot[] = [
       {
@@ -2066,11 +1823,10 @@ describe('KeyboardLayout optional displaySlots', () => {
     flushSync()
 
     const peripheral = target.querySelector<HTMLElement>('.display-slot-overlay[data-display-slot-role="peripheral"] .mip-preview')!
-    expect(peripheral.dataset.playing).toBe('false')
-    expect(peripheral.querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro01')
-
+    expect(peripheral.querySelector('canvas[data-side=right]')).not.toBeNull()
+    render.mockClear()
     vi.advanceTimersByTime(1200)
     flushSync()
-    expect(peripheral.querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro01')
+    expect(render).not.toHaveBeenCalled()
   })
 })

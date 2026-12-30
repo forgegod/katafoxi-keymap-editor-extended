@@ -6,6 +6,7 @@
     KEEBART_PREVIEW_HEIGHT,
     KEEBART_PREVIEW_WIDTH
   } from '@keymap-editor/keymap-core'
+  import './SharpMipPreview.css'
   import { pairedElapsed } from './paired-preview.svelte.js'
 
   let { presetId, side, elapsedMs, frameBytes, liveFrame, inverted = false, rotate180 = false, compact = false }: {
@@ -41,7 +42,7 @@
   })
 </script>
 
-<span class="mip-preview" data-compact={compact}>
+<span class="mip-preview" data-compact={compact} data-inverted={inverted} data-rotation={rotate180 ? 180 : 0}>
   <span class="mip-bezel" aria-hidden={!compact && !liveFrame && !frameBytes} role="img" aria-label={side === 'left' ? 'Left display preview' : 'Right display preview'}>
     <canvas
       bind:this={canvas}

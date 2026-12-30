@@ -105,7 +105,8 @@
             {/if}
           {/each}
         </span>
-        <span>{theme.tagline}</span>
+        <span class="theme-tagline">{theme.tagline}</span>
+        <span class="theme-description">{oled ? theme.description : theme.description.split(/(?<=\.) (?:Nebula photo|Photo):/)[0]}</span>
         <span class="display-preset-meta">
           {oled ? 'Preview only' : available ? 'Available' : theme.implemented ? 'Preview only · License pending' : 'Preview only · Firmware support pending'}
         </span>
@@ -114,7 +115,7 @@
         <span class="display-chip">{animationLabels[theme.animationMode]}</span>
         <span class="display-chip">{theme.license.code}</span>
         {#if !oled && theme.displays.oled_64x128.supported}
-          <span class="display-chip">OLED 64×128 · Future wired support</span>
+          <span class="display-chip">OLED 64×128</span>
         {/if}
       </div>
       <div>

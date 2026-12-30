@@ -6,6 +6,7 @@ import {
   assignHostLanguageLayout,
   type ParsedKeymap
 } from '@keymap-editor/keymap-core'
+import * as simulator from './lib/sharp-mip-simulator'
 import { stageDisplayCombination } from './lib/display-combinations'
 import { loadClipboardBundle } from './lib/clipboard/load'
 import * as draftStorage from './lib/draft-storage'
@@ -791,7 +792,7 @@ describe('App chrome', () => {
     const draft = editor.draftKeymap
     const stage = () => {
       click(/Displays/)
-      expect(target.querySelector('.display-preset-card[aria-pressed=true]:not([data-role-none])')?.textContent).toContain('Mountain (Static)')
+      expect(target.querySelector('.display-art .display-preset-card[aria-pressed=true]')?.textContent).toContain('Mountain (Static)')
       click(/Balloon \(Static\)/)
       click(/Stage display config/)
       expect(editor.draftKeymap).toBe(draft)
@@ -822,7 +823,8 @@ describe('App chrome', () => {
   })
 
   it('animates the active and staged peripheral preset on the main board overlay', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const render = vi.spyOn(simulator, 'renderCustomDisplayFrames')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
       matches: false,
       addEventListener: vi.fn(),
@@ -857,20 +859,19 @@ describe('App chrome', () => {
       })
       const peripheral = () =>
         target.querySelector<HTMLElement>('.display-slot-overlay[data-display-slot-role="peripheral"] .mip-preview')!
-      expect(peripheral().dataset.previewSource).toBe('extracted')
-      expect(peripheral().dataset.playing).toBe('true')
-      expect(peripheral().querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro01')
-
+      expect(peripheral().querySelector('canvas[data-frame=live]')).not.toBeNull()
+      expect(render).toHaveBeenLastCalledWith(expect.objectContaining({ peripheralPreset: 'anim_urchin_loop' }), expect.objectContaining({ nowMs: 0 }))
       vi.advanceTimersByTime(100)
       flushSync()
-      expect(peripheral().querySelector('path')?.getAttribute('data-frame-asset')).toBe('corro02')
+      expect(render).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ nowMs: 100 }))
 
       click(/Displays/)
       click(/Balloon \(Static\)/)
       click(/Stage display config/)
-      expect(peripheral().dataset.playing).toBe('false')
-      expect(peripheral().querySelector('path')?.getAttribute('data-frame-asset')).toBe('balloon')
+      click(/^\s*Done\s*$/)
+      expect(render).toHaveBeenLastCalledWith(expect.objectContaining({ peripheralPreset: 'static_balloon' }), expect.anything())
     } finally {
+      render.mockRestore()
       vi.useRealTimers()
       vi.unstubAllGlobals()
     }

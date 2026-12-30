@@ -27,93 +27,95 @@ test.beforeEach(async ({ context, baseURL }) => {
   await context.route(url => url.origin !== origin, route => route.abort('blockedbyclient'))
 })
 
-for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
-  test(`Display gallery scrolls with persistent actions at ${viewport.width}×${viewport.height}`, async ({ page }) => {
-    await page.setViewportSize(viewport)
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    await skipCoachAndOpenEditor(page)
-    const launcher = page.getByRole('button', { name: 'Displays', exact: true })
-    await launcher.click()
-    const panel = page.getByRole('dialog', { name: 'Display combinations' })
-    const cancel = panel.getByRole('button', { name: 'Cancel', exact: true })
-    const stage = panel.getByRole('button', { name: 'Stage display config' })
-    await expect(cancel).toBeInViewport({ ratio: 1 })
-    await expect(stage).toBeInViewport({ ratio: 1 })
-    await expect(cancel).toBeEnabled()
+async function expandShared(panel: Locator) {
+  const options = panel.locator('.display-options')
+  if (!(await options.evaluate((node: HTMLDetailsElement) => node.open))) await options.locator('summary').click()
+}
 
-    const gallery = panel.locator('.display-gallery')
-    const fork = gallery.getByRole('link', { name: 'Fork zmkee/keebart-zmk-config ↗' })
-    await expect(fork).toHaveAttribute('href', 'https://github.com/zmkee/keebart-zmk-config/fork')
-    await expect(fork).toHaveAttribute('target', '_blank')
-    await expect(fork).toHaveAttribute('rel', 'noopener noreferrer')
-    await expect(gallery).toContainText(/GitHub Actions.*ZMKee GitHub App/)
-    await expect(fork).toBeInViewport({ ratio: 1 })
-    const target = await fork.boundingBox()
-    expect(target!.width).toBeGreaterThanOrEqual(24)
-    expect(target!.height).toBeGreaterThanOrEqual(24)
-    const footer = panel.locator('.display-footer')
-    await expect(footer).toBeInViewport({ ratio: 1 })
-    await expect(footer.getByRole('link')).toHaveCount(0)
-    await expect(stage).toBeDisabled()
-    for (const name of ['Export .conf', 'Copy .conf']) {
-      await expect(footer.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
-    }
-    const footerBox = await footer.boundingBox()
-    expect(await gallery.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
-    await expect(gallery).not.toHaveCSS('scrollbar-color', 'auto')
-    const styles = panel.getByRole('group', { name: 'Central status style' })
-    const selected = styles.getByRole('button', { pressed: true })
-    await expect(selected.getByText('✓ Selected', { exact: true })).toBeVisible()
-    await styles.getByRole('button', { name: 'Compact Available' }).click()
-    await expect(styles.getByRole('button', { name: 'Compact Available', pressed: true })
-      .getByText('✓ Selected', { exact: true })).toBeVisible()
+function pixels(canvas: Locator) {
+  return canvas.evaluate((node: HTMLCanvasElement) => node.toDataURL())
+}
 
-    const overlay = panel.getByRole('checkbox', { name: /^RGB Control Overlay/ })
-    await overlay.check()
-    const overlayNote = panel.getByText(/Hides after the configured timeout/)
-    await overlayNote.scrollIntoViewIfNeeded()
-    await expect(overlayNote).toBeInViewport({ ratio: 1 })
+for (const scheme of ['light', 'dark']) {
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
+    test(`Display gallery and actions at ${viewport.width}×${viewport.height} in ${scheme}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await page.addInitScript(value => localStorage.setItem('color-scheme-preference', value), scheme)
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await skipCoachAndOpenEditor(page)
+      const launcher = page.getByRole('button', { name: 'Displays', exact: true })
+      await launcher.press('Enter')
+      const panel = page.getByRole('dialog', { name: 'Display combinations' })
+      const screens = panel.locator('.simulation canvas[data-frame=live]')
+      await expect(screens).toHaveCount(2)
+      const custom = panel.getByRole('button', { name: 'Custom Split', pressed: true })
+      await expect(custom).toBeEnabled()
+      for (const node of [screens.first(), screens.last(), custom, panel.getByLabel('Live typing'),
+        panel.getByLabel('Active layer'), panel.getByText('More simulator inputs'), panel.getByText('Shared display options'),
+        panel.getByRole('button', { name: 'Play preview' })]) {
+        await expect(node).toBeInViewport({ ratio: 1 })
+      }
+      await expect(panel.locator('.display-diff-box')).toHaveJSProperty('open', false)
+      await expect(panel.locator('.display-options')).toHaveJSProperty('open', viewport.width >= 768)
+      await expect(panel.locator('.simulation details')).toHaveJSProperty('open', false)
+      await expect(panel.locator('.paired-theme')).toHaveCount(10)
+      await expect(panel.getByRole('tab')).toHaveCount(0)
+      const metrics = await panel.evaluate(root => ({
+        overflow: [...root.querySelectorAll('.display-workspace, .display-gallery, .display-preview-column, .display-footer, .display-combinations-panel')]
+          .filter(el => el.scrollWidth > el.clientWidth).map(el => el.className),
+        small: [...root.querySelectorAll('button, input, select, summary, a')].filter(el => {
+          const { width, height } = el.getBoundingClientRect()
+          return width && height && (width < 24 || height < 24)
+        }).map(el => el.outerHTML.slice(0, 100))
+      }))
+      expect(metrics).toEqual({ overflow: [], small: [] })
+      const contrast = await measureContrast(panel, [
+        '.custom-card strong', '.display-central-style', '.display-art button', '.simulation p', '.display-options summary'
+      ], [['.custom-card', 'border-top-color'], ['.simulation button:focus-visible', 'outline-color']])
+      expect(Math.min(...contrast.text)).toBeGreaterThanOrEqual(4.5)
+      expect(Math.min(...contrast.controls)).toBeGreaterThanOrEqual(3)
+      const cancel = panel.getByRole('button', { name: 'Cancel', exact: true })
+      const stage = panel.getByRole('button', { name: 'Stage display config' })
+      await expect(cancel).toBeInViewport({ ratio: 1 })
+      await expect(stage).toBeInViewport({ ratio: 1 })
+      await expect(cancel).toBeEnabled()
 
-    const caption = panel.locator('.mip-preview[data-role="peripheral"] .mip-caption-label')
-    await expect(caption).toHaveText('Balloon / Mountain (Random boot)')
-    await caption.scrollIntoViewIfNeeded()
-    await expect(caption).toBeInViewport({ ratio: 1 })
-    await expect(caption).toHaveCSS('white-space', 'normal')
-    await expect(caption).toHaveCSS('text-overflow', 'clip')
-    expect(await caption.evaluate(el => {
-      const range = document.createRange()
-      range.selectNodeContents(el)
-      const box = el.getBoundingClientRect()
-      const lines = [...range.getClientRects()]
-      return lines.length > 1 && lines.every(line => line.left >= box.left && line.right <= box.right)
-    })).toBe(true)
-    expect(await gallery.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
-    await expect(fork).not.toBeInViewport()
-    expect(await footer.boundingBox()).toEqual(footerBox)
-
-    await panel.getByRole('button', { name: /^Bongo Cat \(WPM Reactive\)/ }).click()
-    await expect(panel.getByRole('button', { name: /^Hammerbeam Slideshow/ })).toBeDisabled()
-    const central = panel.locator('.mip-preview[data-role="central"]')
-    const cat = central.locator('path[data-frame-asset]')
-    await expect(central).toHaveAttribute('data-frame-count', '4')
-    await expect(central).toHaveAttribute('data-playing', 'false')
-    await expect(cat).toHaveAttribute('data-frame-asset', 'bongo_cat_idle')
-    await expect(central.getByRole('link', { name: 'MIT notice' })).toBeVisible()
-    await panel.getByRole('button', { name: 'Play preview' }).click()
-    await expect(cat).toHaveAttribute('data-frame-asset', /bongo_cat_(left|right|fast)/)
-    await panel.getByRole('button', { name: 'Pause preview' }).click()
-    await expect(central).toHaveAttribute('data-playing', 'false')
-    const conf = await clickAndDownload(page, panel.getByRole('button', { name: 'Export .conf' }))
-    expect(await readFile(await conf.path(), 'utf8')).toContain('CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\n')
-    expect(await gallery.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-
-    await expect(cancel).toBeInViewport({ ratio: 1 })
-    await expect(stage).toBeInViewport({ ratio: 1 })
-    if (viewport.width === 360) await cancel.click()
-    else await cancel.press('Enter')
-    await expect(panel).toBeHidden()
-    await expect(launcher).toBeFocused()
-  })
+      const gallery = panel.locator('.display-gallery')
+      const fork = gallery.getByRole('link', { name: 'Fork zmkee/keebart-zmk-config ↗' })
+      await expect(fork).toHaveAttribute('href', 'https://github.com/zmkee/keebart-zmk-config/fork')
+      await expect(fork).toHaveAttribute('target', '_blank')
+      await expect(fork).toHaveAttribute('rel', 'noopener noreferrer')
+      await expect(gallery).toContainText(/GitHub Actions.*ZMKee GitHub App/)
+      await fork.scrollIntoViewIfNeeded()
+      await expect(fork).toBeInViewport({ ratio: 1 })
+      const target = await fork.boundingBox()
+      expect(target!.width).toBeGreaterThanOrEqual(24)
+      expect(target!.height).toBeGreaterThanOrEqual(24)
+      const footer = panel.locator('.display-footer')
+      await expect(footer).toBeInViewport({ ratio: 1 })
+      await expect(footer.getByRole('link')).toHaveCount(0)
+      await expect(stage).toBeDisabled()
+      for (const name of ['Export .conf', 'Copy .conf']) {
+        await expect(footer.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+      }
+      const scroll = viewport.width >= 960 ? gallery : panel.locator('.display-workspace')
+      expect(await scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+      await custom.press('Enter')
+      await expect(custom).toHaveAttribute('aria-expanded', 'false')
+      await custom.press('Space')
+      await expect(custom).toHaveAttribute('aria-expanded', 'true')
+      await panel.getByRole('checkbox', { name: 'Bongo Cat' }).check()
+      await expect(panel.getByText(/Hammerbeam Slideshow/)).toHaveCount(0)
+      const conf = await clickAndDownload(page, panel.getByRole('button', { name: 'Export .conf' }))
+      expect(await readFile(await conf.path(), 'utf8')).toContain('CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\n')
+      await expect(cancel).toBeInViewport({ ratio: 1 })
+      await expect(stage).toBeInViewport({ ratio: 1 })
+      if (viewport.width === 360) await cancel.click()
+      else await cancel.press('Enter')
+      await expect(panel).toBeHidden()
+      await expect(launcher).toBeFocused()
+    })
+  }
 }
 
 test('Piantor Pro BT fits two Sharp MiP screens between all 42 keys', async ({ page }) => {
@@ -150,14 +152,20 @@ for (const [board, scheme, count] of [['Corne', 'light', 42], ['Sofle', 'dark', 
     const panel = page.getByRole('dialog', { name: 'Display combinations' })
     await expect(panel.getByText('OLED 64×128 · Wired preview')).toBeVisible()
     await expect(panel.locator('a[href$="/fork"]')).toHaveCount(0)
-    await expect(panel.getByText(/QMK.*ZMK Sharp MiP Kconfig/)).toBeVisible()
+    await expect(panel.getByText(/QMK.*preview only/)).toBeVisible()
     await expect(panel.getByRole('article')).toHaveCount(5)
+    await expect(panel.getByText(/Custom Split|RGB Control Overlay/)).toHaveCount(0)
+    for (const theme of pairedThemes.filter(theme => theme.displays.oled_64x128.supported)) {
+      const card = panel.getByRole('article', { name: theme.name, exact: true })
+      await expect(card).toContainText(theme.description)
+      await expect(card).toContainText(theme.tagline)
+    }
     const theme = panel.getByRole('button', { name: /Famyliar/ })
     await theme.press('Space')
     await expect(theme).toHaveAttribute('aria-pressed', 'true')
     await expect(panel.locator('.display-diff-pre')).toHaveCount(0)
     for (const name of ['Copy .conf', 'Export .conf', 'Stage display config']) {
-      await expect(panel.getByRole('button', { name })).toBeDisabled()
+      await expect(panel.getByRole('button', { name })).toHaveCount(0)
     }
     await panel.getByRole('button', { name: 'Preview on keyboard' }).click()
     await expect(panel).toBeHidden()
@@ -201,15 +209,13 @@ test('Start previews and exports Sharp MiP settings without putting displays on 
   await expect(overlays).toHaveCount(0)
   await expect(panel.getByRole('button', { name: 'Stage display config' })).toBeDisabled()
 
-  await panel.getByRole('button', { name: /Compact Available/ }).click()
+  await panel.getByRole('button', { name: 'Compact' }).click()
   await panel.getByRole('button', { name: /Urchin Loop/ }).click()
   await panel.getByRole('button', { name: 'Dark background' }).click()
   await panel.getByRole('button', { name: 'Rotate 180°' }).click()
   await panel.getByRole('textbox', { name: 'Total duration (ms)' }).fill('4800')
-  await expect(panel.getByRole('img', { name: 'Central status preview, Compact, dark background' })).toBeVisible()
-  const peripheral = panel.locator('.mip-preview[data-role="peripheral"]')
-  await expect(peripheral.locator('path')).toHaveAttribute('data-frame-asset', 'corro01')
-  await expect(peripheral).toHaveAttribute('data-firmware-rotation', '180')
+  await expect(panel.locator('.simulation canvas[data-frame=live]')).toHaveCount(2)
+  await expect(panel.locator('.simulation .mip-preview[data-inverted=true][data-rotation="180"]')).toHaveCount(2)
 
   const download = await clickAndDownload(page, panel.getByRole('button', { name: 'Export .conf' }))
   expect(download.suggestedFilename()).toBe('corne.display.conf')
@@ -268,40 +274,61 @@ test('A 180° mount stays upright until firmware compensation is disabled', asyn
   await loadDisplay(page, 180)
   const overlay = page.locator('.display-slot-overlay')
   await expect(overlay).toHaveAttribute('data-declared-rotation', '180')
-  await expect(overlay.locator('.mip-screen-inner')).toHaveCSS('transform', 'none')
+  const board = overlay.locator('canvas')
+  const upright = await pixels(board)
   await page.getByRole('button', { name: 'Displays' }).click()
   const panel = page.getByRole('dialog', { name: 'Display combinations' })
-  const preview = panel.locator('.mip-preview[data-role="peripheral"]')
-  const screen = preview.locator('.mip-screen-inner')
-  await expect(preview).toHaveAttribute('data-firmware-rotation', '180')
-  await expect(screen).toHaveCSS('transform', 'none')
+  const preview = panel.locator('.simulation canvas[data-side=right]')
+  expect(await pixels(preview)).toBe(upright)
   await panel.getByRole('button', { name: 'Rotate 180°' }).click()
-  await expect(preview).toHaveAttribute('data-firmware-rotation', '0')
-  await expect(screen).toHaveCSS('transform', 'matrix(-1, 0, 0, -1, 0, 0)')
+  expect(await pixels(preview)).not.toBe(upright)
+  expect(await pixels(preview)).toBe(await pixels(board))
 })
 
-test('Clipboard display previews paint extracted pixels and honor reduced motion', async ({ page }) => {
-  await loadDisplay(page, 0)
+test('Custom Split paints all styles and artwork on the keyboard and respects playback', async ({ page }) => {
+  await loadDisplay(page, 0, true)
   await page.getByRole('button', { name: 'Displays', exact: true }).click()
   const panel = page.getByRole('dialog', { name: 'Display combinations' })
-  const preview = panel.locator('.mip-preview[data-role="peripheral"]')
-  const path = preview.locator('path')
-  await expect(path).toHaveAttribute('data-frame-asset', 'balloon')
-  await expect(preview.getByRole('link', { name: 'MIT notice' })).toHaveAttribute('href', '/licenses/sharp-mip-artwork-LICENSE.txt')
-  await expect(path).toBeVisible()
-  await expect(preview.locator('svg')).toHaveCSS('width', '68px')
-  await expect(preview.locator('svg')).toHaveCSS('height', '160px')
-  const ink = await path.evaluate(node => getComputedStyle(node).fill)
+  const left = panel.locator('.simulation canvas[data-side=left]')
+  const right = panel.locator('.simulation canvas[data-side=right]')
+  const board = page.locator('.keyboard-canvas .display-slot-overlay canvas')
+  const initial = await pixels(left)
+  const styles = new Set<string>()
+  for (const style of ['Strata', 'Compact', 'WPM Gauge', 'Battery Minimal', 'Bold Type', 'Default']) {
+    await panel.getByRole('button', { name: style, exact: true }).click()
+    styles.add(await pixels(left))
+    expect(await pixels(board.first())).toEqual(await pixels(left))
+  }
+  expect(styles.size).toBe(6)
+  await panel.getByLabel('Bongo Cat').check()
+  expect(await pixels(left)).not.toBe(initial)
+  await panel.getByLabel('Modifiers', { exact: true }).check()
+  await panel.getByLabel('HID locks', { exact: true }).check()
+  await panel.getByLabel('Raw HID Telemetry').check()
   await panel.getByRole('button', { name: 'Dark background' }).click()
-  await expect(preview.locator('.mip-screen')).toHaveCSS('background-color', ink)
   await panel.getByRole('button', { name: 'Rotate 180°' }).click()
-  await expect(preview.locator('.mip-screen-inner')).toHaveCSS('transform', 'matrix(-1, 0, 0, -1, 0, 0)')
-  await panel.getByRole('button', { name: /Urchin Loop/ }).click()
-  await expect(preview).toHaveAttribute('data-playing', 'false')
-  await expect(path).toHaveAttribute('data-frame-asset', 'corro01')
+  const art = new Set<string>()
+  for (const name of ['Mountain (Static)', 'Balloon (Static)', 'Balloon / Mountain (Random boot)', 'Urchin Loop (12 frames)']) {
+    await panel.getByRole('button', { name, exact: true }).click()
+    art.add(await pixels(right))
+    expect(await pixels(board.last())).toEqual(await pixels(right))
+  }
+  expect(art.size).toBe(3)
+  await panel.getByLabel('Total duration (ms)').fill('1200')
+  const paused = await pixels(right)
+  await page.waitForTimeout(250)
+  expect(await pixels(right)).toBe(paused)
   await panel.getByRole('button', { name: 'Play preview' }).click()
-  await expect(preview).toHaveAttribute('data-playing', 'true')
-  await expect(path).toHaveAttribute('data-frame-asset', /^corro(0[2-9]|1[0-2])$/)
+  await expect.poll(() => pixels(right)).not.toBe(paused)
+  await panel.getByRole('button', { name: 'Pause preview' }).click()
+  const central = await pixels(left)
+  await panel.getByRole('button', { name: 'Preview on keyboard' }).click()
+  await expect(panel).toBeHidden()
+  expect(await pixels(board.first())).toBe(central)
+  await page.getByRole('button', { name: 'Return to themes' }).click()
+  await expect(panel.getByLabel('Bongo Cat')).toBeChecked()
+  await panel.getByRole('button', { name: 'Cancel' }).click()
+  expect(await pixels(board.first())).toBe(initial)
 })
 
 function measureContrast(panel: Locator, text: string[], controls: string[][]) {
@@ -351,12 +378,13 @@ for (const scheme of ['light', 'dark']) {
     if (scheme === 'dark') await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.getByRole('button', { name: 'Displays', exact: true }).click()
     const panel = page.getByRole('dialog', { name: 'Display combinations' })
-    await panel.getByRole('button', { name: /Compact Available/ }).click()
+    await panel.getByRole('button', { name: 'Compact' }).click()
+    await expandShared(panel)
     const rgb = panel.getByRole('checkbox', { name: /^RGB Control Overlay/ })
     await rgb.check()
     await panel.getByRole('button', { name: /Urchin Loop/ }).click()
     await panel.getByRole('textbox', { name: 'Total duration (ms)' }).fill('4800')
-    const paired = panel.getByRole('button', { name: 'Paired Community Themes' })
+    const paired = panel.getByRole('button', { name: /Keebart Horizon/ })
     const origin = new URL(page.url()).origin
     const external: string[] = []
     page.on('request', request => {
@@ -368,7 +396,7 @@ for (const scheme of ['light', 'dark']) {
     const themes = panel.getByRole('group', { name: 'Keebart themes' })
     await expect(themes.getByRole('article')).toHaveCount(pairedThemes.length)
     await expect(themes.locator('canvas[width="68"][height="160"]')).toHaveCount(2 * pairedThemes.length)
-    await expect(themes.getByText(/OLED 64×128 · Future wired support/))
+    await expect(themes.getByText(/OLED 64×128/))
       .toHaveCount(pairedThemes.filter(theme => theme.displays.oled_64x128.supported).length)
     await expect(themes.getByRole('link')).toHaveCount(pairedThemes.length)
     await expect(themes.locator('button div')).toHaveCount(0)
@@ -391,9 +419,9 @@ for (const scheme of ['light', 'dark']) {
     const contrast = await measureContrast(panel, [
       '.paired-theme .display-preset-title', '.paired-theme .display-preset-meta', '.paired-theme .display-chip',
       '.firmware-starter a', '.firmware-starter p', '.paired-theme a', '.paired-theme summary',
-      '.display-mode button', '.display-diff-box .display-reflash-notice', '.display-diff-line.is-add'
+      '.theme-tagline', '.display-diff-box summary', '.display-diff-line.is-add'
     ], [
-      ['.display-mode button:focus-visible', 'outline-color'],
+      ['.paired-theme button:focus-visible', 'outline-color'],
       ['.paired-theme button[aria-pressed=false]', 'border-top-color'], ['.display-controls button', 'border-top-color']
     ])
     expect(Math.min(...contrast.text)).toBeGreaterThanOrEqual(4.5)
@@ -417,9 +445,9 @@ for (const scheme of ['light', 'dark']) {
     await panel.getByRole('button', { name: 'Play preview', exact: true }).click()
     await expect(themes.locator('canvas[data-preset="frog_pond"]').first()).toHaveAttribute('data-frame', /^[1-5]$/)
     expect(external).toEqual([])
-    await panel.getByRole('button', { name: 'Mix & Match' }).click()
+    await panel.getByRole('button', { name: 'Custom Split' }).click()
     await expect(rgb).toBeChecked()
-    await expect(panel.getByRole('button', { name: /Compact Available/ })).toHaveAttribute('aria-pressed', 'true')
+    await expect(panel.getByRole('button', { name: 'Compact' })).toHaveAttribute('aria-pressed', 'true')
     await expect(panel.getByRole('button', { name: /Urchin Loop/ })).toHaveAttribute('aria-pressed', 'true')
     await expect(panel.getByRole('textbox', { name: 'Total duration (ms)' })).toHaveValue('4800')
   })
@@ -429,9 +457,8 @@ test('Both paired screens stay synchronized with the keyboard while paused, inve
   await loadDisplay(page, 0, true)
   await page.getByRole('button', { name: 'Displays', exact: true }).click()
   const panel = page.getByRole('dialog', { name: 'Display combinations' })
-  await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
   await panel.getByRole('button', { name: 'Frog Pond' }).click()
-  const screens = page.locator('canvas[data-preset="frog_pond"]')
+  const screens = page.locator('.display-slot-overlay canvas[data-preset=frog_pond], .paired-themes canvas[data-preset=frog_pond]')
   await expect(screens).toHaveCount(4)
   const pixels = () => screens.evaluateAll(nodes => nodes.map(node => {
     const canvas = node as HTMLCanvasElement
@@ -462,7 +489,7 @@ test('Both paired screens stay synchronized with the keyboard while paused, inve
   await page.getByRole('button', { name: 'Return to themes' }).click()
   expect(await frames()).toEqual(paused)
   await panel.getByRole('button', { name: 'Cancel' }).click()
-  await expect(page.locator('.display-slot-overlay canvas')).toHaveCount(0)
+  await expect(page.locator('.display-slot-overlay canvas[data-frame=live]')).toHaveCount(2)
 })
 
 async function openPairedGithub(page: Page, driver = 'sharp_mip') {
@@ -509,6 +536,25 @@ async function openPairedGithub(page: Page, driver = 'sharp_mip') {
   return { github, launcher, panel, stage }
 }
 
+test('Display options and review reflow at the CSS viewport of 200% desktop zoom', async ({ page }) => {
+  const { panel, stage } = await openPairedGithub(page)
+  await page.setViewportSize({ width: 640, height: 360 })
+  await expect(panel.locator('.display-options')).toHaveJSProperty('open', false)
+  await expandShared(panel)
+  await panel.getByLabel('RGB Control Overlay').check()
+  await panel.getByRole('button', { name: /Worldwave Crab Nebula/ }).click()
+  await panel.locator('.display-diff-box summary').click()
+  await expect(panel.locator('.display-diff-pre')).toContainText('CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY=y')
+  await panel.locator('.display-diff-box summary').click()
+  await stage.click()
+  for (const name of ['Export .conf', 'Copy .conf', 'Cancel', 'Done', 'Stage display config']) {
+    await expect(panel.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+  }
+  expect(await panel.locator('.display-workspace, .display-footer').evaluateAll(nodes =>
+    nodes.every(el => el.scrollWidth <= el.clientWidth))).toBe(true)
+  await panel.getByRole('button', { name: 'Cancel' }).click()
+})
+
 test('GitHub OLED declarations cannot stage Sharp MiP configuration', async ({ page }) => {
   const { panel, stage } = await openPairedGithub(page, 'oled_64x128')
   await expect(panel.getByText(/Unsupported display driver "oled_64x128"/)).toBeVisible()
@@ -521,7 +567,6 @@ test('GitHub OLED declarations cannot stage Sharp MiP configuration', async ({ p
 test('Pausing a staged theme keeps the same keyboard pixels after closing and reopening', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   const { launcher, panel, stage } = await openPairedGithub(page)
-  await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
   await panel.getByRole('button', { name: 'Famyliar' }).click()
   const screens = page.locator('.display-slot-overlay canvas[data-preset="famyliar"]')
   await expect(screens).toHaveCount(2)
@@ -545,8 +590,48 @@ test('Pausing a staged theme keeps the same keyboard pixels after closing and re
   await expect(screens.first()).not.toHaveAttribute('data-frame', paused[0].frame!)
 })
 
+test('Shared RGB survives selection and a paired GitHub commit without custom symbols', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const { github, launcher, panel, stage } = await openPairedGithub(page)
+  const rgb = panel.getByRole('checkbox', { name: 'RGB Control Overlay' })
+  const timeout = panel.getByRole('spinbutton', { name: 'Timeout (ms)' })
+  await expect(timeout).toHaveCount(0)
+  await rgb.check()
+  await expect(panel.getByText('CONFIG_ZMK_RGB_UNDERGLOW=y')).toBeVisible()
+  await timeout.fill('900')
+  const testOverlay = panel.getByRole('button', { name: 'Test RGB overlay' })
+  await testOverlay.click()
+  await expect(panel.getByText(/RGB ON/)).toBeVisible()
+  const paired = panel.getByRole('button', { name: /Famyliar/ })
+  await paired.click()
+  await expect(panel.getByText(/updated .*shield/)).toBeVisible()
+  await expect(timeout).toHaveValue('900')
+  await testOverlay.click()
+  await expect(panel.getByText(/RGB ON/)).toBeVisible()
+  await expect(panel.getByText(/RGB ON/)).toHaveCount(0)
+  await panel.getByRole('button', { name: 'Custom Split' }).click()
+  await expect(rgb).toBeChecked()
+  await expect(timeout).toHaveValue('900')
+  await paired.click()
+  await stage.click()
+  await panel.getByRole('button', { name: 'Done' }).click()
+  await page.getByRole('button', { name: 'Commit', exact: true }).click()
+  await expect.poll(() => github.commits.length).toBe(1)
+  expect((github.commits[0] as { displayConfig: unknown }).displayConfig).toEqual({
+    confPath: 'config/display.conf', pairedPresetId: 'famyliar', inverted: false, rotate180: false,
+    rgbControlOverlay: true, rgbControlOverlayTimeoutMs: 900
+  })
+  await expect(launcher).toHaveAccessibleName('Displays')
+  await launcher.click()
+  await expect(paired).toHaveAttribute('aria-pressed', 'true')
+  await expect(timeout).toHaveValue('900')
+  await rgb.uncheck()
+  await expect(timeout).toHaveCount(0)
+  await expect(panel.locator('.display-diff-pre')).toContainText('CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY=n')
+})
+
 for (const theme of availableThemes) {
-  test(`${theme.name} exports and commits through GitHub, then restores Mix & Match`, async ({ page, context }) => {
+  test(`${theme.name} exports and commits through GitHub, then restores Custom Split`, async ({ page, context }) => {
     const pairLines = [
       'CONFIG_SHARP_MIP_KEEBART_PRESET=y',
       `${theme.kconfigSymbol}=y`,
@@ -557,10 +642,14 @@ for (const theme of availableThemes) {
     const { github, launcher, panel, stage } = await openPairedGithub(page)
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
     await panel.getByRole('button', { name: /Urchin Loop/ }).click()
-    await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
     const card = panel.getByRole('article', { name: theme.name, exact: true }).getByRole('button')
     await card.click()
     await expect(stage).toBeEnabled()
+    await expect(card.locator('.theme-tagline')).toHaveText(theme.tagline)
+    await expect(panel.locator('.simulator-info p').last()).toHaveText(theme.description)
+    for (const text of [card.locator('.theme-tagline'), panel.locator('.simulator-info p').last()]) {
+      expect(await text.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
+    }
     await expect(page.locator(`.display-slot-overlay canvas[data-preset="${theme.id}"]`)).toHaveCount(2)
     await panel.getByRole('button', { name: 'Dark background' }).click()
     await panel.getByRole('button', { name: 'Rotate 180°' }).click()
@@ -570,6 +659,7 @@ for (const theme of availableThemes) {
     const gaps = await pressed.evaluateAll(buttons => buttons.map(button => getComputedStyle(button).columnGap))
     expect(gaps[0]).toBe(gaps[1])
     expect(parseFloat(gaps[0])).toBeGreaterThan(0)
+    await panel.locator('.display-diff-box summary').click()
     const diff = panel.locator('.display-diff-pre')
     await expect(diff).toContainText('- CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y')
     for (const line of pairLines) await expect(diff).toContainText('+ ' + line)
@@ -588,9 +678,9 @@ for (const theme of availableThemes) {
     await panel.getByRole('button', { name: 'Done' }).click()
     await launcher.click()
     await expect(card).toHaveAttribute('aria-pressed', 'true')
-    await panel.getByRole('button', { name: 'Mix & Match' }).click()
+    await panel.getByRole('button', { name: 'Custom Split' }).click()
     await expect(panel.getByRole('button', { name: /Urchin Loop/, pressed: true })).toBeVisible()
-    await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
+    await card.click()
     await panel.getByRole('button', { name: 'Done' }).click()
     const commit = page.getByRole('button', { name: 'Commit', exact: true })
     await commit.click()
@@ -602,14 +692,14 @@ for (const theme of availableThemes) {
     await expect(launcher).toHaveAccessibleName('Displays')
     await launcher.click()
     await expect(card).toHaveAttribute('aria-pressed', 'true')
-    await panel.getByRole('button', { name: 'Mix & Match' }).click()
-    await panel.getByRole('button', { name: /Compact Available/ }).click()
+    await panel.getByRole('button', { name: 'Custom Split' }).click()
+    await panel.getByRole('button', { name: 'Compact' }).click()
     await expect(diff).toContainText('- CONFIG_SHARP_MIP_KEEBART_PRESET=y')
     await expect(diff).toContainText(`- ${theme.kconfigSymbol}=y`)
     await stage.click()
     await panel.getByRole('button', { name: 'Done' }).click()
     await launcher.click()
-    await expect(panel.getByRole('button', { name: 'Mix & Match', pressed: true })).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'Custom Split', pressed: true })).toBeVisible()
     await panel.getByRole('button', { name: 'Done' }).click()
     await commit.click()
     await expect.poll(() => github.commits.length).toBe(2)
@@ -618,10 +708,10 @@ for (const theme of availableThemes) {
       inverted: true, rotate180: true
     })
     await expect(launcher).toHaveAccessibleName('Displays')
-    await expect(page.locator('.display-slot-overlay canvas')).toHaveCount(0)
+    await expect(page.locator('.display-slot-overlay canvas[data-frame=live]')).toHaveCount(2)
     await launcher.click()
-    await expect(panel.getByRole('button', { name: 'Mix & Match', pressed: true })).toBeVisible()
-    await expect(panel.getByRole('button', { name: /Compact Available/, pressed: true })).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'Custom Split', pressed: true })).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'Compact', pressed: true })).toBeVisible()
     await expect(diff).not.toContainText('KEEBART_PRESET')
   })
 }
@@ -636,15 +726,12 @@ for (const scheme of ['light', 'dark']) {
     })
     const { panel } = await openPairedGithub(page)
     await page.setViewportSize(scheme === 'light' ? { width: 360, height: 640 } : { width: 1280, height: 720 })
-    await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
     await panel.getByRole('button', { name: /Horizon/ }).click()
     const toggle = panel.getByRole('button', { name: 'Live simulator' })
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(requests).toEqual([])
-    await toggle.press('Enter')
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
     const simulator = panel.getByRole('region', { name: 'Display simulator' })
     await expect(simulator.locator('canvas[data-frame=live]')).toHaveCount(2)
+    await toggle.scrollIntoViewIfNeeded()
     await expect(simulator.locator('canvas').first()).toBeInViewport({ ratio: 1 })
     await expect(panel.locator('.paired-themes canvas[data-frame=live]')).toHaveCount(0)
     const pixels = (side = 'left') => simulator.locator(`canvas[data-side=${side}]`)
@@ -659,6 +746,7 @@ for (const scheme of ['light', 'dark']) {
     await simulator.getByLabel('Active layer').selectOption({ label: 'Travel' })
     const layer = await pixels()
     expect(layer).not.toEqual(typed)
+    await simulator.getByText('More simulator inputs').click()
     await simulator.getByRole('checkbox', { name: 'Shift' }).press('Space')
     expect(await pixels()).not.toEqual(layer)
     const right = await pixels('right')
@@ -672,7 +760,7 @@ for (const scheme of ['light', 'dark']) {
       const offset = parseFloat(style.outlineOffset)
       const box = node.getBoundingClientRect()
       const panel = node.closest('.display-combinations-panel')!
-      const toolbar = panel.querySelector('.display-controls')!.getBoundingClientRect()
+      const toolbar = panel.querySelector('.display-header')!.getBoundingClientRect()
       const footer = panel.querySelector('.display-footer')!.getBoundingClientRect()
       return {
         visible: style.outlineStyle === 'solid' && width >= 2 && offset >= 2,
@@ -694,7 +782,7 @@ for (const scheme of ['light', 'dark']) {
     for (const name of ['Export .conf', 'Copy .conf', 'Cancel', 'Stage display config']) {
       await expect(panel.locator('.display-footer').getByRole('button', { name })).toBeInViewport({ ratio: 1 })
     }
-    await toggle.press('Tab')
+    await panel.getByRole('button', { name: 'Play preview' }).press('Tab')
     await expect(typing).toBeFocused()
     const contrast = await measureContrast(panel, [
       '.simulation button', '.simulation p', '.simulation label', '.simulation select', '.simulation legend'
@@ -732,10 +820,8 @@ for (const strict of [false, true]) {
     await loadDisplay(page, 0, true)
     await page.getByRole('button', { name: 'Displays', exact: true }).click()
     const panel = page.getByRole('dialog', { name: 'Display combinations' })
-    await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
-    await panel.getByRole('button', { name: 'Frog Pond' }).click()
     const response = page.waitForResponse('**/frog_pond.wasm')
-    await panel.getByRole('button', { name: 'Live simulator' }).click()
+    await panel.getByRole('button', { name: 'Frog Pond' }).click()
     expect((await response).status()).toBe(strict ? 200 : 503)
     const simulator = panel.getByRole('region', { name: 'Display simulator' })
     await expect(simulator.getByRole('status')).toContainText('Showing recorded frames')
@@ -743,6 +829,12 @@ for (const strict of [false, true]) {
     const recorded = panel.locator('.paired-themes canvas[data-preset=frog_pond]')
     const pixels = (screens: Locator) => screens.evaluateAll(nodes => nodes.map(node =>
       (node as HTMLCanvasElement).toDataURL()))
+    expect(await pixels(simulator.locator('canvas'))).toEqual(await pixels(recorded))
+    await panel.getByLabel('RGB Control Overlay').check()
+    await panel.getByLabel('Timeout (ms)').fill('500')
+    await simulator.getByRole('button', { name: 'Test RGB overlay' }).click()
+    await expect(simulator.locator('canvas[data-side=left]')).toHaveAttribute('data-frame', 'live')
+    await expect(simulator.locator('canvas[data-frame="0"]')).toHaveCount(2)
     expect(await pixels(simulator.locator('canvas'))).toEqual(await pixels(recorded))
     await panel.getByRole('button', { name: 'Play preview' }).click()
     await expect(simulator.locator('canvas').first()).toHaveAttribute('data-frame', /^[1-5]$/)

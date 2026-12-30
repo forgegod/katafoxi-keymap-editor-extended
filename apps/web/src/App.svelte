@@ -440,6 +440,7 @@
                         currentKconfigLines={editor.displayConfLines}
                         staged={editor.stagedDisplayConfig}
                         stageBlocker={editor.firmwareEditBlocker()}
+                        keymap={editor.draftKeymap}
                         previewOnly={editor.source !== 'github' || !editor.displayConfig?.confPath}
                         saving={editor.saving}
                         onStage={staged => editor.stageDisplayConfig(staged)}

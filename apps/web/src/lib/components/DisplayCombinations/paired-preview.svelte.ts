@@ -1,16 +1,69 @@
 import { derived, writable } from 'svelte/store'
-import type { ActiveDisplayPreviews } from '../../display-combinations'
+import { getSharpMipDisplayCatalog, isDisplayPresetAvailable, SHARP_MIP_BONGO_CAT_PRESET_ID } from '@keymap-editor/keymap-core'
+import {
+  readDisplayKconfigState, seedCentralStyleSelection, type ActiveDisplayPreviews,
+  type CentralStyleSelection, type DisplayCatalog, type StagedDisplayConfig
+} from '../../display-combinations'
+import { initialState, startSimulatorClock } from '../../keebart-wasm-simulator'
+import { renderCustomDisplayFrames, type CustomSimulatorConfig } from '../../sharp-mip-simulator'
 
-type Pair = NonNullable<ActiveDisplayPreviews['paired']>
+export type DisplaySelection =
+  | { kind: 'paired'; presetId: string }
+  | ({ kind: 'custom' } & CustomSimulatorConfig)
 
-// The modal and keyboard are siblings. Undefined restores the staged or loaded
-// preview on close, while null explicitly previews a return to Mix & Match.
-export const livePair = writable<Pair | null | undefined>(undefined)
+export type DisplayPreview = DisplaySelection & { inverted?: boolean; rotate180?: boolean }
+
+// The picker and keyboard are siblings. Closing restores the editor's effective selection.
+export const liveDisplayPreview = writable<DisplayPreview | undefined>(undefined)
+
+export function customSelection(
+  catalog: DisplayCatalog, selection: CentralStyleSelection, centralPreset: string | null,
+  peripheralPreset: string, durationMs?: number
+) {
+  const style = catalog.centralStyles?.find(entry => entry.id === selection.styleId)
+  const options = [
+    ...(style?.options ?? []),
+    ...(catalog.centralAddons ?? []).filter(addon => selection.addonIds.includes(addon.id))
+      .flatMap(addon => addon.subOptions)
+  ]
+  return {
+    kind: 'custom' as const, centralStyle: selection.styleId,
+    centralAddons: selection.addonIds.filter(id => id !== 'rgb_control_overlay'),
+    centralOptions: Object.fromEntries(options.map(o => [o.id, selection.optionValues[o.kconfigSymbol] ?? o.default])),
+    bongoCat: centralPreset === SHARP_MIP_BONGO_CAT_PRESET_ID, peripheralPreset, durationMs
+  }
+}
+
+export function configuredPreview(
+  active: ActiveDisplayPreviews | null, lines: readonly string[], staged?: StagedDisplayConfig | null
+): DisplayPreview | undefined {
+  if (!active) return
+  if (active.paired) return {
+    kind: 'paired', presetId: active.paired.pairedPresetId,
+    inverted: active.paired.inverted, rotate180: active.paired.rotate180
+  }
+  const catalog = getSharpMipDisplayCatalog()
+  const effective = staged ? [...lines, ...staged.lines] : lines
+  const state = readDisplayKconfigState(catalog, effective)
+  const style = seedCentralStyleSelection(catalog, state.active, effective, staged?.centralStyle)
+  const artwork = active.peripheralPreset ?? catalog.presets.find(p => p.role === 'peripheral' && isDisplayPresetAvailable(p))
+  if (!artwork) return
+  return {
+    ...customSelection(catalog, style, active.centralPreset?.id ?? null, artwork.id, active.durationMs),
+    inverted: state.invertedVal, rotate180: state.rotateVal
+  }
+}
+
+export function customFrames(config: CustomSimulatorConfig, layers: readonly string[], nowMs = 0) {
+  return renderCustomDisplayFrames({ ...config, layers }, {
+    ...initialState(), layerName: layers[0] ?? 'Base', nowMs
+  })
+}
 
 // Playback belongs to the preview session, independently of the open picker.
 // A new reduced-motion request pauses playback until the user explicitly plays.
 let wasReduced = false
-export const pairedPlaying = writable(true, set => {
+export const displayPlaying = writable(true, set => {
   if (typeof window === 'undefined' || !window.matchMedia) return
   const media = window.matchMedia('(prefers-reduced-motion: reduce)')
   const onChange = ({ matches }: MediaQueryList | MediaQueryListEvent) => {
@@ -26,12 +79,10 @@ export const pairedPlaying = writable(true, set => {
 // All mounted canvases share one timer. Retain the frame when the last
 // subscriber leaves, without keeping a timer running for hidden previews.
 let elapsed = 0
-export const pairedElapsed = derived(pairedPlaying, (playing, set) => {
+export const pairedElapsed = derived(displayPlaying, (playing, set) => {
   if (!playing) return
-  const start = performance.now() - elapsed
-  const timer = setInterval(() => {
-    elapsed = performance.now() - start
+  return startSimulatorClock('balanced', false, delta => {
+    elapsed += delta
     set(elapsed)
-  }, 200)
-  return () => clearInterval(timer)
+  })
 }, 0)

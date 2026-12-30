@@ -216,11 +216,7 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
           ? painted(el, border, !style.backgroundClip.startsWith('border-box')) : fill
         checkUI(Math.max(contrast(fill, outside), contrast(edge, outside)), `Field boundary ${describe(el)}`)
       }
-      if (el.matches('.display-tab[aria-selected="true"]')) {
-        checkUI(contrast(painted(el, transparent), painted(el, transparent, true)), `Selected tab ${describe(el)}`)
-      }
-
-      if (el.matches('.os-characters button, .key-editor-modes button, .chrome-draft .restore-draft, .chrome-draft .discard-changes')) {
+      if (el.matches('.display-combinations-panel button[aria-pressed], .os-characters button, .key-editor-modes button, .chrome-draft .restore-draft, .chrome-draft .discard-changes')) {
         const edge = color(style.borderTopColor)
         checkUI(contrast(painted(el, edge), painted(el, transparent, true)), 'Control edge ' + describe(el))
         if (!el.getAttribute('aria-label') && !el.textContent?.trim()) violations.aria.add(describe(el))
@@ -465,7 +461,7 @@ async function checkConditionalPreview(page: Page, layer: Locator, dock: Locator
 }
 
 async function expectPinnedFooter(panel: Locator, feedback: Locator) {
-  const gallery = panel.locator('.display-gallery')
+  const gallery = panel.locator((panel.page().viewportSize()?.width ?? 960) >= 960 ? '.display-gallery' : '.display-workspace')
   const footer = panel.locator('.display-footer')
   const cancel = footer.getByRole('button', { name: 'Cancel', exact: true })
   const stage = footer.getByRole('button', { name: 'Stage display config' })
@@ -750,19 +746,20 @@ for (const theme of ['light', 'dark'] as const) {
       const footer = panel.locator('.display-footer')
       const stage = footer.getByRole('button', { name: 'Stage display config' })
       await expect(stage).toBeEnabled()
+      if (viewport.width < 768) await panel.getByText('Shared display options').click()
       const overlay = panel.getByRole('checkbox', { name: /^RGB Control Overlay/ })
       await overlay.check()
       await expect(overlay).toBeChecked()
-      await expect(overlay).toHaveAccessibleDescription(/Hides after the configured timeout/)
+      await expect(overlay).toHaveAccessibleDescription(/RGB underglow effect/)
       await focusWithKeyboard(page, footer.getByRole('button', { name: 'Cancel', exact: true }))
       await audit(panel, 'Display combinations', info)
       await noPageOverflow(page, 'Display combinations')
-      await panel.locator('.display-gallery').evaluate(el => { el.scrollTop = 0 })
+      await panel.locator('.display-gallery, .display-workspace, .display-preview-column').evaluateAll(nodes => nodes.forEach(el => { el.scrollTop = 0 }))
       await capture(page, directory, '06-display-combinations')
-      const mip = panel.locator('.mip-preview[data-role="peripheral"]')
-      await expect(mip).toHaveAttribute('data-playing', 'false')
-      await mip.locator('.mip-screen').scrollIntoViewIfNeeded()
-      await expect(mip.locator('.mip-screen')).toBeInViewport({ ratio: 1 })
+      const mip = panel.locator('.simulation canvas[data-side=right]')
+      await expect(panel.getByRole('button', { name: 'Play preview' })).toBeVisible()
+      await mip.scrollIntoViewIfNeeded()
+      await expect(mip).toBeInViewport({ ratio: 1 })
       await capture(page, directory, '06a-display-mip-preview')
 
       // The public staging action delegates to a synchronous editor callback.
