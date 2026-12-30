@@ -89,6 +89,37 @@ export interface DisplayPreset {
   license: DisplayPresetLicense
 }
 
+export type PairedPresetAnimationMode = 'events' | 'balanced' | 'always'
+
+export interface PairedPresetDisplays {
+  sharp_mip_68x160: { supported: true; boards: string[]; activeTarget: true; entry: string }
+  oled_64x128: {
+    supported: boolean
+    boards: string[]
+    activeTarget: false
+    entry: string | null
+    sourceFork?: string
+    pinnedRef?: string
+  }
+}
+
+export interface PairedDisplayPreset {
+  id: string
+  name: string
+  tagline: string
+  description: string
+  author: { name: string; github: string }
+  sourceFork: string
+  pinnedRef: string
+  kconfigEnableSymbol: string
+  kconfigSymbol: string
+  animationMode: PairedPresetAnimationMode
+  boards: string[]
+  displays: PairedPresetDisplays
+  license: DisplayPresetLicense & { attributions: string[] }
+  implemented: boolean
+}
+
 export interface DisplayCatalogKconfig {
   presetPrefix?: string
   invertedSymbol?: string
@@ -170,6 +201,7 @@ export interface DisplayCatalog {
   capability: DisplayCapability
   kconfig: DisplayCatalogKconfig
   presets: DisplayPreset[]
+  pairedPresets?: PairedDisplayPreset[]
   centralStyles?: CentralStyle[]
   centralAddons?: CentralAddon[]
 }
@@ -189,6 +221,8 @@ export interface EmitDisplayPresetKconfigOptions {
 
 export interface DisplayConfigPatch extends EmitDisplayPresetKconfigOptions {
   confPath: string
+  /** One paired theme replaces both independent display selections. */
+  pairedPresetId?: string
   presetId?: string
   /** Optional central preset when presetId selects the peripheral role. */
   centralPresetId?: string
@@ -200,6 +234,11 @@ export interface DisplayConfigPatch extends EmitDisplayPresetKconfigOptions {
   centralStyleOptions?: Record<string, CentralOptionValue>
   /** Optional central add-on sub-option overrides keyed by option.id. */
   centralAddonOptions?: Record<string, CentralOptionValue>
+}
+
+export function getManagedPairedDisplayKconfigSymbols(catalog: DisplayCatalog): string[] {
+  const symbols = getPairedDisplayPresets(catalog).flatMap(preset => [preset.kconfigEnableSymbol, preset.kconfigSymbol])
+  return [...new Set(symbols)].sort(codeUnitSort)
 }
 
 export function getManagedCentralDisplayKconfigSymbols(catalog: DisplayCatalog): string[] {
@@ -215,10 +254,32 @@ export function getManagedCentralDisplayKconfigSymbols(catalog: DisplayCatalog):
   return [...symbols].sort(codeUnitSort)
 }
 
+function independentDisplaySymbols(catalog: DisplayCatalog): string[] {
+  return [
+    ...getManagedCentralDisplayKconfigSymbols(catalog),
+    ...catalog.presets.map(preset => preset.kconfigSymbol),
+    catalog.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL,
+    SHARP_MIP_CENTRAL_RUNTIME_SWITCH
+  ]
+}
+
 let sharpMipCatalog: DisplayCatalog | undefined
 
 export function getSharpMipDisplayCatalog(): DisplayCatalog {
   return sharpMipCatalog ??= validateDisplayCatalog(sharpMipPresets)
+}
+
+export function getPairedDisplayPresets(catalog = getSharpMipDisplayCatalog()): PairedDisplayPreset[] {
+  return catalog.pairedPresets ?? []
+}
+
+export function findPairedDisplayPreset(catalog: DisplayCatalog, id: string): PairedDisplayPreset | null {
+  return getPairedDisplayPresets(catalog).find(preset => preset.id === id) ?? null
+}
+
+export function isPairedDisplayPresetAvailable(preset: PairedDisplayPreset): boolean {
+  return preset.implemented === true && preset.license.cleared === true &&
+    preset.displays.sharp_mip_68x160.supported && preset.displays.sharp_mip_68x160.activeTarget
 }
 
 export function isDisplayPresetAvailable(preset: DisplayPreset): boolean {
@@ -235,34 +296,33 @@ const SHARP_MIP_CENTRAL_RUNTIME_SWITCH = 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITC
 export const BONGO_CAT_STYLE_REQUIREMENT =
   `Bongo Cat requires the Default central style or ${SHARP_MIP_CENTRAL_RUNTIME_SWITCH}=y.`
 
-function readEnabledBoolKconfigSymbols(conf: string | readonly string[]): Set<string> {
+function readBoolKconfigSymbols(conf: string | readonly string[]): Map<string, boolean> {
   const lines = typeof conf === 'string' ? conf.split(/\r\n?|\n/) : conf
-  const enabled = new Set<string>()
+  const values = new Map<string, boolean>()
   for (const line of lines) {
     const assignment = /^\s*(CONFIG_[A-Z0-9_]+)\s*=\s*([yn])\s*(?:#.*)?$/.exec(line)
     if (assignment) {
       const [, symbol, value] = assignment
-      if (value === 'y') enabled.add(symbol)
-      else enabled.delete(symbol)
+      values.set(symbol, value === 'y')
     } else {
       const unset = /^\s*#\s*(CONFIG_[A-Z0-9_]+)\s+is not set\s*$/.exec(line)
-      if (unset) enabled.delete(unset[1])
+      if (unset) values.set(unset[1], false)
     }
   }
-  return enabled
+  return values
 }
 
 export function isKconfigSymbolEnabled(conf: string | readonly string[], symbol: string): boolean {
-  return readEnabledBoolKconfigSymbols(conf).has(symbol)
+  return readBoolKconfigSymbols(conf).get(symbol) === true
 }
 
 export function findIncompatibleCentralStyleForBongoCat(
   catalog: DisplayCatalog,
   conf: string | readonly string[]
 ): CentralStyle | null {
-  const enabled = readEnabledBoolKconfigSymbols(conf)
-  if (enabled.has(SHARP_MIP_CENTRAL_RUNTIME_SWITCH)) return null
-  return catalog.centralStyles?.find(style => style.id !== 'default' && enabled.has(style.kconfigSymbol)) ?? null
+  const enabled = readBoolKconfigSymbols(conf)
+  if (enabled.get(SHARP_MIP_CENTRAL_RUNTIME_SWITCH)) return null
+  return catalog.centralStyles?.find(style => style.id !== 'default' && enabled.get(style.kconfigSymbol)) ?? null
 }
 
 export function isCentralAddonAvailable(addon: CentralAddon): boolean {
@@ -492,6 +552,82 @@ function readCentralEntries<T extends { id: string }>(
     seen.add(entry.id)
     return entry
   })
+}
+
+const PAIRED_ENABLE_SYMBOL = 'CONFIG_SHARP_MIP_KEEBART_PRESET'
+
+function readPairedSource({ sourceFork, pinnedRef }: Record<string, unknown>, path: string) {
+  requireCentral(typeof sourceFork === 'string' && /^[\w-]+\/[\w.-]+$/.test(sourceFork), `${path}.sourceFork`, 'must be owner/repository')
+  requireCentral(typeof pinnedRef === 'string' && /^[a-f0-9]{40}$/.test(pinnedRef), `${path}.pinnedRef`, 'must be a full commit SHA')
+  return { sourceFork, pinnedRef }
+}
+
+function readPairedDisplays(value: unknown, path: string): PairedPresetDisplays {
+  requireCentral(isPlainObject(value), path, 'must be an object')
+  const { sharp_mip_68x160: sharp, oled_64x128: oled } = value
+  requireCentral(isPlainObject(sharp) && sharp.supported === true && sharp.activeTarget === true,
+    `${path}.sharp_mip_68x160`, 'must be supported and active')
+  requireCentral(isPlainObject(oled) && typeof oled.supported === 'boolean' && oled.activeTarget === false,
+    `${path}.oled_64x128`, 'must declare support and remain inactive')
+  const sharpBoards = readCentralIds(sharp.boards, `${path}.sharp_mip_68x160.boards`)
+  const oledBoards = readCentralIds(oled.boards, `${path}.oled_64x128.boards`)
+  requireCentral(sharpBoards.length > 0, `${path}.sharp_mip_68x160.boards`, 'must list supported boards')
+  requireCentral((oledBoards.length > 0) === oled.supported, `${path}.oled_64x128.boards`, 'must match OLED support')
+  requireCentral(oled.supported || oled.entry === null,
+    `${path}.oled_64x128`, 'must only list metadata for supported displays')
+  return {
+    sharp_mip_68x160: {
+      supported: true, activeTarget: true, boards: sharpBoards,
+      entry: readCentralPath(sharp.entry, `${path}.sharp_mip_68x160.entry`)
+    },
+    oled_64x128: {
+      supported: oled.supported, activeTarget: false, boards: oledBoards,
+      entry: oled.supported ? readCentralPath(oled.entry, `${path}.oled_64x128.entry`) : null,
+      ...(oled.sourceFork !== undefined || oled.pinnedRef !== undefined
+        ? readPairedSource(oled, `${path}.oled_64x128`) : {})
+    }
+  }
+}
+
+function readPairedPreset(raw: Record<string, unknown>, path: string): PairedDisplayPreset {
+  const { id, author, animationMode, implemented, license } = raw
+  requireCentral(typeof id === 'string' && /^[a-z0-9][a-z0-9_]*$/.test(id), `${path}.id`, 'must be a lowercase Kconfig ID')
+  const kconfigSymbol = `${PAIRED_ENABLE_SYMBOL}_${id.toUpperCase()}`
+  requireCentral(raw.kconfigEnableSymbol === PAIRED_ENABLE_SYMBOL, `${path}.kconfigEnableSymbol`, 'must enable paired presets')
+  requireCentral(raw.kconfigSymbol === kconfigSymbol, `${path}.kconfigSymbol`, 'must match the paired ID')
+  requireCentral(animationMode === 'events' || animationMode === 'balanced' || animationMode === 'always',
+    `${path}.animationMode`, 'must be events, balanced or always')
+  requireCentral(typeof implemented === 'boolean', `${path}.implemented`, 'must be a boolean')
+  const displays = readPairedDisplays(raw.displays, `${path}.displays`)
+  const boards = readCentralIds(raw.boards, `${path}.boards`)
+  const activeBoards = displays.sharp_mip_68x160.boards
+  requireCentral(boards.length === activeBoards.length && boards.every(board => activeBoards.includes(board)),
+    `${path}.boards`, 'must match the active display')
+  requireCentral(isPlainObject(author), `${path}.author`, 'must be an object')
+  requireCentral(typeof author.github === 'string' && /^https:\/\/github\.com\/[\w-]+(?:\/[\w.-]+)?$/.test(author.github),
+    `${path}.author.github`, 'must reference a GitHub account or repository')
+  requireCentral(isPlainObject(license), `${path}.license`, 'must be an object')
+  requireCentral(typeof license.cleared === 'boolean', `${path}.license.cleared`, 'must be a boolean')
+  requireCentral(Array.isArray(license.attributions) && license.attributions.length > 0 &&
+    license.attributions.every(isNonEmptyString), `${path}.license.attributions`, 'must list credits')
+  return {
+    id,
+    name: readCentralString(raw.name, `${path}.name`),
+    tagline: readCentralString(raw.tagline, `${path}.tagline`),
+    description: readCentralString(raw.description, `${path}.description`),
+    author: { name: readCentralString(author.name, `${path}.author.name`), github: author.github },
+    ...readPairedSource(raw, path),
+    implemented, animationMode, boards, displays,
+    kconfigEnableSymbol: PAIRED_ENABLE_SYMBOL,
+    kconfigSymbol,
+    license: {
+      noticePath: readCentralPath(license.noticePath, `${path}.license.noticePath`),
+      code: readCentralString(license.code, `${path}.license.code`),
+      artwork: readCentralString(license.artwork, `${path}.license.artwork`),
+      cleared: license.cleared,
+      attributions: [...license.attributions]
+    }
+  }
 }
 
 function isCentralOptionValue(
@@ -1102,6 +1238,17 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
     validateCentralCompatibility(styles, addons)
     validateCentralKconfigSymbols(styles, addons)
   }
+  if (input.pairedPresets !== undefined) {
+    catalog.pairedPresets = readCentralEntries(input.pairedPresets, 'pairedPresets', readPairedPreset)
+    const reserved = new Set([
+      ...independentDisplaySymbols(catalog),
+      catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL,
+      catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL
+    ])
+    for (const symbol of getManagedPairedDisplayKconfigSymbols(catalog)) {
+      requireCentral(!reserved.has(symbol), 'pairedPresets', `duplicates Kconfig symbol "${symbol}"`)
+    }
+  }
   return catalog
 }
 
@@ -1290,6 +1437,65 @@ export function emitDisplayPresetKconfig(
   return lines.sort(codeUnitSort)
 }
 
+type PanelOptions = Pick<DisplayConfigPatch, 'inverted' | 'rotate180'>
+
+function hasUnknownPairedChoice(catalog: DisplayCatalog, values: Map<string, boolean>): boolean {
+  const known = new Set(getManagedPairedDisplayKconfigSymbols(catalog))
+  for (const [symbol, enabled] of values) {
+    if (enabled && symbol.startsWith(`${PAIRED_ENABLE_SYMBOL}_`) && !known.has(symbol)) return true
+  }
+  return false
+}
+
+/** Reading a known selection is independent of permission to write it. */
+export function parsePairedDisplayPresetKconfig(
+  catalog: DisplayCatalog,
+  conf: string | readonly string[]
+): (PanelOptions & { pairedPresetId: string }) | null {
+  const values = readBoolKconfigSymbols(conf)
+  if (!values.get(PAIRED_ENABLE_SYMBOL) || hasUnknownPairedChoice(catalog, values)) return null
+  const choices = getPairedDisplayPresets(catalog).filter(pair => values.get(pair.kconfigSymbol))
+  if (choices.length !== 1 || independentDisplaySymbols(catalog).some(symbol => values.get(symbol))) return null
+  const inverted = values.get(catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL)
+  const rotate180 = values.get(catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL)
+  return {
+    pairedPresetId: choices[0].id,
+    ...(inverted === undefined ? {} : { inverted }),
+    ...(rotate180 === undefined ? {} : { rotate180 })
+  }
+}
+
+export function emitPairedDisplayPresetKconfig(
+  catalog: DisplayCatalog,
+  pairedPresetId: string,
+  options: PanelOptions = {}
+): string[] {
+  const patch: Partial<DisplayConfigPatch> = options
+  const exclusiveKeys: (keyof DisplayConfigPatch)[] = ['presetId', 'centralPresetId', 'centralStyleId', 'centralAddonIds',
+    'centralStyleOptions', 'centralAddonOptions', 'durationMs']
+  if (exclusiveKeys.some(key => patch[key] !== undefined)) {
+    throw new Error('Cannot combine a paired display preset with independent display settings.')
+  }
+  if ([options.rotate180, options.inverted].some(flag => flag !== undefined && typeof flag !== 'boolean')) {
+    throw new Error('Display inversion and rotation must be boolean.')
+  }
+  const selection = findPairedDisplayPreset(catalog, pairedPresetId)
+  if (!selection) throw new Error(`Unknown paired display preset "${pairedPresetId}".`)
+  const pair = readPairedPreset({ ...selection }, 'pairedPreset')
+  if (!isPairedDisplayPresetAvailable(pair)) throw new Error(`Paired display preset "${pairedPresetId}" is unavailable.`)
+  if (options.rotate180 && !catalog.capability.rotation_supported.includes(180)) {
+    throw new Error('Display catalog does not support 180-degree rotation.')
+  }
+  const lines = [`${pair.kconfigEnableSymbol}=y`, `${pair.kconfigSymbol}=y`]
+  if (options.inverted !== undefined) {
+    lines.push(`${catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL}=${options.inverted ? 'y' : 'n'}`)
+  }
+  if (options.rotate180 !== undefined) {
+    lines.push(`${catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL}=${options.rotate180 ? 'y' : 'n'}`)
+  }
+  return lines.sort(codeUnitSort)
+}
+
 export interface EmitCentralStyleKconfigOptions {
   addonIds?: string[]
   styleOptions?: Record<string, boolean | number | string>
@@ -1328,13 +1534,13 @@ function emitCentralOptions(
  */
 export function emitCentralStyleKconfig(
   inputStyle: CentralStyle,
-  options: EmitCentralStyleKconfigOptions = {}
+  options: EmitCentralStyleKconfigOptions = {},
+  catalog = getSharpMipDisplayCatalog()
 ): string[] {
   requireCentral(isPlainObject(inputStyle), 'style', 'must be an object')
   const style = readCentralStyle(inputStyle, 'style')
   if (!isCentralStyleAvailable(style)) throw new Error(`Central style "${style.id}" is unavailable.`)
 
-  const catalog = getSharpMipDisplayCatalog()
   const addons = [...new Set(options.addonIds)].map(id => {
     const addon = catalog.centralAddons?.find(entry => entry.id === id)
     if (!addon) throw new Error(`Unknown central add-on "${id}".`)
@@ -1364,4 +1570,96 @@ export function emitCentralStyleKconfig(
   const symbols = new Set(lines.map(line => line.slice(0, line.indexOf('='))))
   if (symbols.size !== lines.length) throw new Error('Central selection repeats a Kconfig symbol.')
   return lines.sort(codeUnitSort)
+}
+
+/** Apply one catalog selection to companion text without touching unrelated settings. */
+export function applyDisplayConfigPatch(
+  catalog: DisplayCatalog,
+  conf: string,
+  patch: DisplayConfigPatch
+): string {
+  const managed = new Set(getManagedPairedDisplayKconfigSymbols(catalog))
+  const lines: string[] = []
+  if (patch.pairedPresetId !== undefined) {
+    lines.push(...emitPairedDisplayPresetKconfig(catalog, patch.pairedPresetId, patch))
+    if (hasUnknownPairedChoice(catalog, readBoolKconfigSymbols(conf))) {
+      throw new Error('Cannot replace an unknown paired display selector.')
+    }
+    for (const symbol of independentDisplaySymbols(catalog)) managed.add(symbol)
+  } else {
+    // Independent edits only replace the roles explicitly selected by the caller.
+    if (patch.durationMs !== undefined && patch.presetId === undefined) {
+      throw new Error('Display duration requires an artwork preset.')
+    }
+    const roles = new Set<DisplayRole>()
+    for (const id of [patch.presetId, patch.centralPresetId]) {
+      if (id === undefined) continue
+      const preset = catalog.presets.find(entry => entry.id === id)
+      if (!preset) throw new Error(`Unknown display preset "${id}".`)
+      if (roles.has(preset.role) || (id === patch.centralPresetId && preset.role !== 'central')) {
+        throw new Error('Invalid display preset role combination.')
+      }
+      roles.add(preset.role)
+      lines.push(...emitDisplayPresetKconfig(catalog, id, {
+        inverted: patch.inverted, rotate180: patch.rotate180,
+        durationMs: id === patch.presetId ? patch.durationMs : undefined
+      }))
+    }
+    for (const preset of catalog.presets) {
+      if (roles.has(preset.role)) managed.add(preset.kconfigSymbol)
+    }
+    if (roles.has('peripheral')) managed.add(catalog.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL)
+    if (patch.centralStyleId !== undefined) {
+      const style = catalog.centralStyles?.find(entry => entry.id === patch.centralStyleId)
+      if (!style) throw new Error(`Unknown central style "${patch.centralStyleId}".`)
+      lines.push(...emitCentralStyleKconfig(style, {
+        addonIds: patch.centralAddonIds,
+        styleOptions: patch.centralStyleOptions,
+        addonOptions: patch.centralAddonOptions,
+        inverted: patch.inverted, rotate180: patch.rotate180
+      }, catalog))
+      for (const symbol of getManagedCentralDisplayKconfigSymbols(catalog)) managed.add(symbol)
+    } else if (patch.centralAddonIds || patch.centralStyleOptions || patch.centralAddonOptions) {
+      throw new Error('Central options and add-ons require a central style.')
+    }
+    if (!lines.length) throw new Error('A display selection is required.')
+  }
+  const next = updateDisplayAssignments(conf, lines, managed)
+  if (patch.pairedPresetId === undefined && isKconfigSymbolEnabled(next, SHARP_MIP_BONGO_CAT_SYMBOL) &&
+      findIncompatibleCentralStyleForBongoCat(catalog, next)) {
+    throw new Error(BONGO_CAT_STYLE_REQUIREMENT)
+  }
+  return next
+}
+
+function updateDisplayAssignments(conf: string, lines: string[], managed: Set<string>): string {
+  const pending = new Map<string, string>()
+  for (const line of lines) {
+    const symbol = line.slice(0, line.indexOf('='))
+    pending.set(symbol, line)
+    managed.add(symbol)
+  }
+  // Walk backwards so the last assignment wins, including "# CONFIG_* is not set".
+  const parts = conf.split(/(\r\n?|\n)/)
+  for (let i = parts.length - 1; i >= 0; i -= 2) {
+    const line = parts[i]
+    const assignment = /^(\s*(CONFIG_[A-Z0-9_]+)\s*=\s*)(?:"(?:\\.|[^"\\])*"|[^#]*?)(\s*(?:#.*)?)$/.exec(line)
+    const symbol = assignment?.[2] ?? /^\s*#\s*(CONFIG_[A-Z0-9_]+)\s+is not set\s*$/.exec(line)?.[1]
+    if (!symbol || !managed.has(symbol)) continue
+    const replacement = pending.get(symbol)
+    if (replacement !== undefined) {
+      parts[i] = assignment
+        ? assignment[1] + replacement.slice(symbol.length + 1) + assignment[3]
+        : replacement
+      pending.delete(symbol)
+    } else if (assignment) {
+      parts[i] = '# ' + line
+    }
+  }
+  const updated = parts.join('')
+  if (!pending.size) return updated
+  const eol = parts[1] ?? '\n'
+  const terminated = /[\r\n]$/.test(conf)
+  const additions = [...pending.values()].sort(codeUnitSort).join(eol)
+  return updated + (conf && !terminated ? eol : '') + additions + (terminated || !conf ? eol : '')
 }

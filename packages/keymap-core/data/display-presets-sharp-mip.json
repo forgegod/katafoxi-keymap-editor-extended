@@ -703,5 +703,515 @@
       },
       "notes": "Shows RGB underglow controls temporarily after direct effect or H/S/B keymap bindings."
     }
+  ],
+  "pairedPresets": [
+    {
+      "id": "keebart_horizon",
+      "name": "Keebart Horizon",
+      "tagline": "Wireless status and a lighthouse by moonlight",
+      "description": "The left screen shows battery, connection, Bluetooth profiles, layer, modifiers, locks and the last key. The right pairs split status with a coastal scene.",
+      "author": {
+        "name": "Keebart",
+        "github": "https://github.com/Keebart"
+      },
+      "sourceFork": "Keebart/zmk-config",
+      "pinnedRef": "cd98db39164f61fb94646432bb9293331dce58db",
+      "animationMode": "events",
+      "kconfigEnableSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET_KEEBART_HORIZON",
+      "boards": [
+        "corne_choc_pro_bt",
+        "sofle_choc_pro_bt",
+        "piantor_pro_bt"
+      ],
+      "displays": {
+        "sharp_mip_68x160": {
+          "supported": true,
+          "entry": "presets/keebart_horizon/preset.c",
+          "boards": [
+            "corne_choc_pro_bt",
+            "sofle_choc_pro_bt",
+            "piantor_pro_bt"
+          ],
+          "activeTarget": true
+        },
+        "oled_64x128": {
+          "supported": true,
+          "entry": "oled/preset.c",
+          "boards": [
+            "corne_choc_pro",
+            "sofle_choc_pro"
+          ],
+          "sourceFork": "zmkee/keebart-display-presets",
+          "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+          "activeTarget": false
+        }
+      },
+      "implemented": false,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT",
+        "cleared": true,
+        "noticePath": "THIRD_PARTY_NOTICES.md",
+        "attributions": [
+          "Copyright (c) 2026 Keebart"
+        ]
+      }
+    },
+    {
+      "id": "famyliar",
+      "name": "Famyliar",
+      "tagline": "A black cat lives in your tarot card.",
+      "description": "Each layer deals its own engraved card. The moon waxes with your typing speed behind a watchful black cat. Stop typing and it falls asleep in the crescent.",
+      "author": {
+        "name": "Kaaybi",
+        "github": "https://github.com/kaybi-gh"
+      },
+      "sourceFork": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "animationMode": "balanced",
+      "kconfigEnableSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET_FAMYLIAR",
+      "boards": [
+        "corne_choc_pro_bt",
+        "sofle_choc_pro_bt",
+        "piantor_pro_bt"
+      ],
+      "displays": {
+        "sharp_mip_68x160": {
+          "supported": true,
+          "entry": "sharp_mip/preset.c",
+          "boards": [
+            "corne_choc_pro_bt",
+            "sofle_choc_pro_bt",
+            "piantor_pro_bt"
+          ],
+          "activeTarget": true
+        },
+        "oled_64x128": {
+          "supported": true,
+          "entry": "oled/preset.c",
+          "boards": [
+            "corne_choc_pro",
+            "sofle_choc_pro"
+          ],
+          "activeTarget": false
+        }
+      },
+      "implemented": false,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT",
+        "cleared": true,
+        "noticePath": "THIRD_PARTY_NOTICES.md",
+        "attributions": [
+          "Copyright (c) 2026 Kaaybi"
+        ]
+      }
+    },
+    {
+      "id": "forest_friends",
+      "name": "Forest Friends",
+      "tagline": "Type to run, Space to jump, Shift to roll",
+      "description": "Left: a tree with a hollow for each Bluetooth profile, home to a fox, hedgehog, squirrel, bear cub or rabbit. Right: the active friend runs as you type, jumps on Space, rolls on Shift, digs on Ctrl, swaps day and night on Alt and gets hearts on GUI.",
+      "author": {
+        "name": "nahradnik",
+        "github": "https://github.com/nahradnik"
+      },
+      "sourceFork": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "animationMode": "balanced",
+      "kconfigEnableSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET_FOREST_FRIENDS",
+      "boards": [
+        "corne_choc_pro_bt",
+        "sofle_choc_pro_bt",
+        "piantor_pro_bt"
+      ],
+      "displays": {
+        "sharp_mip_68x160": {
+          "supported": true,
+          "entry": "sharp_mip/preset.c",
+          "boards": [
+            "corne_choc_pro_bt",
+            "sofle_choc_pro_bt",
+            "piantor_pro_bt"
+          ],
+          "activeTarget": true
+        },
+        "oled_64x128": {
+          "supported": false,
+          "entry": null,
+          "boards": [],
+          "activeTarget": false
+        }
+      },
+      "implemented": false,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT",
+        "cleared": true,
+        "noticePath": "THIRD_PARTY_NOTICES.md",
+        "attributions": [
+          "Copyright (c) 2026 nahradnik"
+        ]
+      }
+    },
+    {
+      "id": "frog_pond",
+      "name": "Frog Pond",
+      "tagline": "A chatty frog that keeps you posted from the pond",
+      "description": "Left: a lily pad for each of your five Bluetooth profiles, with the frog on the active one, plus held modifiers. Right: your frog chats while you type, with layer name, last key and WPM. Sharp MiP only.",
+      "author": {
+        "name": "tidey1",
+        "github": "https://github.com/tidey1"
+      },
+      "sourceFork": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "animationMode": "balanced",
+      "kconfigEnableSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET_FROG_POND",
+      "boards": [
+        "corne_choc_pro_bt",
+        "sofle_choc_pro_bt",
+        "piantor_pro_bt"
+      ],
+      "displays": {
+        "sharp_mip_68x160": {
+          "supported": true,
+          "entry": "sharp_mip/preset.c",
+          "boards": [
+            "corne_choc_pro_bt",
+            "sofle_choc_pro_bt",
+            "piantor_pro_bt"
+          ],
+          "activeTarget": true
+        },
+        "oled_64x128": {
+          "supported": false,
+          "entry": null,
+          "boards": [],
+          "activeTarget": false
+        }
+      },
+      "implemented": false,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT",
+        "cleared": true,
+        "noticePath": "THIRD_PARTY_NOTICES.md",
+        "attributions": [
+          "Copyright (c) 2026 tidey1"
+        ]
+      }
+    },
+    {
+      "id": "keebart_worldwave",
+      "name": "Keebart Worldwave",
+      "tagline": "Worldwave symbol, animated to your typing",
+      "description": "Your typing builds a landscape of ridges beside layer, mods and last key. A pixel art Worldwave symbol floats before the Orion Nebula, speeds up as you type, rests when you stop. Nebula photo: KPNO/NOIRLab/NSF/AURA/Ryan Steinberg and Family/Adam Block, CC BY 4.0 (modified).",
+      "author": {
+        "name": "Worldwave",
+        "github": "https://github.com/Worldwave"
+      },
+      "sourceFork": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "animationMode": "always",
+      "kconfigEnableSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET_KEEBART_WORLDWAVE",
+      "boards": [
+        "corne_choc_pro_bt",
+        "sofle_choc_pro_bt",
+        "piantor_pro_bt"
+      ],
+      "displays": {
+        "sharp_mip_68x160": {
+          "supported": true,
+          "entry": "sharp_mip/preset.c",
+          "boards": [
+            "corne_choc_pro_bt",
+            "sofle_choc_pro_bt",
+            "piantor_pro_bt"
+          ],
+          "activeTarget": true
+        },
+        "oled_64x128": {
+          "supported": false,
+          "entry": null,
+          "boards": [],
+          "activeTarget": false
+        }
+      },
+      "implemented": false,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT with CC BY 4.0 photo and reserved Worldwave works (NOTICE.md)",
+        "cleared": true,
+        "noticePath": "THIRD_PARTY_NOTICES.md",
+        "attributions": [
+          "Copyright (c) 2026 Worldwave",
+          "Copyright (c) 2026 Keebart (parts taken from Keebart Horizon)",
+          "Worldwave symbol, typefaces and text reserved. Use unchanged within this preset only. See NOTICE.md.",
+          "Keebart Horizon drawing code and lock icons (MIT).",
+          "M42: The Orion Nebula Wide, KPNO/NOIRLab/NSF/AURA/Ryan Steinberg and Family/Adam Block. Modified by Worldwave. CC BY 4.0. https://noirlab.edu/public/images/noao-m42steinberg/"
+        ]
+      }
+    },
+    {
+      "id": "keebart_worldwave_crab",
+      "name": "Worldwave Crab Nebula",
+      "tagline": "Worldwave symbol in an expanding Crab Nebula",
+      "description": "Your typing builds a landscape of ridges beside layer, mods and last key. A pixel art Worldwave symbol floats before the Crab Nebula, speeds up as you type, rests when you stop. Photo: NASA, ESA, CSA, STScI, T. Temim (Princeton University), CC BY 4.0 (modified by Worldwave).",
+      "author": {
+        "name": "Worldwave",
+        "github": "https://github.com/Worldwave"
+      },
+      "sourceFork": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "animationMode": "always",
+      "kconfigEnableSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET_KEEBART_WORLDWAVE_CRAB",
+      "boards": [
+        "corne_choc_pro_bt",
+        "sofle_choc_pro_bt",
+        "piantor_pro_bt"
+      ],
+      "displays": {
+        "sharp_mip_68x160": {
+          "supported": true,
+          "entry": "sharp_mip/preset.c",
+          "boards": [
+            "corne_choc_pro_bt",
+            "sofle_choc_pro_bt",
+            "piantor_pro_bt"
+          ],
+          "activeTarget": true
+        },
+        "oled_64x128": {
+          "supported": false,
+          "entry": null,
+          "boards": [],
+          "activeTarget": false
+        }
+      },
+      "implemented": false,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT with CC BY 4.0 photo and reserved Worldwave works (NOTICE.md)",
+        "cleared": true,
+        "noticePath": "THIRD_PARTY_NOTICES.md",
+        "attributions": [
+          "Copyright (c) 2026 Worldwave",
+          "Copyright (c) 2026 Keebart (parts taken from Keebart Horizon)",
+          "Worldwave symbol, typefaces and text reserved. Use unchanged within this preset only. See NOTICE.md.",
+          "Keebart Horizon drawing code and lock icons (MIT).",
+          "Crab Nebula (MIRI and NIRCam image), NASA, ESA, CSA, STScI, T. Temim (Princeton University). Modified by Worldwave. CC BY 4.0. https://esawebb.org/images/weic2417a/"
+        ]
+      }
+    },
+    {
+      "id": "rolling",
+      "name": "rolling Layer Strip",
+      "tagline": "Rolling: an Arch user’s day.",
+      "description": "Arch users joy.",
+      "author": {
+        "name": "am-zed",
+        "github": "https://github.com/am-zed/mip-display-presets"
+      },
+      "sourceFork": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "animationMode": "balanced",
+      "kconfigEnableSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET_ROLLING",
+      "boards": [
+        "corne_choc_pro_bt",
+        "sofle_choc_pro_bt",
+        "piantor_pro_bt"
+      ],
+      "displays": {
+        "sharp_mip_68x160": {
+          "supported": true,
+          "entry": "sharp_mip/preset.c",
+          "boards": [
+            "corne_choc_pro_bt",
+            "sofle_choc_pro_bt",
+            "piantor_pro_bt"
+          ],
+          "activeTarget": true
+        },
+        "oled_64x128": {
+          "supported": true,
+          "entry": "oled/preset.c",
+          "boards": [
+            "corne_choc_pro",
+            "sofle_choc_pro"
+          ],
+          "activeTarget": false
+        }
+      },
+      "implemented": false,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT",
+        "cleared": true,
+        "noticePath": "THIRD_PARTY_NOTICES.md",
+        "attributions": [
+          "Copyright (c) 2026 am-zed"
+        ]
+      }
+    },
+    {
+      "id": "unix",
+      "name": "unix Layer Strip",
+      "tagline": "UNIX: a tiny workstation.",
+      "description": "made up unix commands output.",
+      "author": {
+        "name": "am-zed",
+        "github": "https://github.com/am-zed/mip-display-presets"
+      },
+      "sourceFork": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "animationMode": "balanced",
+      "kconfigEnableSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET_UNIX",
+      "boards": [
+        "corne_choc_pro_bt",
+        "sofle_choc_pro_bt",
+        "piantor_pro_bt"
+      ],
+      "displays": {
+        "sharp_mip_68x160": {
+          "supported": true,
+          "entry": "sharp_mip/preset.c",
+          "boards": [
+            "corne_choc_pro_bt",
+            "sofle_choc_pro_bt",
+            "piantor_pro_bt"
+          ],
+          "activeTarget": true
+        },
+        "oled_64x128": {
+          "supported": true,
+          "entry": "oled/preset.c",
+          "boards": [
+            "corne_choc_pro",
+            "sofle_choc_pro"
+          ],
+          "activeTarget": false
+        }
+      },
+      "implemented": false,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT",
+        "cleared": true,
+        "noticePath": "THIRD_PARTY_NOTICES.md",
+        "attributions": [
+          "Copyright (c) 2026 am-zed"
+        ]
+      }
+    },
+    {
+      "id": "vim",
+      "name": "vim Layer Strip",
+      "tagline": "Vim: a modal editor on your keyboard.",
+      "description": "vim decoration.",
+      "author": {
+        "name": "am-zed",
+        "github": "https://github.com/am-zed/mip-display-presets"
+      },
+      "sourceFork": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "animationMode": "balanced",
+      "kconfigEnableSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET_VIM",
+      "boards": [
+        "corne_choc_pro_bt",
+        "sofle_choc_pro_bt",
+        "piantor_pro_bt"
+      ],
+      "displays": {
+        "sharp_mip_68x160": {
+          "supported": true,
+          "entry": "sharp_mip/preset.c",
+          "boards": [
+            "corne_choc_pro_bt",
+            "sofle_choc_pro_bt",
+            "piantor_pro_bt"
+          ],
+          "activeTarget": true
+        },
+        "oled_64x128": {
+          "supported": true,
+          "entry": "oled/preset.c",
+          "boards": [
+            "corne_choc_pro",
+            "sofle_choc_pro"
+          ],
+          "activeTarget": false
+        }
+      },
+      "implemented": false,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT",
+        "cleared": true,
+        "noticePath": "THIRD_PARTY_NOTICES.md",
+        "attributions": [
+          "Copyright (c) 2026 am-zed"
+        ]
+      }
+    },
+    {
+      "id": "z16068",
+      "name": "Z16068 Layer Strip",
+      "tagline": "Simple useful Sharp MiP display preset.",
+      "description": "Show useful info big in small display that I'm casually looking at.",
+      "author": {
+        "name": "am-zed",
+        "github": "https://github.com/am-zed/mip-display-presets"
+      },
+      "sourceFork": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "animationMode": "balanced",
+      "kconfigEnableSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET",
+      "kconfigSymbol": "CONFIG_SHARP_MIP_KEEBART_PRESET_Z16068",
+      "boards": [
+        "corne_choc_pro_bt",
+        "sofle_choc_pro_bt",
+        "piantor_pro_bt"
+      ],
+      "displays": {
+        "sharp_mip_68x160": {
+          "supported": true,
+          "entry": "sharp_mip/preset.c",
+          "boards": [
+            "corne_choc_pro_bt",
+            "sofle_choc_pro_bt",
+            "piantor_pro_bt"
+          ],
+          "activeTarget": true
+        },
+        "oled_64x128": {
+          "supported": false,
+          "entry": null,
+          "boards": [],
+          "activeTarget": false
+        }
+      },
+      "implemented": false,
+      "license": {
+        "code": "MIT",
+        "artwork": "MIT except for third-party icons (OFL-1.1, CC BY 4.0, Apache-2.0)",
+        "cleared": true,
+        "noticePath": "THIRD_PARTY_NOTICES.md",
+        "attributions": [
+          "Copyright (c) 2026 am-zed",
+          "Nerd Fonts glyphs resized and rasterized to 1 bit. See CREDITS.md.",
+          "ICON_BOLT U+F0E7, Font Awesome, Fonticons, Inc. / Dave Gandy. SIL OFL 1.1 (fonts), CC BY 4.0 (SVG). See licenses/FontAwesome.txt.",
+          "ICON_GUI, ICON_CTRL, ICON_ALT, ICON_SHIFT U+F0633–U+F0636, Material Design Icons, Pictogrammers. Apache-2.0. See licenses/MaterialDesignIcons.txt and licenses/Apache-2.0.txt."
+        ]
+      }
+    }
   ]
 }

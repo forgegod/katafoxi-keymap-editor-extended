@@ -13,8 +13,15 @@ import {
   getSharpMipPresetPreviewFrames,
   getSharpMipPreviewFrame,
   emitDisplayPresetKconfig,
+  emitPairedDisplayPresetKconfig,
+  applyDisplayConfigPatch,
+  parsePairedDisplayPresetKconfig,
   findIncompatibleCentralStyleForBongoCat,
   getManagedCentralDisplayKconfigSymbols,
+  getManagedPairedDisplayKconfigSymbols,
+  getPairedDisplayPresets,
+  findPairedDisplayPreset,
+  isPairedDisplayPresetAvailable,
   getSharpMipDisplayCatalog,
   isCentralAddonAvailable,
   isCentralAddonCompatible,
@@ -47,6 +54,253 @@ describe('Sharp MiP catalog', () => {
     expect(isDisplayPresetAvailable(validateDisplayCatalog(input).presets[0]!)).toBe(false)
     first.implemented = 'yes'
     expect(() => validateDisplayCatalog(input)).toThrow(/implemented/)
+  })
+})
+
+const pairedIds = [
+  'keebart_horizon', 'famyliar', 'forest_friends', 'frog_pond', 'keebart_worldwave',
+  'keebart_worldwave_crab', 'rolling', 'unix', 'vim', 'z16068'
+]
+
+describe('Sharp MiP paired catalog', () => {
+  const catalog = getSharpMipDisplayCatalog()
+
+  it('keeps all ten pinned designs visible but unavailable until firmware ships', () => {
+    const pairs = getPairedDisplayPresets(catalog)
+    expect(pairs.map(p => p.id)).toEqual(pairedIds)
+    expect(pairs.map(p => p.animationMode)).toEqual([
+      'events', 'balanced', 'balanced', 'balanced', 'always', 'always', 'balanced', 'balanced', 'balanced', 'balanced'
+    ])
+    expect(pairs).toEqual(sharpMipPresets.pairedPresets)
+    expect(pairs.filter(p => p.displays.oled_64x128.supported).map(p => p.id))
+      .toEqual(['keebart_horizon', 'famyliar', 'rolling', 'unix', 'vim'])
+    for (const pair of pairs) {
+      expect(findPairedDisplayPreset(catalog, pair.id)).toBe(pair)
+      const source = pair.id === 'keebart_horizon'
+        ? { sourceFork: 'Keebart/zmk-config', pinnedRef: 'cd98db39164f61fb94646432bb9293331dce58db' }
+        : { sourceFork: 'zmkee/keebart-display-presets', pinnedRef: '699909b08b70ac8bfe2d445a198482fd2893961f' }
+      expect(pair).toMatchObject({
+        ...source,
+        implemented: false,
+        license: { code: 'MIT', cleared: true },
+        kconfigEnableSymbol: 'CONFIG_SHARP_MIP_KEEBART_PRESET',
+        kconfigSymbol: `CONFIG_SHARP_MIP_KEEBART_PRESET_${pair.id.toUpperCase()}`
+      })
+      const { sharp_mip_68x160: sharp, oled_64x128: oled } = pair.displays
+      expect(sharp).toMatchObject({ supported: true, activeTarget: true })
+      expect(sharp.boards).toEqual(['corne_choc_pro_bt', 'sofle_choc_pro_bt', 'piantor_pro_bt'])
+      expect(oled.activeTarget).toBe(false)
+      expect(oled.boards).toEqual(oled.supported ? ['corne_choc_pro', 'sofle_choc_pro'] : [])
+      expect(isPairedDisplayPresetAvailable(pair)).toBe(false)
+      const implemented = { ...pair, implemented: true }
+      expect(isPairedDisplayPresetAvailable(implemented)).toBe(true)
+      expect(isPairedDisplayPresetAvailable({ ...implemented, license: { ...pair.license, cleared: false } })).toBe(false)
+    }
+  })
+
+  it('retains the photography and icon credits alongside the MIT code license', () => {
+    const credits = (id: string) => findPairedDisplayPreset(catalog, id)!.license.attributions.join(' ')
+    expect(credits('keebart_worldwave')).toContain('KPNO/NOIRLab/NSF/AURA/Ryan Steinberg and Family/Adam Block')
+    expect(credits('keebart_worldwave_crab')).toContain('NASA, ESA, CSA, STScI, T. Temim')
+    for (const id of ['keebart_worldwave', 'keebart_worldwave_crab']) {
+      expect(credits(id)).toContain('CC BY 4.0')
+    }
+    expect(credits('z16068')).toMatch(/Font Awesome/)
+    expect(credits('z16068')).toContain('Material Design Icons')
+  })
+
+  it('accepts a legacy catalog without exposing any pairs', () => {
+    const legacy = validateDisplayCatalog(makeCatalogInput())
+    expect(getPairedDisplayPresets(legacy)).toEqual([])
+    expect(findPairedDisplayPreset(legacy, 'vim')).toBeNull()
+    expect(getManagedPairedDisplayKconfigSymbols(legacy)).toEqual([])
+  })
+
+  it('reserves one enable switch and a distinct selector per pair', () => {
+    const symbols = getManagedPairedDisplayKconfigSymbols(catalog)
+    expect(symbols).toEqual(['CONFIG_SHARP_MIP_KEEBART_PRESET',
+      ...pairedIds.map(id => `CONFIG_SHARP_MIP_KEEBART_PRESET_${id.toUpperCase()}`).sort()])
+    const input = structuredClone(sharpMipPresets)
+    input.centralStyles[0]!.kconfigSymbol = symbols[0]!
+    expect(() => validateDisplayCatalog(input)).toThrow(/duplicates Kconfig/)
+    expect(() => validateDisplayCatalog({ ...sharpMipPresets, pairedPresets: [...catalog.pairedPresets!, catalog.pairedPresets![0]] }))
+      .toThrow(/duplicates ID/)
+  })
+
+  it.each([
+    ['id', 'bad-id'], ['description', ''], ['name', ' '], ['tagline', 'https://example.org'],
+    ['author.github', 'javascript:alert(1)'], ['author.name', null], ['sourceFork', 'https://github.com/x/y'],
+    ['pinnedRef', 'main'], ['animationMode', 'fast'], ['implemented', 1],
+    ['boards', ['other']], ['license.noticePath', '../outside'],
+    ['displays.oled_64x128.pinnedRef', 'HEAD'],
+    ['displays.sharp_mip_68x160.entry', '../outside'], ['displays.oled_64x128.entry', 'https://example.org'],
+    ['kconfigSymbol', 'CONFIG_OTHER'], ['kconfigEnableSymbol', 'CONFIG_OTHER'],
+    ['license.cleared', 'yes'], ['license.attributions', ['']], ['license.artwork', null], ['license.code', ''],
+    ['displays.sharp_mip_68x160.activeTarget', false], ['displays.sharp_mip_68x160.supported', false],
+    ['displays.sharp_mip_68x160.boards', []], ['displays.oled_64x128', null],
+    ['displays.oled_64x128.activeTarget', true], ['displays.oled_64x128.supported', false],
+    ['displays.oled_64x128.boards', ['duplicate', 'duplicate']]
+  ] as const)('rejects invalid paired metadata at %s', (field, invalid) => {
+    const pair = structuredClone(sharpMipPresets.pairedPresets[0]!)
+    const path = field.split('.')
+    const key = path.pop()!
+    const parent = path.reduce((obj, part) => Reflect.get(obj, part), pair)
+    Reflect.set(parent, key, invalid)
+    expect(() => validateDisplayCatalog({ ...sharpMipPresets, pairedPresets: [pair] }))
+      .toThrow(DisplayCatalogValidationError)
+  })
+})
+
+const enablePair = 'CONFIG_SHARP_MIP_KEEBART_PRESET'
+const pairedCatalog = validateDisplayCatalog({
+  ...sharpMipPresets,
+  pairedPresets: sharpMipPresets.pairedPresets.map(pair => ({ ...pair, implemented: true }))
+})
+
+describe('paired Kconfig', () => {
+  it.each(pairedIds)('reads %s before firmware support and gates emission independently', id => {
+    const lines = [`${enablePair}=y`, `${enablePair}_${id.toUpperCase()}=y`]
+    const bundled = getSharpMipDisplayCatalog()
+    expect(parsePairedDisplayPresetKconfig(bundled, lines)).toEqual({ pairedPresetId: id })
+    expect(() => emitPairedDisplayPresetKconfig(bundled, id)).toThrow(/unavailable/)
+    const uncleared = structuredClone(pairedCatalog)
+    findPairedDisplayPreset(uncleared, id)!.license.cleared = false
+    expect(() => emitPairedDisplayPresetKconfig(uncleared, id)).toThrow(/unavailable/)
+    expect(emitPairedDisplayPresetKconfig(pairedCatalog, id)).toEqual(lines)
+    const flags = { inverted: false, rotate180: true }
+    const emitted = emitPairedDisplayPresetKconfig(pairedCatalog, id, flags)
+    expect(emitted).toEqual([...lines, 'CONFIG_SHARP_MIP_ROTATE_180=y', 'CONFIG_SHARP_MIP_WIDGET_INVERTED=n'])
+    expect(parsePairedDisplayPresetKconfig(pairedCatalog, emitted.join('\r\n')))
+      .toEqual({ pairedPresetId: id, ...flags })
+  })
+
+  it('respects the last assignment, inline comments and explicit unsets', () => {
+    const lines = [
+      `${enablePair}=y`, `${enablePair}_UNIX=y`, `${enablePair}_UNIX=n`,
+      `  ${enablePair}_VIM = y # selected`, 'CONFIG_SHARP_MIP_WIDGET_INVERTED=y',
+      'CONFIG_SHARP_MIP_ROTATE_180=y', '# CONFIG_SHARP_MIP_ROTATE_180 is not set'
+    ]
+    expect(parsePairedDisplayPresetKconfig(pairedCatalog, lines))
+      .toEqual({ pairedPresetId: 'vim', inverted: true, rotate180: false })
+    expect(parsePairedDisplayPresetKconfig(pairedCatalog, [...lines, `# ${enablePair} is not set`])).toBeNull()
+  })
+
+  it('refuses incomplete, ambiguous or unknown selections', () => {
+    const enable = `${enablePair}=y`
+    const vim = `${enablePair}_VIM=y`
+    for (const lines of [
+      [enable], [vim], [enable, `${enablePair}_UNKNOWN=y`], [enable, vim, `${enablePair}_UNKNOWN=y`],
+      [enable, vim, `${enablePair}_UNIX=y`], [enable, vim, 'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y']
+    ]) expect(parsePairedDisplayPresetKconfig(pairedCatalog, lines)).toBeNull()
+    expect(() => emitPairedDisplayPresetKconfig(pairedCatalog, 'unknown')).toThrow(/Unknown/)
+    const noRotation = structuredClone(pairedCatalog)
+    noRotation.capability.rotation_supported = [0]
+    expect(() => emitPairedDisplayPresetKconfig(noRotation, 'vim', { rotate180: true })).toThrow(/rotation/)
+  })
+
+  it('uses the catalog panel symbols and checks runtime values and selectors', () => {
+    const catalog = structuredClone(pairedCatalog)
+    catalog.kconfig = { invertedSymbol: 'CONFIG_INVERT', rotate180Symbol: 'CONFIG_ROTATE' }
+    const flags = { inverted: true, rotate180: false }
+    const lines = emitPairedDisplayPresetKconfig(catalog, 'unix', flags)
+    expect(lines).toEqual(['CONFIG_INVERT=y', 'CONFIG_ROTATE=n', `${enablePair}=y`, `${enablePair}_UNIX=y`])
+    expect(parsePairedDisplayPresetKconfig(catalog, lines)).toEqual({ pairedPresetId: 'unix', ...flags })
+    expect(() => emitPairedDisplayPresetKconfig(catalog, 'vim', { inverted: 'n' as never })).toThrow(/boolean/)
+    findPairedDisplayPreset(catalog, 'vim')!.kconfigSymbol = 'CONFIG_OTHER=y\nCONFIG_UNRELATED'
+    expect(() => emitPairedDisplayPresetKconfig(catalog, 'vim')).toThrow(/kconfigSymbol/)
+  })
+})
+
+describe('display configuration mode changes', () => {
+  const confPath = 'config/test.conf'
+  const paired = { confPath, pairedPresetId: 'vim', inverted: true }
+  const unrelated = '# My config\r\nCONFIG_OTHER="a # b"\n\r\nCONFIG_SHARP_MIP_CUSTOM=y\r\n'
+
+  it('comments obsolete assignments in place and preserves unrelated bytes and shared flags', () => {
+    const obsolete = [
+      'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y # host',
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME=y',
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_LAYOUTS="us,ru"',
+      'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y',
+      'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y',
+      'CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP=y',
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=900',
+      `${enablePair}_UNIX=y`
+    ]
+    const original = unrelated + obsolete.join('\r\n') +
+      '\r\nCONFIG_SHARP_MIP_ROTATE_180=y\r\n  CONFIG_SHARP_MIP_WIDGET_INVERTED = n # panel\r\n'
+    const next = applyDisplayConfigPatch(pairedCatalog, original, paired)
+    expect(next).toBe(unrelated + obsolete.map(line => '# ' + line).join('\r\n') +
+      '\r\nCONFIG_SHARP_MIP_ROTATE_180=y\r\n  CONFIG_SHARP_MIP_WIDGET_INVERTED = y # panel\r\n' +
+      `${enablePair}=y\r\n${enablePair}_VIM=y\r\n`)
+    expect(parsePairedDisplayPresetKconfig(pairedCatalog, next))
+      .toEqual({ pairedPresetId: 'vim', inverted: true, rotate180: true })
+    expect(applyDisplayConfigPatch(pairedCatalog, next, paired)).toBe(next)
+  })
+
+  it('updates the last occurrence even after an explicit unset and preserves no final newline', () => {
+    const source = `${enablePair}=n\n# ${enablePair} is not set\n${enablePair}_VIM=y\nCONFIG_USER=y`
+    const next = applyDisplayConfigPatch(pairedCatalog, source, { confPath, pairedPresetId: 'vim' })
+    expect(parsePairedDisplayPresetKconfig(pairedCatalog, next)).toEqual({ pairedPresetId: 'vim' })
+    expect(next.endsWith('CONFIG_USER=y')).toBe(true)
+    expect(applyDisplayConfigPatch(pairedCatalog, next, { confPath, pairedPresetId: 'vim' })).toBe(next)
+  })
+
+  it.each([
+    { presetId: 'static_mountain' },
+    { centralStyleId: 'compact' },
+    { presetId: 'static_mountain', centralStyleId: 'compact', centralAddonIds: ['raw_hid_telemetry'] }
+  ])('deactivates the pair when returning to $presetId / $centralStyleId', selection => {
+    const source = unrelated + `${enablePair}=y\r\n${enablePair}_VIM=y\r\n`
+    const next = applyDisplayConfigPatch(pairedCatalog, source, { confPath, ...selection })
+    expect(next.startsWith(unrelated + `# ${enablePair}=y\r\n# ${enablePair}_VIM=y\r\n`)).toBe(true)
+    expect(parsePairedDisplayPresetKconfig(pairedCatalog, next)).toBeNull()
+    if (selection.presetId) expect(next).toContain('CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y')
+    if (selection.centralStyleId) expect(next).toContain('CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y')
+    if (selection.centralAddonIds) expect(next).toContain('CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y')
+  })
+
+  it('rejects mixed patches and never bypasses availability', () => {
+    for (const other of [
+      { presetId: 'static_balloon' }, { centralPresetId: 'central_bongo_cat' }, { durationMs: 900 },
+      { centralStyleId: 'default' }, { centralAddonIds: ['modifiers'] },
+      { centralStyleOptions: { capitalization: false } }, { centralAddonOptions: { time: true } }
+    ]) {
+      expect(() => applyDisplayConfigPatch(pairedCatalog, '', { ...paired, ...other })).toThrow(/cannot combine/i)
+    }
+    expect(() => applyDisplayConfigPatch(getSharpMipDisplayCatalog(), '', paired)).toThrow(/unavailable/)
+  })
+
+  it('never silently enables a second choice from a newer firmware catalog', () => {
+    const source = `${enablePair}_FUTURE=y`
+    expect(() => applyDisplayConfigPatch(pairedCatalog, source, paired)).toThrow(/unknown/i)
+    expect(applyDisplayConfigPatch(pairedCatalog, '', paired))
+      .toBe(`${enablePair}=y\n${enablePair}_VIM=y\nCONFIG_SHARP_MIP_WIDGET_INVERTED=y\n`)
+  })
+
+  it('uses the standard panel and duration symbols when the catalog omits overrides', () => {
+    const catalog = validateDisplayCatalog({ ...pairedCatalog, kconfig: {} })
+    const flags = { inverted: true, rotate180: false }
+    const source = 'CONFIG_SHARP_MIP_ART_DURATION_MS=2000\n'
+    const next = applyDisplayConfigPatch(catalog, source, { ...paired, ...flags })
+    expect(next).toContain('# ' + source)
+    expect(parsePairedDisplayPresetKconfig(catalog, next)).toEqual({ pairedPresetId: 'vim', ...flags })
+    const independent = applyDisplayConfigPatch(catalog, next, { confPath, presetId: 'anim_urchin_loop' })
+    expect(independent).toContain('\nCONFIG_SHARP_MIP_ART_DURATION_MS=9600\n')
+    expect(independent).toContain('CONFIG_SHARP_MIP_WIDGET_INVERTED=y\n')
+    expect(independent).toContain('CONFIG_SHARP_MIP_ROTATE_180=n\n')
+  })
+
+  it('retains the independent role and style constraints on return', () => {
+    const selection = { confPath, presetId: 'static_balloon', centralPresetId: 'central_bongo_cat' }
+    expect(applyDisplayConfigPatch(pairedCatalog, 'CONFIG_OTHER=y', selection))
+      .toBe('CONFIG_OTHER=y\nCONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\nCONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y')
+    for (const invalid of [
+      {}, { centralStyleId: 'missing' }, { presetId: 'missing' }, { centralAddonIds: ['modifiers'] },
+      { centralPresetId: 'static_balloon' }, { ...selection, centralStyleId: 'strata' },
+      { centralStyleId: 'compact', durationMs: 1200 }
+    ]) expect(() => applyDisplayConfigPatch(pairedCatalog, '', { confPath, ...invalid })).toThrow()
   })
 })
 
@@ -290,7 +544,7 @@ describe('Sharp MiP central catalog', () => {
     const input = makeCentralCatalogInput()
     const style = input.centralStyles[0]!
     const addon = input.centralAddons[0]!
-    style.compatibleAddons.push('missing')
+    style.compatibleAddons = [...style.compatibleAddons, 'missing']
     expect(() => validateDisplayCatalog(input)).toThrow(/compatibleAddons.*unknown add-on "missing"/)
     style.compatibleAddons.pop()
     addon.compatibleStyles.push('missing')
@@ -322,7 +576,7 @@ describe('Sharp MiP central catalog', () => {
     expect(validateDisplayCatalog(input).centralStyles![2]!.options[1]).toMatchObject({
       min: 100, max: 100, default: 100
     })
-    options.push({ ...options[1]! })
+    options[options.length] = { ...options[1]! }
     expect(() => validateDisplayCatalog(input)).toThrow(/options.*duplicates ID/)
   })
 
