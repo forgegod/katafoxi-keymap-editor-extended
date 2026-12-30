@@ -889,6 +889,51 @@ describe('DisplayCombinationsPanel', () => {
     expect(modalRoot.textContent).not.toContain('Copied .conf snippet.')
   })
 
+  it('falls back from a retired staged pair and renders invalid profile URLs as plain author names', () => {
+    const catalog = structuredClone(getSharpMipDisplayCatalog())
+    const themes = catalog.pairedPresets!
+    const invalid = ['invalid', 'http://github.com/user', 'https://github.com.example/user', 'https://github.com/']
+    invalid.forEach((url, i) => { themes[i].author.github = url })
+    const staged = stageDisplayCombination(catalog, { peripheralPresetId: 'anim_urchin_loop' })
+    view = mount(DisplayCombinationsPanel, {
+      target,
+      props: {
+        catalog, declared: makeDeclared({ width_px: 160, height_px: 68 }), open: true,
+        staged: { ...staged, pairedPresetId: 'retired', peripheralPresetId: null, lines: [] }
+      }
+    })
+    flushSync()
+    findButton('Paired Community Themes').click()
+    flushSync()
+    const cards = modalRoot.querySelectorAll('.paired-theme')
+    expect(cards[0].querySelector('button')?.getAttribute('aria-pressed')).toBe('true')
+    invalid.forEach((_, i) => {
+      expect(cards[i].querySelector('a')).toBeNull()
+      expect(cards[i].textContent).toContain(themes[i].author.name)
+    })
+  })
+
+  it('ignores a late copy result even after switching away and back to the same theme', async () => {
+    const catalog = structuredClone(getSharpMipDisplayCatalog())
+    const [first, second] = catalog.pairedPresets!
+    first.implemented = true
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    const writeText = vi.fn(() => pending)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    openCentralPicker(catalog)
+    findButton('Paired Community Themes').click()
+    flushSync()
+    findButton('Copy .conf').click()
+    expect(writeText).toHaveBeenCalledOnce()
+    clickPreset(second.name)
+    clickPreset(first.name)
+    finish()
+    await pending
+    await tick()
+    expect(modalRoot.textContent).not.toContain('Copied .conf snippet.')
+  })
+
   it('exports the configured central style and its enabled add-ons as preview context', () => {
     const catalog = getSharpMipDisplayCatalog()
     view = mount(DisplayCombinationsPanel, {

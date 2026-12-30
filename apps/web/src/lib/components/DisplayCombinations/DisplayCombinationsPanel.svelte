@@ -52,7 +52,7 @@
   import Modal from '../Common/Modal.svelte'
   import CentralStatusPreview from './CentralStatusPreview.svelte'
   import PairedThemes from './PairedThemes.svelte'
-  import { livePair, previewClock } from './paired-preview.svelte.js'
+  import { livePair, pairedPlaying } from './paired-preview.svelte.js'
   import SharpMipPreview from './SharpMipPreview.svelte'
   import '../MacroPanel.css'
   import '../DefinitionDialog.css'
@@ -141,10 +141,11 @@
   let isOpen = $state(false)
   let activeFilter = $state<DisplayFilterTab>('all')
   let previewOnBoard = $state(false)
-  let pairedMode = $state(false)
+  let pairedRequested = $state(false)
   let pairedPresetId = $state('')
   const themes = $derived(catalog ? getPairedDisplayPresets(catalog) : [])
-  const selectedPair = $derived(pairedMode ? themes.find(theme => theme.id === pairedPresetId) : undefined)
+  const selectedPair = $derived(pairedRequested ? themes.find(theme => theme.id === pairedPresetId) : undefined)
+  const pairedMode = $derived(Boolean(selectedPair))
   const pairAvailable = $derived(selectedPair && isPairedDisplayPresetAvailable(selectedPair))
   let centralStyleSelection = $state(DEFAULT_CENTRAL_STYLE_SELECTION)
   let centralPresetId = $state<string | null>(null)
@@ -152,7 +153,14 @@
   let inverted = $state(false)
   let rotate180 = $state(false)
   let durationMsText = $state(String(DEFAULT_DISPLAY_DURATION_MS))
-  let playing = $state(false)
+  let mixPlaying = $state(false)
+  const playing = $derived(pairedMode ? $pairedPlaying : mixPlaying)
+
+  function togglePlayback() {
+    if (pairedMode) $pairedPlaying = !$pairedPlaying
+    else mixPlaying = !mixPlaying
+  }
+
   let reducedMotion = $state(false)
   let stagedResult = $state<StagedDisplayConfig | null>(null)
   let stageError = $state('')
@@ -174,10 +182,10 @@
     }
     const media = window.matchMedia('(prefers-reduced-motion: reduce)')
     reducedMotion = media.matches
-    if (media.matches) playing = false
+    if (media.matches) mixPlaying = false
     const onChange = (event: MediaQueryListEvent) => {
       reducedMotion = event.matches
-      if (event.matches) playing = false
+      if (event.matches) mixPlaying = false
     }
     media.addEventListener?.('change', onChange)
     return () => {
@@ -283,10 +291,9 @@
       : undefined
   )
 
-  const elapsed = previewClock(() => isOpen && pairedMode, () => playing)
   $effect(() => {
     if (!isOpen || !match.eligible) return
-    livePair.set(selectedPair ? { pairedPresetId: selectedPair.id, inverted, rotate180, elapsed: elapsed() } : null)
+    livePair.set(selectedPair ? { pairedPresetId: selectedPair.id, inverted, rotate180 } : null)
   })
   $effect(() => {
     if (isOpen) return () => livePair.set(undefined)
@@ -396,13 +403,13 @@
     stagedResult = staged
     const configuredPair = staged ? staged.pairedPresetId
       : catalog && parsePairedDisplayPresetKconfig(catalog, currentKconfigLines)?.pairedPresetId
-    pairedPresetId = configuredPair ?? themes[0]?.id ?? ''
-    pairedMode = Boolean(configuredPair && themes.some(theme => theme.id === configuredPair))
+    pairedRequested = themes.some(theme => theme.id === configuredPair)
+    pairedPresetId = validPairId(configuredPair)
     touchedInverted = false
     rotate180 = canRotate180 && (seededKconfigState.rotateVal ?? effectiveDefaultRotate180)
     inverted = seededKconfigState.invertedVal ?? false
     reducedMotion = getReducedMotionPreference()
-    playing = !reducedMotion
+    mixPlaying = !reducedMotion
     stageError = ''
 
     // The panel is keyed by source and report. Reopening a staged pair in
@@ -452,10 +459,26 @@
     }
   })
 
-  function selectMode(paired: boolean) {
-    pairedMode = paired
-    stageError = ''
+  function validPairId(id: string | null | undefined) {
+    return themes.find(theme => theme.id === id)?.id ?? themes[0]?.id ?? ''
+  }
+
+  function clearCopyFeedback() {
+    copyRequest++
     copyFeedback = null
+  }
+
+  function selectMode(paired: boolean) {
+    if (paired) pairedPresetId = validPairId(pairedPresetId)
+    pairedRequested = paired
+    stageError = ''
+    clearCopyFeedback()
+  }
+
+  function selectPair(id: string) {
+    pairedPresetId = id
+    stageError = ''
+    clearCopyFeedback()
   }
 
   function openDialog() {
@@ -468,8 +491,7 @@
     isOpen = false
     stagedResult = null
     stageError = ''
-    copyRequest++
-    copyFeedback = null
+    clearCopyFeedback()
     onClose?.()
   }
 
@@ -571,7 +593,7 @@
     <Button
       variant="outline"
       aria-label={playing ? 'Pause preview' : 'Play preview'}
-      onclick={() => { playing = !playing }}
+      onclick={togglePlayback}
     >
       {playing ? 'Pause' : 'Play'}
     </Button>
@@ -581,7 +603,7 @@
       disabled={!canInvert}
       onclick={() => { inverted = !inverted; touchedInverted = true }}
     >
-      {#if pairedMode && inverted}<span aria-hidden="true">✓</span>{/if}Dark background
+      {#if pairedMode && inverted}<span aria-hidden="true">✓</span>{/if} Dark background
     </Button>
     <Button
       variant="outline"
@@ -590,7 +612,7 @@
       disabled={!canRotate180}
       onclick={() => { rotate180 = !rotate180 }}
     >
-      {#if pairedMode && rotate180}<span aria-hidden="true">✓</span>{/if}180°
+      {#if pairedMode && rotate180}<span aria-hidden="true">✓</span>{/if} 180°
     </Button>
     {#if supportsDuration}
       <label class="display-duration-field">
@@ -700,7 +722,7 @@
 </Button>
 
 {#if previewOnBoard}
-  <Button variant="outline" aria-label={playing ? 'Pause preview' : 'Play preview'} onclick={() => { playing = !playing }}>
+  <Button variant="outline" aria-label={playing ? 'Pause preview' : 'Play preview'} onclick={togglePlayback}>
     {playing ? 'Pause' : 'Play'}
   </Button>
 {:else if isOpen}
@@ -764,9 +786,9 @@
               your LVGL central style, add-ons and peripheral artwork.
               {#if sandbox}This layout has no display coordinates, so previews appear here only.{/if}</p>
             {@render previewOptions()}
-            <PairedThemes {themes} selectedId={selectedPair.id} elapsed={elapsed()}
+            <PairedThemes {themes} selectedId={selectedPair.id}
               {inverted} rotate180={visualPreviewRotation === 180}
-              onSelect={id => { pairedPresetId = id; stageError = '' }} />
+              onSelect={selectPair} />
           {:else}
           <div class="display-tabs" role="tablist" aria-label="Filter display presets">
             {#each DISPLAY_FILTER_TABS as tab, tabIndex}

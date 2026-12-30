@@ -1,7 +1,23 @@
 import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { applyDisplayConfigPatch, findPairedDisplayPreset, getSharpMipDisplayCatalog, type DisplayConfigPatch } from '../packages/keymap-core/dist/index.js'
 import { expect, test, type Page } from '@playwright/test'
 import { HEAD_SHA, REPO_FULL_NAME, installGithubMocks } from './github-mock'
 import { clickAndDownload, openSource, skipCoachAndOpenEditor } from './helpers'
+
+// The workspace has no mandatory axe dependency. Run the audit when the adapter is installed.
+const loadDependency = createRequire(resolve('package.json'))
+function optionalAxe() {
+  try {
+    loadDependency.resolve('@axe-core/playwright')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'MODULE_NOT_FOUND') return null
+    throw error
+  }
+  return loadDependency('@axe-core/playwright').AxeBuilder
+}
+const AxeBuilder = optionalAxe()
 
 test.beforeEach(async ({ context, baseURL }) => {
   const origin = new URL(baseURL!).origin
@@ -200,8 +216,10 @@ for (const scheme of ['light', 'dark']) {
   test(`Paired themes offer offline previews and credits in ${scheme} mode`, async ({ page }) => {
     await page.setViewportSize(scheme === 'light' ? { width: 360, height: 640 } : { width: 1280, height: 800 })
     await page.addInitScript(value => localStorage.setItem('color-scheme-preference', value), scheme)
-    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.emulateMedia({ reducedMotion: scheme === 'light' ? 'reduce' : 'no-preference' })
     await skipCoachAndOpenEditor(page)
+    // Also cover a system preference change before the first paired preview mounts.
+    if (scheme === 'dark') await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.getByRole('button', { name: 'Displays', exact: true }).click()
     const panel = page.getByRole('dialog', { name: 'Display combinations' })
     await panel.getByRole('button', { name: /Compact Available/ }).click()
@@ -210,13 +228,22 @@ for (const scheme of ['light', 'dark']) {
     await panel.getByRole('button', { name: /Urchin Loop/ }).click()
     await panel.getByRole('textbox', { name: 'Total duration (ms)' }).fill('4800')
     const paired = panel.getByRole('button', { name: 'Paired Community Themes' })
+    const origin = new URL(page.url()).origin
+    const external: string[] = []
+    page.on('request', request => {
+      if (new URL(request.url()).origin !== origin) external.push(request.url())
+    })
     await paired.press('Enter')
     await expect(paired).toHaveAttribute('aria-pressed', 'true')
+    await expect(panel.getByRole('button', { name: 'Play preview', exact: true })).toBeVisible()
     const themes = panel.getByRole('group', { name: 'Keebart themes' })
     await expect(themes.getByRole('article')).toHaveCount(10)
     await expect(themes.locator('canvas[width="68"][height="160"]')).toHaveCount(20)
     await expect(themes.getByText(/OLED 64×128 · Future wired support/)).toHaveCount(5)
     await expect(themes.getByRole('link')).toHaveCount(10)
+    await expect(themes.locator('button div')).toHaveCount(0)
+    await expect(themes.getByRole('button', { pressed: true })).not.toHaveAccessibleName(/✓/)
+    await expect(themes.getByRole('link', { name: 'am-zed on GitHub' }).first()).toHaveAttribute('href', 'https://github.com/am-zed')
     await expect(themes.getByRole('link', { name: 'Kaaybi on GitHub' })).toHaveAttribute('href', 'https://github.com/kaybi-gh')
     for (const label of ['Battery saver', 'Balanced', 'Always animated', 'MIT']) {
       await expect(themes.getByText(label, { exact: true }).first()).toBeVisible()
@@ -270,6 +297,16 @@ for (const scheme of ['light', 'dark']) {
       await expect(card.getByText(credit)).toBeVisible()
     }
     expect(await panel.locator('.display-gallery').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    if (AxeBuilder) {
+      const audit = await new AxeBuilder({ page }).include('.display-combinations-panel')
+        // Avoid axe fetching the app shell's external font stylesheet during the offline assertion.
+        .options({ preload: false })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+      expect(audit.violations).toEqual([])
+    }
+    await panel.getByRole('button', { name: 'Play preview', exact: true }).click()
+    await expect(themes.locator('canvas[data-preset="frog_pond"]').first()).toHaveAttribute('data-frame', /^[1-5]$/)
+    expect(external).toEqual([])
     await panel.getByRole('button', { name: 'Mix & Match' }).click()
     await expect(rgb).toBeChecked()
     await expect(panel.getByRole('button', { name: /Compact Available/ })).toHaveAttribute('aria-pressed', 'true')
@@ -318,28 +355,32 @@ test('Both paired screens stay synchronized with the keyboard while paused, inve
   await expect(page.locator('.display-slot-overlay canvas')).toHaveCount(0)
 })
 
-test('An implemented theme exports and stages a paired GitHub patch, then restores Mix & Match', async ({ page, context }) => {
+async function openPairedGithub(page: Page) {
   const keymapPath = 'config/display.keymap'
   const github = await installGithubMocks(page, { paths: [keymapPath] })
-  const pairLines = [
-    'CONFIG_SHARP_MIP_KEEBART_PRESET=y',
-    'CONFIG_SHARP_MIP_KEEBART_PRESET_FAMYLIAR=y',
-    'CONFIG_SHARP_MIP_ROTATE_180=y',
-    'CONFIG_SHARP_MIP_WIDGET_INVERTED=y'
-  ]
-  await page.route('**/github/keyboard-files/**', route =>
-    route.request().method() === 'GET' ? route.fulfill({ json: {
+  const catalog = structuredClone(getSharpMipDisplayCatalog())
+  findPairedDisplayPreset(catalog, 'famyliar')!.implemented = true
+  const slots = ['central', 'peripheral'].map((role, i) => ({
+    role, driver: 'sharp_mip', width_px: 160, height_px: 68, orientation: 'portrait',
+    rotation_deg: 0, x: i * 2, y: 1, w: 1, h: 2
+  }))
+  const initialConf = 'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y'
+  await page.route('**/github/keyboard-files/**', route => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const conf = github.commits.reduce<string>((previous, commit) => {
+      const { displayConfig } = commit as { displayConfig: DisplayConfigPatch }
+      return applyDisplayConfigPatch(catalog, previous, displayConfig)
+    }, initialConf)
+    return route.fulfill({ json: {
       info: { layouts: { default: { layout: [{ x: 0, y: 0, row: 0, col: 0 }] } } },
       keymap: { keyboard: 'test', layer_names: ['base'], layers: [[{ value: '&kp', params: [{ value: 'A', params: [] }] }]] },
       headSha: HEAD_SHA, keymapPath, ownershipMode: 'scoped', jsonChoiceRequired: false,
       displayConfig: {
-        supported: true, driver: 'sharp_mip', confPath: 'config/display.conf',
-        confLines: github.commits.length ? pairLines : ['CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y']
+        supported: true, driver: 'sharp_mip', confPath: 'config/display.conf', slots, confLines: conf.split('\n')
       }
-    } }) : route.fallback())
-  await page.emulateMedia({ reducedMotion: 'reduce' })
+    } })
+  })
   await skipCoachAndOpenEditor(page)
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
   // Enable one fixture in this isolated Vite page. Production firmware support stays gated.
   await page.evaluate(async () => {
     const moduleUrl = performance.getEntriesByType('resource').find(entry =>
@@ -354,12 +395,58 @@ test('An implemented theme exports and stages a paired GitHub patch, then restor
   await launcher.click()
   const panel = page.getByRole('dialog', { name: 'Display combinations' })
   const stage = panel.getByRole('button', { name: 'Stage display config' })
+  return { github, launcher, panel, stage }
+}
+
+test('Pausing a staged theme keeps the same keyboard pixels after closing and reopening', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const { launcher, panel, stage } = await openPairedGithub(page)
+  await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
+  await panel.getByRole('button', { name: 'Famyliar' }).click()
+  const screens = page.locator('.display-slot-overlay canvas[data-preset="famyliar"]')
+  await expect(screens).toHaveCount(2)
+  await expect(screens.first()).toHaveAttribute('data-frame', /^[1-5]$/)
+  await panel.getByRole('button', { name: 'Pause preview' }).click()
+  const snapshot = () => screens.evaluateAll(nodes => nodes.map(node => ({
+    frame: node.getAttribute('data-frame'), pixels: (node as HTMLCanvasElement).toDataURL()
+  })))
+  const paused = await snapshot()
+  await stage.click()
+  await panel.getByRole('button', { name: 'Done' }).click()
+  await expect(panel).toBeHidden()
+  expect(await snapshot()).toEqual(paused)
+  await page.waitForTimeout(500)
+  expect(await snapshot()).toEqual(paused)
+  await launcher.click()
+  await expect(panel.getByRole('button', { name: 'Play preview', exact: true })).toBeVisible()
+  expect(await snapshot()).toEqual(paused)
+  await panel.getByRole('button', { name: 'Play preview', exact: true }).click()
+  await panel.getByRole('button', { name: 'Done' }).click()
+  await expect(screens.first()).not.toHaveAttribute('data-frame', paused[0].frame!)
+})
+
+test('An implemented theme exports and stages a paired GitHub patch, then restores Mix & Match', async ({ page, context }) => {
+  const pairLines = [
+    'CONFIG_SHARP_MIP_KEEBART_PRESET=y',
+    'CONFIG_SHARP_MIP_KEEBART_PRESET_FAMYLIAR=y',
+    'CONFIG_SHARP_MIP_ROTATE_180=y',
+    'CONFIG_SHARP_MIP_WIDGET_INVERTED=y'
+  ]
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const { github, launcher, panel, stage } = await openPairedGithub(page)
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
   await panel.getByRole('button', { name: /Urchin Loop/ }).click()
   await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
   await expect(stage).toBeDisabled()
   await panel.getByRole('button', { name: 'Famyliar' }).click()
   await panel.getByRole('button', { name: 'Dark background' }).click()
   await panel.getByRole('button', { name: 'Rotate 180°' }).click()
+  const controls = panel.getByRole('group', { name: 'Preview controls' })
+  const pressed = controls.getByRole('button', { pressed: true })
+  await expect(pressed).toHaveCount(2)
+  const gaps = await pressed.evaluateAll(buttons => buttons.map(button => getComputedStyle(button).columnGap))
+  expect(gaps[0]).toBe(gaps[1])
+  expect(parseFloat(gaps[0])).toBeGreaterThan(0)
   const diff = panel.locator('.display-diff-pre')
   await expect(diff).toContainText('- CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y')
   for (const line of pairLines) await expect(diff).toContainText('+ ' + line)
@@ -369,6 +456,9 @@ test('An implemented theme exports and stages a paired GitHub patch, then restor
   await panel.getByRole('button', { name: 'Copy .conf' }).click()
   await expect(panel.getByText('Copied .conf snippet.')).toBeVisible()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(snippet)
+  await panel.getByRole('button', { name: 'Forest Friends' }).click()
+  await panel.getByRole('button', { name: 'Famyliar' }).click()
+  await expect(panel.getByText('Copied .conf snippet.')).toHaveCount(0)
   await stage.click()
   await expect(panel.getByRole('status', { name: 'Display config staged' })).toBeVisible()
   await panel.getByRole('button', { name: 'Done' }).click()
@@ -396,4 +486,17 @@ test('An implemented theme exports and stages a paired GitHub patch, then restor
   await panel.getByRole('button', { name: 'Done' }).click()
   await launcher.click()
   await expect(panel.getByRole('button', { name: 'Mix & Match', pressed: true })).toBeVisible()
+  await panel.getByRole('button', { name: 'Done' }).click()
+  await commit.click()
+  await expect.poll(() => github.commits.length).toBe(2)
+  expect((github.commits[1] as { displayConfig: unknown }).displayConfig).toEqual({
+    confPath: 'config/display.conf', presetId: 'random_boot_balloon_mountain', centralStyleId: 'compact',
+    inverted: true, rotate180: true
+  })
+  await expect(launcher).toHaveAccessibleName('Displays')
+  await expect(page.locator('.display-slot-overlay canvas')).toHaveCount(0)
+  await launcher.click()
+  await expect(panel.getByRole('button', { name: 'Mix & Match', pressed: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: /Compact Available/, pressed: true })).toBeVisible()
+  await expect(diff).not.toContainText('KEEBART_PRESET')
 })

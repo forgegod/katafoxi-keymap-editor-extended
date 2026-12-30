@@ -2,10 +2,9 @@
   import { isPairedDisplayPresetAvailable, type PairedDisplayPreset } from '@keymap-editor/keymap-core'
   import PairedScreen from './PairedScreen.svelte'
 
-  let { themes, selectedId, elapsed, inverted, rotate180, onSelect }: {
+  let { themes, selectedId, inverted, rotate180, onSelect }: {
     themes: PairedDisplayPreset[]
     selectedId: string
-    elapsed: number
     inverted: boolean
     rotate180: boolean
     onSelect: (id: string) => void
@@ -13,10 +12,22 @@
 
   const animationLabels = { events: 'Battery saver', balanced: 'Balanced', always: 'Always animated' }
   const sides = ['left', 'right'] as const
+
+  function githubProfile(value: string) {
+    try {
+      const url = new URL(value)
+      if (url.protocol !== 'https:' || url.hostname !== 'github.com' || url.port || url.username || url.password) return
+      const owner = /^\/([A-Za-z0-9-]+)(?:\/|$)/.exec(url.pathname)?.[1]
+      if (owner) return new URL('/' + owner, url.origin).href
+    } catch {
+      return undefined
+    }
+  }
 </script>
 
 <div class="paired-themes" role="group" aria-label="Keebart themes">
   {#each themes as theme (theme.id)}
+    {@const profile = githubProfile(theme.author.github)}
     {@const selected = selectedId === theme.id}
     {@const available = isPairedDisplayPresetAvailable(theme)}
     <article class="paired-theme" aria-label={theme.name}>
@@ -28,13 +39,13 @@
       >
         <span class="display-preset-title-row">
           <span class="display-preset-title">{theme.name}</span>
-          {#if selected}<span>✓ Selected</span>{/if}
+          {#if selected}<span><span aria-hidden="true">✓</span> Selected</span>{/if}
         </span>
-        <div class="paired-screens">
+        <span class="paired-screens">
           {#each sides as side}
-            <PairedScreen presetId={theme.id} {side} {elapsed} {inverted} {rotate180} />
+            <PairedScreen presetId={theme.id} {side} {inverted} {rotate180} />
           {/each}
-        </div>
+        </span>
         <span>{theme.tagline}</span>
         <span class="display-preset-meta">
           {available ? 'Available' : theme.implemented ? 'Preview only · License pending' : 'Preview only · Firmware support pending'}
@@ -48,8 +59,12 @@
         {/if}
       </div>
       <div>
-        By <a class="display-addon-link" href={theme.author.github.split('/').slice(0, 4).join('/')}
-          target="_blank" rel="noopener noreferrer">{theme.author.name} on GitHub</a>
+        By
+        {#if profile}
+          <a class="display-addon-link" href={profile} target="_blank" rel="noopener noreferrer">{theme.author.name} on GitHub</a>
+        {:else}
+          {theme.author.name}
+        {/if}
       </div>
       <details>
         <summary>{theme.license.attributions.length > 1 ? theme.license.artwork : 'MIT credits'}</summary>

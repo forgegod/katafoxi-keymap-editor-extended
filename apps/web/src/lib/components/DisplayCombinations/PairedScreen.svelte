@@ -5,11 +5,11 @@
     KEEBART_PREVIEW_HEIGHT,
     KEEBART_PREVIEW_WIDTH
   } from '@keymap-editor/keymap-core'
+  import { pairedElapsed } from './paired-preview.svelte.js'
 
-  let { presetId, side, elapsed, inverted = false, rotate180 = false, compact = false }: {
+  let { presetId, side, inverted = false, rotate180 = false, compact = false }: {
     presetId: string
     side: 'left' | 'right'
-    elapsed: number
     inverted?: boolean
     rotate180?: boolean
     compact?: boolean
@@ -17,7 +17,7 @@
 
   let canvas: HTMLCanvasElement
   const frames = $derived(getKeebartPresetPreviewFrames(presetId))
-  const index = $derived(frames ? Math.floor(elapsed / frames.frameDurationMs) % frames.left.length : 0)
+  const index = $derived(frames ? Math.floor($pairedElapsed / frames.frameDurationMs) % frames.left.length : 0)
   const frame = $derived(frames?.[side][index])
 
   $effect(() => {
@@ -35,8 +35,8 @@
   })
 </script>
 
-<div class="mip-preview" data-compact={compact}>
-  <div class="mip-bezel" aria-hidden={!compact} role="img" aria-label={side === 'left' ? 'Left display preview' : 'Right display preview'}>
+<span class="mip-preview" data-compact={compact}>
+  <span class="mip-bezel" aria-hidden={!compact} role="img" aria-label={side === 'left' ? 'Left display preview' : 'Right display preview'}>
     <canvas
       bind:this={canvas}
       width={KEEBART_PREVIEW_WIDTH}
@@ -46,9 +46,9 @@
       data-frame={index}
       aria-hidden="true"
     ></canvas>
-  </div>
+  </span>
   {#if !compact}<span>{side === 'left' ? 'Left' : 'Right'}</span>{/if}
-</div>
+</span>
 
 <style>
   canvas {

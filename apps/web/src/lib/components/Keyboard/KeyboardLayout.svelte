@@ -14,7 +14,7 @@
   } from '../../display-combinations'
   import { getKeyStyles } from '../../key-units'
   import PairedScreen from '../DisplayCombinations/PairedScreen.svelte'
-  import { livePair, previewClock } from '../DisplayCombinations/paired-preview.svelte.js'
+  import { livePair } from '../DisplayCombinations/paired-preview.svelte.js'
   import SharpMipPreview from '../DisplayCombinations/SharpMipPreview.svelte'
   import Key from './Keys/Key.svelte'
 
@@ -90,7 +90,6 @@
   })
 
   const paired = $derived($livePair === undefined ? displayPreviews?.paired : $livePair)
-  const elapsed = previewClock(() => Boolean(displaySlots?.length && paired && !$livePair), () => !reducedMotion)
 
   const BLANK: KeyBindingNode = { value: '&none', params: [] }
 
@@ -213,7 +212,6 @@
             side={slot.role === 'central' ? 'left' : 'right'}
             inverted={paired.inverted}
             rotate180={(paired.rotate180 ?? (slot.rotation_deg === 180)) !== (slot.rotation_deg === 180)}
-            elapsed={$livePair?.elapsed ?? elapsed()}
             compact
           />
         {:else}
