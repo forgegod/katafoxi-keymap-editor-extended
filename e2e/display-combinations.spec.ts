@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
-import { applyDisplayConfigPatch, findPairedDisplayPreset, getSharpMipDisplayCatalog, type DisplayConfigPatch } from '../packages/keymap-core/dist/index.js'
+import { applyDisplayConfigPatch, getPairedDisplayPresets, getSharpMipDisplayCatalog, type DisplayConfigPatch } from '../packages/keymap-core/dist/index.js'
 import { expect, test, type Page } from '@playwright/test'
 import { HEAD_SHA, REPO_FULL_NAME, installGithubMocks } from './github-mock'
 import { clickAndDownload, openSource, skipCoachAndOpenEditor } from './helpers'
@@ -249,9 +249,10 @@ for (const scheme of ['light', 'dark']) {
       await expect(themes.getByText(label, { exact: true }).first()).toBeVisible()
     }
     await expect(panel.getByRole('button', { name: 'Stage display config' })).toBeDisabled()
-    await expect(panel.getByRole('button', { name: /Copy|Export/ })).toHaveCount(0)
-    await expect(panel.getByText(/Firmware support is pending/)).toBeVisible()
-    await expect(panel.locator('.display-diff-pre')).toHaveCount(0)
+    await expect(themes.getByText('Available', { exact: true })).toHaveCount(10)
+    await expect(panel.getByRole('button', { name: 'Copy .conf' })).toBeEnabled()
+    await expect(panel.getByRole('button', { name: 'Export .conf' })).toBeEnabled()
+    await expect(panel.locator('.display-diff-pre')).toContainText('+ CONFIG_SHARP_MIP_KEEBART_PRESET=y')
     await expect(paired).toBeFocused()
     const contrast = await panel.evaluate(root => {
       const canvas = document.createElement('canvas')
@@ -281,7 +282,8 @@ for (const scheme of ['light', 'dark']) {
       }
       return {
         text: ['.paired-theme .display-preset-title', '.paired-theme .display-preset-meta', '.paired-theme .display-chip',
-          '.paired-theme a', '.paired-theme summary', '.paired-gallery .display-warnings', '.display-mode button'].map(s => ratio(s)),
+          '.paired-theme a', '.paired-theme summary', '.display-mode button',
+          '.display-diff-box .display-reflash-notice', '.display-diff-line.is-add'].map(s => ratio(s)),
         controls: [ratio('.display-mode button:focus-visible', 'outline-color'),
           ratio('.paired-theme button[aria-pressed=false]', 'border-top-color'), ratio('.display-controls button', 'border-top-color')]
       }
@@ -358,8 +360,7 @@ test('Both paired screens stay synchronized with the keyboard while paused, inve
 async function openPairedGithub(page: Page) {
   const keymapPath = 'config/display.keymap'
   const github = await installGithubMocks(page, { paths: [keymapPath] })
-  const catalog = structuredClone(getSharpMipDisplayCatalog())
-  findPairedDisplayPreset(catalog, 'famyliar')!.implemented = true
+  const catalog = getSharpMipDisplayCatalog()
   const slots = ['central', 'peripheral'].map((role, i) => ({
     role, driver: 'sharp_mip', width_px: 160, height_px: 68, orientation: 'portrait',
     rotation_deg: 0, x: i * 2, y: 1, w: 1, h: 2
@@ -381,13 +382,6 @@ async function openPairedGithub(page: Page) {
     } })
   })
   await skipCoachAndOpenEditor(page)
-  // Enable one fixture in this isolated Vite page. Production firmware support stays gated.
-  await page.evaluate(async () => {
-    const moduleUrl = performance.getEntriesByType('resource').find(entry =>
-      entry.name.includes('/keymap-core/src/display-combinations.ts'))!.name
-    const core = await import(moduleUrl)
-    core.findPairedDisplayPreset(core.getSharpMipDisplayCatalog(), 'famyliar').implemented = true
-  })
   await openSource(page, 'GitHub')
   await page.getByLabel('Keymap file', { exact: true }).selectOption(keymapPath)
   await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName(`${REPO_FULL_NAME} · main`)
@@ -425,78 +419,82 @@ test('Pausing a staged theme keeps the same keyboard pixels after closing and re
   await expect(screens.first()).not.toHaveAttribute('data-frame', paused[0].frame!)
 })
 
-test('An implemented theme exports and stages a paired GitHub patch, then restores Mix & Match', async ({ page, context }) => {
-  const pairLines = [
-    'CONFIG_SHARP_MIP_KEEBART_PRESET=y',
-    'CONFIG_SHARP_MIP_KEEBART_PRESET_FAMYLIAR=y',
-    'CONFIG_SHARP_MIP_ROTATE_180=y',
-    'CONFIG_SHARP_MIP_WIDGET_INVERTED=y'
-  ]
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  const { github, launcher, panel, stage } = await openPairedGithub(page)
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
-  await panel.getByRole('button', { name: /Urchin Loop/ }).click()
-  await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
-  await expect(stage).toBeDisabled()
-  await panel.getByRole('button', { name: 'Famyliar' }).click()
-  await panel.getByRole('button', { name: 'Dark background' }).click()
-  await panel.getByRole('button', { name: 'Rotate 180°' }).click()
-  const controls = panel.getByRole('group', { name: 'Preview controls' })
-  const pressed = controls.getByRole('button', { pressed: true })
-  await expect(pressed).toHaveCount(2)
-  const gaps = await pressed.evaluateAll(buttons => buttons.map(button => getComputedStyle(button).columnGap))
-  expect(gaps[0]).toBe(gaps[1])
-  expect(parseFloat(gaps[0])).toBeGreaterThan(0)
-  const diff = panel.locator('.display-diff-pre')
-  await expect(diff).toContainText('- CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y')
-  for (const line of pairLines) await expect(diff).toContainText('+ ' + line)
-  const download = await clickAndDownload(page, panel.getByRole('button', { name: 'Export .conf' }))
-  const snippet = await readFile(await download.path(), 'utf8')
-  expect(snippet.split('\n').filter(line => line.startsWith('CONFIG_'))).toEqual(pairLines)
-  await panel.getByRole('button', { name: 'Copy .conf' }).click()
-  await expect(panel.getByText('Copied .conf snippet.')).toBeVisible()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(snippet)
-  await panel.getByRole('button', { name: 'Forest Friends' }).click()
-  await panel.getByRole('button', { name: 'Famyliar' }).click()
-  await expect(panel.getByText('Copied .conf snippet.')).toHaveCount(0)
-  await stage.click()
-  await expect(panel.getByRole('status', { name: 'Display config staged' })).toBeVisible()
-  await panel.getByRole('button', { name: 'Done' }).click()
-  await launcher.click()
-  await expect(panel.getByRole('button', { name: 'Famyliar', pressed: true })).toBeVisible()
-  await panel.getByRole('button', { name: 'Mix & Match' }).click()
-  await expect(panel.getByRole('button', { name: /Urchin Loop/, pressed: true })).toBeVisible()
-  await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
-  await panel.getByRole('button', { name: 'Done' }).click()
-  const commit = page.getByRole('button', { name: 'Commit', exact: true })
-  await commit.click()
-  await expect.poll(() => github.commits.length).toBe(1)
-  expect((github.commits[0] as { displayConfig: unknown }).displayConfig).toEqual({
-    confPath: 'config/display.conf', pairedPresetId: 'famyliar', inverted: true, rotate180: true
+for (const theme of getPairedDisplayPresets()) {
+  test(`${theme.name} exports and commits through GitHub, then restores Mix & Match`, async ({ page, context }) => {
+    const pairLines = [
+      'CONFIG_SHARP_MIP_KEEBART_PRESET=y',
+      `${theme.kconfigSymbol}=y`,
+      'CONFIG_SHARP_MIP_ROTATE_180=y',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=y'
+    ]
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const { github, launcher, panel, stage } = await openPairedGithub(page)
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin })
+    await panel.getByRole('button', { name: /Urchin Loop/ }).click()
+    await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
+    await expect(stage).toBeEnabled()
+    const card = panel.getByRole('article', { name: theme.name, exact: true }).getByRole('button')
+    await card.click()
+    await expect(page.locator(`.display-slot-overlay canvas[data-preset="${theme.id}"]`)).toHaveCount(2)
+    await panel.getByRole('button', { name: 'Dark background' }).click()
+    await panel.getByRole('button', { name: 'Rotate 180°' }).click()
+    const controls = panel.getByRole('group', { name: 'Preview controls' })
+    const pressed = controls.getByRole('button', { pressed: true })
+    await expect(pressed).toHaveCount(2)
+    const gaps = await pressed.evaluateAll(buttons => buttons.map(button => getComputedStyle(button).columnGap))
+    expect(gaps[0]).toBe(gaps[1])
+    expect(parseFloat(gaps[0])).toBeGreaterThan(0)
+    const diff = panel.locator('.display-diff-pre')
+    await expect(diff).toContainText('- CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y')
+    for (const line of pairLines) await expect(diff).toContainText('+ ' + line)
+    const download = await clickAndDownload(page, panel.getByRole('button', { name: 'Export .conf' }))
+    const snippet = await readFile(await download.path(), 'utf8')
+    expect(snippet.split('\n').filter(line => line.startsWith('CONFIG_'))).toEqual(pairLines)
+    await panel.getByRole('button', { name: 'Copy .conf' }).click()
+    await expect(panel.getByText('Copied .conf snippet.')).toBeVisible()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(snippet)
+    await panel.getByRole('group', { name: 'Keebart themes' }).getByRole('button', { pressed: false }).first().click()
+    await card.click()
+    await expect(panel.getByText('Copied .conf snippet.')).toHaveCount(0)
+    await stage.click()
+    await expect(panel.getByRole('status', { name: 'Display config staged' })).toBeVisible()
+    await panel.getByRole('button', { name: 'Done' }).click()
+    await launcher.click()
+    await expect(card).toHaveAttribute('aria-pressed', 'true')
+    await panel.getByRole('button', { name: 'Mix & Match' }).click()
+    await expect(panel.getByRole('button', { name: /Urchin Loop/, pressed: true })).toBeVisible()
+    await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
+    await panel.getByRole('button', { name: 'Done' }).click()
+    const commit = page.getByRole('button', { name: 'Commit', exact: true })
+    await commit.click()
+    await expect.poll(() => github.commits.length).toBe(1)
+    expect((github.commits[0] as { displayConfig: unknown }).displayConfig).toEqual({
+      confPath: 'config/display.conf', pairedPresetId: theme.id, inverted: true, rotate180: true
+    })
+    await expect(commit).toBeDisabled()
+    await expect(launcher).toHaveAccessibleName('Displays')
+    await launcher.click()
+    await expect(card).toHaveAttribute('aria-pressed', 'true')
+    await panel.getByRole('button', { name: 'Mix & Match' }).click()
+    await panel.getByRole('button', { name: /Compact Available/ }).click()
+    await expect(diff).toContainText('- CONFIG_SHARP_MIP_KEEBART_PRESET=y')
+    await expect(diff).toContainText(`- ${theme.kconfigSymbol}=y`)
+    await stage.click()
+    await panel.getByRole('button', { name: 'Done' }).click()
+    await launcher.click()
+    await expect(panel.getByRole('button', { name: 'Mix & Match', pressed: true })).toBeVisible()
+    await panel.getByRole('button', { name: 'Done' }).click()
+    await commit.click()
+    await expect.poll(() => github.commits.length).toBe(2)
+    expect((github.commits[1] as { displayConfig: unknown }).displayConfig).toEqual({
+      confPath: 'config/display.conf', presetId: 'random_boot_balloon_mountain', centralStyleId: 'compact',
+      inverted: true, rotate180: true
+    })
+    await expect(launcher).toHaveAccessibleName('Displays')
+    await expect(page.locator('.display-slot-overlay canvas')).toHaveCount(0)
+    await launcher.click()
+    await expect(panel.getByRole('button', { name: 'Mix & Match', pressed: true })).toBeVisible()
+    await expect(panel.getByRole('button', { name: /Compact Available/, pressed: true })).toBeVisible()
+    await expect(diff).not.toContainText('KEEBART_PRESET')
   })
-  await expect(commit).toBeDisabled()
-  await expect(launcher).toHaveAccessibleName('Displays')
-  await launcher.click()
-  await expect(panel.getByRole('button', { name: 'Famyliar', pressed: true })).toBeVisible()
-  await panel.getByRole('button', { name: 'Mix & Match' }).click()
-  await panel.getByRole('button', { name: /Compact Available/ }).click()
-  await expect(diff).toContainText('- CONFIG_SHARP_MIP_KEEBART_PRESET=y')
-  await expect(diff).toContainText('- CONFIG_SHARP_MIP_KEEBART_PRESET_FAMYLIAR=y')
-  await stage.click()
-  await panel.getByRole('button', { name: 'Done' }).click()
-  await launcher.click()
-  await expect(panel.getByRole('button', { name: 'Mix & Match', pressed: true })).toBeVisible()
-  await panel.getByRole('button', { name: 'Done' }).click()
-  await commit.click()
-  await expect.poll(() => github.commits.length).toBe(2)
-  expect((github.commits[1] as { displayConfig: unknown }).displayConfig).toEqual({
-    confPath: 'config/display.conf', presetId: 'random_boot_balloon_mountain', centralStyleId: 'compact',
-    inverted: true, rotate180: true
-  })
-  await expect(launcher).toHaveAccessibleName('Displays')
-  await expect(page.locator('.display-slot-overlay canvas')).toHaveCount(0)
-  await launcher.click()
-  await expect(panel.getByRole('button', { name: 'Mix & Match', pressed: true })).toBeVisible()
-  await expect(panel.getByRole('button', { name: /Compact Available/, pressed: true })).toBeVisible()
-  await expect(diff).not.toContainText('KEEBART_PRESET')
-})
+}

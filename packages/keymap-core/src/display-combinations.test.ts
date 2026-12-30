@@ -65,13 +65,19 @@ const pairedIds = [
 describe('Sharp MiP paired catalog', () => {
   const catalog = getSharpMipDisplayCatalog()
 
-  it('keeps all ten pinned designs visible but unavailable until firmware ships', () => {
+  it('ships all ten pinned designs with measured per-half flash deltas', () => {
     const pairs = getPairedDisplayPresets(catalog)
     expect(pairs.map(p => p.id)).toEqual(pairedIds)
     expect(pairs.map(p => p.animationMode)).toEqual([
       'events', 'balanced', 'balanced', 'balanced', 'always', 'always', 'balanced', 'balanced', 'balanced', 'balanced'
     ])
-    expect(pairs).toEqual(sharpMipPresets.pairedPresets)
+    // Firmware 4f22a00 records signed flash deltas in the source catalog only.
+    expect(sharpMipPresets.pairedPresets.map(({ flashDeltaBytes }) => [flashDeltaBytes.left, flashDeltaBytes.right]))
+      .toEqual([
+        [-45452, -15396], [-37368, -8676], [-36240, -1464], [-43256, -11700], [-34900, 19528],
+        [-34900, 26368], [-46740, -16532], [-46336, -16328], [-46500, -16712], [-46808, -16328]
+      ])
+    expect(pairs).toEqual(sharpMipPresets.pairedPresets.map(({ flashDeltaBytes, ...pair }) => pair))
     expect(pairs.filter(p => p.displays.oled_64x128.supported).map(p => p.id))
       .toEqual(['keebart_horizon', 'famyliar', 'rolling', 'unix', 'vim'])
     for (const pair of pairs) {
@@ -81,7 +87,7 @@ describe('Sharp MiP paired catalog', () => {
         : { sourceFork: 'zmkee/keebart-display-presets', pinnedRef: '699909b08b70ac8bfe2d445a198482fd2893961f' }
       expect(pair).toMatchObject({
         ...source,
-        implemented: false,
+        implemented: true,
         license: { code: 'MIT', cleared: true },
         kconfigEnableSymbol: 'CONFIG_SHARP_MIP_KEEBART_PRESET',
         kconfigSymbol: `CONFIG_SHARP_MIP_KEEBART_PRESET_${pair.id.toUpperCase()}`
@@ -91,10 +97,9 @@ describe('Sharp MiP paired catalog', () => {
       expect(sharp.boards).toEqual(['corne_choc_pro_bt', 'sofle_choc_pro_bt', 'piantor_pro_bt'])
       expect(oled.activeTarget).toBe(false)
       expect(oled.boards).toEqual(oled.supported ? ['corne_choc_pro', 'sofle_choc_pro'] : [])
-      expect(isPairedDisplayPresetAvailable(pair)).toBe(false)
-      const implemented = { ...pair, implemented: true }
-      expect(isPairedDisplayPresetAvailable(implemented)).toBe(true)
-      expect(isPairedDisplayPresetAvailable({ ...implemented, license: { ...pair.license, cleared: false } })).toBe(false)
+      expect(isPairedDisplayPresetAvailable(pair)).toBe(true)
+      expect(isPairedDisplayPresetAvailable({ ...pair, implemented: false })).toBe(false)
+      expect(isPairedDisplayPresetAvailable({ ...pair, license: { ...pair.license, cleared: false } })).toBe(false)
     }
   })
 
@@ -181,17 +186,20 @@ describe('Sharp MiP paired catalog', () => {
 })
 
 const enablePair = 'CONFIG_SHARP_MIP_KEEBART_PRESET'
-const pairedCatalog = validateDisplayCatalog({
-  ...sharpMipPresets,
-  pairedPresets: sharpMipPresets.pairedPresets.map(pair => ({ ...pair, implemented: true }))
-})
+const pairedCatalog = getSharpMipDisplayCatalog()
+
+function unimplementedCatalog(id: string) {
+  const catalog = structuredClone(pairedCatalog)
+  findPairedDisplayPreset(catalog, id)!.implemented = false
+  return catalog
+}
 
 describe('paired Kconfig', () => {
-  it.each(pairedIds)('reads %s before firmware support and gates emission independently', id => {
+  it.each(pairedIds)('round trips %s and gates emission independently', id => {
     const lines = [`${enablePair}=y`, `${enablePair}_${id.toUpperCase()}=y`]
-    const bundled = getSharpMipDisplayCatalog()
-    expect(parsePairedDisplayPresetKconfig(bundled, lines)).toEqual({ pairedPresetId: id })
-    expect(() => emitPairedDisplayPresetKconfig(bundled, id)).toThrow(/unavailable/)
+    const pending = unimplementedCatalog(id)
+    expect(parsePairedDisplayPresetKconfig(pending, lines)).toEqual({ pairedPresetId: id })
+    expect(() => emitPairedDisplayPresetKconfig(pending, id)).toThrow(/unavailable/)
     const uncleared = structuredClone(pairedCatalog)
     findPairedDisplayPreset(uncleared, id)!.license.cleared = false
     expect(() => emitPairedDisplayPresetKconfig(uncleared, id)).toThrow(/unavailable/)
@@ -298,7 +306,7 @@ describe('display configuration mode changes', () => {
     ]) {
       expect(() => applyDisplayConfigPatch(pairedCatalog, '', { ...paired, ...other })).toThrow(/cannot combine/i)
     }
-    expect(() => applyDisplayConfigPatch(getSharpMipDisplayCatalog(), '', paired)).toThrow(/unavailable/)
+    expect(() => applyDisplayConfigPatch(unimplementedCatalog(paired.pairedPresetId), '', paired)).toThrow(/unavailable/)
   })
 
   it('never silently enables a second choice from a newer firmware catalog', () => {

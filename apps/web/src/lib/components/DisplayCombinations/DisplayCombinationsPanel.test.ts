@@ -913,10 +913,26 @@ describe('DisplayCombinationsPanel', () => {
     })
   })
 
+  it('keeps unavailable pairs preview-only without exposing the independent diff', () => {
+    const catalog = structuredClone(getSharpMipDisplayCatalog())
+    const [pending, uncleared] = catalog.pairedPresets!
+    pending.implemented = false
+    uncleared.license.cleared = false
+    openCentralPicker(catalog)
+    findButton('Paired Community Themes').click()
+    flushSync()
+    for (const [theme, reason] of [[pending, 'Firmware support'], [uncleared, 'License clearance']] as const) {
+      clickPreset(theme.name)
+      expect(modalRoot.textContent).toContain(reason + ' is pending')
+      expect(modalRoot.querySelector('.display-diff-pre')).toBeNull()
+      expect(modalRoot.textContent).not.toMatch(/Copy \.conf|Export \.conf/)
+      expect(findButton('Stage display config').disabled).toBe(true)
+    }
+  })
+
   it('ignores a late copy result even after switching away and back to the same theme', async () => {
     const catalog = structuredClone(getSharpMipDisplayCatalog())
     const [first, second] = catalog.pairedPresets!
-    first.implemented = true
     let finish!: () => void
     const pending = new Promise<void>(resolve => { finish = resolve })
     const writeText = vi.fn(() => pending)

@@ -33,7 +33,10 @@ import {
 } from '@keymap-editor/keymap-core'
 import * as api from './api.js'
 import * as auth from './auth.js'
-import { applyKconfigDisplayPatch, detectDisplayCapabilityState, validateDisplayPatch } from './display-config.js'
+import {
+  applyKconfigDisplayPatch, detectDisplayCapabilityState, detectDisplayShieldInBuildYaml,
+  parseKconfigDisplayState, validateDisplayPatch
+} from './display-config.js'
 import { RepositorySelectionError, repositoryInventory, ownershipMode, requireRegularPath, regularBlob, type Inventory } from './repository-ownership.js'
 export { RepositorySelectionError } from './repository-ownership.js'
 
@@ -412,6 +415,26 @@ async function fetchInfoJson(
   }
 }
 
+function displayBoardPaths(inventory: Inventory, keymapPath: string, buildYaml: string | null) {
+  const name = path.posix.parse(keymapPath).name
+  const hasTargets = buildYaml && detectDisplayShieldInBuildYaml(buildYaml).declared
+  const matching: string[] = []
+  const buildBoards: string[] = []
+  for (const file of inventory.entries.keys()) {
+    const board = /^(?:config\/)?boards\/(?:[\w-]+\/)+([\w-]+)_defconfig$/.exec(file)?.[1]
+    if (!board) continue
+    const matchesName = board === name || board === name + '_left' || board === name + '_right'
+    if (hasTargets) {
+      if (!buildYaml.includes(board) || !detectDisplayShieldInBuildYaml(buildYaml, board).declared) continue
+      buildBoards.push(file)
+    }
+    if (matchesName) matching.push(file)
+  }
+  // A single shield keymap can have a different name from its controller board.
+  if (!matching.length && inventory.candidates.length === 1 && buildBoards.length === 1) return buildBoards
+  return matching
+}
+
 async function readDisplayConfig(
   token: string, repository: string, ref: string, inventory: Inventory, keymapPath: string, info: unknown
 ) {
@@ -443,7 +466,14 @@ async function readDisplayConfig(
     confPath: confText === null ? null : companion,
     confLines
   }
-  return { displayConfig, confText }
+  async function readBoardDefconfigs() {
+    return Promise.all(displayBoardPaths(inventory, keymapPath, buildYaml).map(async file => {
+      const text = await optionalText(file)
+      if (text === null) throw new RepositorySelectionError('Unable to verify display board defaults')
+      return text
+    }))
+  }
+  return { displayConfig, confText, readBoardDefconfigs }
 }
 
 export async function fetchKeyboardFiles(
@@ -599,7 +629,9 @@ export async function commitChanges(
   ]
   if (selection.displayConfig !== undefined) {
     const patch = validateDisplayPatch(selection.displayConfig)
-    const { displayConfig, confText } = await readDisplayConfig(installationToken, repository, ref, inventory, originalCodeKeymap.path, info)
+    const { displayConfig, confText, readBoardDefconfigs } = await readDisplayConfig(
+      installationToken, repository, ref, inventory, originalCodeKeymap.path, info
+    )
     if (!displayConfig.supported || confText === null || patch.confPath !== displayConfig.confPath) {
       throw new RepositorySelectionError('Display support and a matching companion .conf are required')
     }
@@ -633,13 +665,20 @@ export async function commitChanges(
       }))
       managedSymbols = getManagedCentralDisplayKconfigSymbols(catalog)
     }
-    const result = applyKconfigDisplayPatch(confText, {
+    const updates = patch.pairedPresetId !== undefined ? patch : {
       enablePresetSymbols: presets.map(preset => preset.kconfigSymbol),
       setAssignments,
       managedSymbols,
       inverted: patch.inverted, rotate180: patch.rotate180,
       durationMs: patch.durationMs ?? primaryPreset?.defaultDurationMs
-    })
+    }
+    const defaults = await readBoardDefconfigs()
+    // Check each half independently so one board cannot mask the other's
+    // unknown selectors or its need for an explicit paired-mode override.
+    const results = (defaults.length ? defaults : [undefined]).map(boardDefconfig =>
+      applyKconfigDisplayPatch(confText, updates, boardDefconfig)
+    )
+    const result = results.find(r => parseKconfigDisplayState(r.content).keebartPresetEnabled === false) ?? results[0]
     if ((presets.some(preset => preset.id === SHARP_MIP_BONGO_CAT_PRESET_ID) ||
         isKconfigSymbolEnabled(result.content, SHARP_MIP_BONGO_CAT_SYMBOL)) &&
         findIncompatibleCentralStyleForBongoCat(catalog, result.content)) {

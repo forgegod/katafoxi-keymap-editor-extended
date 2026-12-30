@@ -437,16 +437,6 @@ describe('paired Keebart patches', () => {
   const artwork = 'CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON'
   const style = 'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT'
 
-  // The shipped catalog has no implemented pairs yet. Exercise the real core
-  // parser and emitters with a private copy that models firmware support.
-  function enableFixturePair(cleared = true) {
-    const fixture = structuredClone(catalog)
-    const [available] = core.getPairedDisplayPresets(fixture)
-    available.implemented = true
-    available.license.cleared = cleared
-    vi.spyOn(core, 'getSharpMipDisplayCatalog').mockReturnValue(fixture)
-  }
-
   afterEach(() => vi.restoreAllMocks())
 
   it('refuses unknown, unimplemented and uncleared IDs at both entry points', () => {
@@ -455,13 +445,16 @@ describe('paired Keebart patches', () => {
       expect(() => applyKconfigDisplayPatch('', { pairedPresetId })).toThrow(RepositorySelectionError)
     }
     expectRejected('future')
-    expectRejected(pair.id)
-    enableFixturePair(false)
-    expectRejected(pair.id)
+    const fixture = structuredClone(catalog)
+    const [pending, uncleared] = core.getPairedDisplayPresets(fixture)
+    pending.implemented = false
+    uncleared.license.cleared = false
+    vi.spyOn(core, 'getSharpMipDisplayCatalog').mockReturnValue(fixture)
+    expectRejected(pending.id)
+    expectRejected(uncleared.id)
   })
 
   it('rejects mixed modes, malformed options and raw symbol overrides', () => {
-    enableFixturePair()
     for (const extra of [
       { presetId: 'static_balloon' }, { centralPresetId: 'central_bongo_cat' },
       { centralStyleId: 'compact' }, { centralAddonIds: [] }, { centralStyleOptions: {} },
@@ -480,7 +473,6 @@ describe('paired Keebart patches', () => {
   })
 
   it('replaces an old pair and preserves shared panel settings when omitted', () => {
-    enableFixturePair()
     const original = [
       `${flag}=y`, `${other.kconfigSymbol}=y # old`, `# ${pair.kconfigSymbol} is not set`,
       'CONFIG_SHARP_MIP_ROTATE_180=y', ''
@@ -493,7 +485,6 @@ describe('paired Keebart patches', () => {
   })
 
   it('round trips a paired theme without disturbing user settings or line endings', () => {
-    enableFixturePair()
     const untouched = '# user settings\r\n\n  CONFIG_OTHER = "a#b"  # keep\r\n'
     const independent = [
       `${artwork}=y # artwork`, `${style}=y`, 'CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y',
@@ -544,7 +535,6 @@ describe('paired Keebart patches', () => {
   })
 
   it('refuses to overwrite active unknown choices in either mode', () => {
-    enableFixturePair()
     const conf = `${selected}\n${unknown}=y`
     for (const updates of [patch, { enablePresetSymbol: artwork }, { setAssignments: { [style]: 'y' } }]) {
       expect(() => applyKconfigDisplayPatch(conf, updates)).toThrow(/unknown paired/i)
@@ -554,7 +544,6 @@ describe('paired Keebart patches', () => {
   })
 
   it('refuses a pair while an unknown peripheral choice is active', () => {
-    enableFixturePair()
     const future = 'CONFIG_SHARP_MIP_DISPLAY_PRESET_FUTURE'
     const conf = `${artwork}=y\n${future} = y # new firmware`
     for (const updates of [patch, { pairedPresetId: pair.id }]) {

@@ -1,3 +1,4 @@
+import * as core from '@keymap-editor/keymap-core'
 import { parseKeymap, validateKeymapJson, HOST_KEYMAP_SNAPSHOT_PATH, type DisplayConfigPatch } from '@keymap-editor/keymap-core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiRequestOptions } from './api.js'
@@ -136,7 +137,7 @@ function mockGithub(
   const errors = options.errors ?? {}
   const treePaths = new Set([
     ...((files.config ?? []) as Array<{ path: string }>).map(entry => entry.path),
-    ...Object.keys(files).filter(p => p === 'build.yaml' || p.startsWith('host_keymap/'))
+    ...Object.keys(files).filter(p => p === 'build.yaml' || p.startsWith('boards/') || p.startsWith('host_keymap/'))
   ])
   const catalog: Record<string, unknown> = {
     [`GET /repos/${REPO}/git/trees/${BASE_TREE_SHA}`]: { truncated: false, tree: [...treePaths].map(path => ({ path, type: 'blob', mode: '100644' })) },
@@ -714,6 +715,103 @@ describe('commitChanges', () => {
     expect(treeBlobs(request).tree?.at(-1)?.content).toBe(
       '# keep\r\nCONFIG_OTHER=y\r\nCONFIG_SHARP_MIP_WIDGET_INVERTED=y # polarity\r\n# CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y\r\nCONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y\r\n'
     )
+  })
+
+  const pairedFlag = 'CONFIG_SHARP_MIP_KEEBART_PRESET'
+  const pairedConf = '# keep\r\nCONFIG_OTHER=y\r\n' + `${pairedFlag}=y\r\n${pairedFlag}_FAMYLIAR=y\r\n`
+
+  it('commits a paired theme in place of independent artwork, LVGL style and add-ons', async () => {
+    const independent = [
+      'CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y',
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=1200',
+      'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+      'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y',
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID=y',
+      'CONFIG_SHARP_MIP_CENTRAL_RAW_HID_TIME=y'
+    ]
+    const request = mockGithub({
+      ...displayFiles, ...gitCommitEndpoints('main'),
+      [confPath]: displayFiles[confPath] + independent.slice(1).join('\r\n') + '\r\n'
+    })
+    await commitDisplay({ confPath, pairedPresetId: 'famyliar', inverted: true, rotate180: false })
+    expect(treeBlobs(request).tree?.at(-1)).toMatchObject({
+      path: confPath,
+      content: [
+        '# keep', 'CONFIG_OTHER=y', 'CONFIG_SHARP_MIP_WIDGET_INVERTED=y # polarity',
+        ...independent.map(line => '# ' + line),
+        `${pairedFlag}=y`, `${pairedFlag}_FAMYLIAR=y`, 'CONFIG_SHARP_MIP_ROTATE_180=n', ''
+      ].join('\r\n')
+    })
+  })
+
+  it('commits Mix & Match with paired mode explicitly disabled', async () => {
+    const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main'), [confPath]: pairedConf })
+    await commitDisplay({ confPath, presetId: 'static_mountain', centralStyleId: 'compact' })
+    expect(treeBlobs(request).tree?.at(-1)).toMatchObject({
+      path: confPath,
+      content: [
+        '# keep', 'CONFIG_OTHER=y', `# ${pairedFlag}=y`, `# ${pairedFlag}_FAMYLIAR=y`,
+        'CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y', 'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+        `${pairedFlag}=n`, ''
+      ].join('\r\n')
+    })
+  })
+
+  it('overrides paired defaults from either half without copying or editing board files', async () => {
+    const left = 'boards/arm/lark/lark_left_defconfig'
+    const right = 'boards/arm/lark/lark_right_defconfig'
+    const other = 'boards/arm/other/other_left_defconfig'
+    const request = mockGithub({
+      ...displayFiles, ...gitCommitEndpoints('main'),
+      'build.yaml': ['lark_left', 'lark_right', 'other_left'].reduce((yaml, board) =>
+        yaml + `  - board: ${board}\n    shield: sharp_mip\n`, 'include:\n'),
+      [left]: `CONFIG_BOARD_OPTION=y\n${pairedFlag}=y\n${pairedFlag}_VIM=y`,
+      [right]: `${pairedFlag}=n`,
+      [other]: `${pairedFlag}_FUTURE=y`
+    })
+    await commitDisplay({ confPath, presetId: 'static_balloon' })
+    const tree = treeBlobs(request).tree!
+    expect(tree.map(blob => blob.path)).toEqual([KEYMAP_PATH, 'config/keymap.json', confPath])
+    expect(tree.at(-1)?.content).toBe(displayFiles[confPath] + `${pairedFlag}=n\r\n`)
+    for (const board of [left, right]) {
+      expect(findRequest(request, 'GET', `/repos/${REPO}/contents/${board}`)?.params).toEqual({ ref: CURRENT_COMMIT_SHA })
+    }
+    expect(requestUrls(request).some(url => url.endsWith(other))).toBe(false)
+  })
+
+  it('refuses to overwrite an unknown selector inherited from the display build board', async () => {
+    const request = mockGithub({
+      ...displayFiles,
+      'boards/arm/test/test_defconfig': `${pairedFlag}_FUTURE=y`,
+      'boards/arm/lark/lark_defconfig': `${pairedFlag}=n`
+    })
+    await expect(commitDisplay({ confPath, pairedPresetId: 'vim' })).rejects.toThrow(/unknown paired/i)
+    expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
+  })
+
+  it('stops before writing when a matching board file cannot be verified', async () => {
+    const board = 'boards/arm/test/test_defconfig'
+    const request = mockGithub({ ...displayFiles, [board]: '' }, { errors: { [board]: 403 } })
+    await expect(commitDisplay({ confPath, presetId: 'static_mountain' })).rejects.toThrow(/board defaults/i)
+    expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
+  })
+
+  it('omits an unchanged paired companion from the tree', async () => {
+    const request = mockGithub({ ...displayFiles, ...gitCommitEndpoints('main'), [confPath]: pairedConf })
+    await commitDisplay({ confPath, pairedPresetId: 'famyliar' })
+    expect(treeBlobs(request).tree?.map(b => b.path)).not.toContain(confPath)
+  })
+
+  it.each(['unknown', 'unimplemented', 'uncleared'])('rejects an %s pair before any GitHub write', async reason => {
+    const catalog = structuredClone(core.getSharpMipDisplayCatalog())
+    const pair = catalog.pairedPresets![0]
+    if (reason === 'unimplemented') pair.implemented = false
+    if (reason === 'uncleared') pair.license.cleared = false
+    vi.spyOn(core, 'getSharpMipDisplayCatalog').mockReturnValue(catalog)
+    const request = mockGithub(displayFiles)
+    await expect(commitDisplay({ confPath, pairedPresetId: reason === 'unknown' ? 'future' : pair.id }))
+      .rejects.toThrow(/unavailable paired display preset/i)
+    expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
   })
 
   it('enables Bongo Cat in the companion file and preserves the peripheral choice', async () => {

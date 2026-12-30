@@ -1,15 +1,19 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { getSharpMipDisplayCatalog } from '@keymap-editor/keymap-core'
+import * as core from '@keymap-editor/keymap-core'
 import { buildDisplayConfExport, resolveActiveDisplayPreviews, stageDisplayCombination } from './display-combinations'
 import { editor } from './editor.svelte.js'
 import { publishKeymap } from './publish-keymap'
 
-const catalog = structuredClone(getSharpMipDisplayCatalog())
+const catalog = core.getSharpMipDisplayCatalog()
 const pair = catalog.pairedPresets![0]
-pair.implemented = true
+const pending = structuredClone(catalog)
+pending.pairedPresets![0].implemented = false
 const selection = { pairedPresetId: pair.id, inverted: true, rotate180: false }
 
-afterEach(() => editor.resetForTests())
+afterEach(() => {
+  vi.restoreAllMocks()
+  editor.resetForTests()
+})
 
 it('replaces independent settings in the paired diff and restores independent mode on restaging', () => {
   const previousLines = [
@@ -35,7 +39,7 @@ it('replaces independent settings in the paired diff and restores independent mo
 it('rejects mixed, unsupported and unknown selections', () => {
   expect(() => stageDisplayCombination(catalog, { ...selection, durationMs: 1200 })).toThrow(/combine/)
   expect(() => stageDisplayCombination(catalog, { ...selection, centralPresetId: 'central_bongo_cat' })).toThrow(/combine/)
-  expect(() => stageDisplayCombination(getSharpMipDisplayCatalog(), selection)).toThrow(/unavailable/)
+  expect(() => stageDisplayCombination(pending, selection)).toThrow(/unavailable/)
   expect(() => stageDisplayCombination(catalog, { pairedPresetId: 'unknown' })).toThrow(/Unknown/)
 })
 
@@ -47,6 +51,7 @@ it('rechecks firmware support when publishing a staged pair', async () => {
     keymap: { keyboard: 'test', layer_names: ['base'], layers: [[{ value: '&kp', params: [{ value: 'A', params: [] }] }]] }
   })
   editor.stageDisplayConfig(stageDisplayCombination(catalog, selection))
+  vi.spyOn(core, 'getSharpMipDisplayCatalog').mockReturnValue(pending)
   const write = vi.fn()
   expect(await publishKeymap(editor, { write, reload: vi.fn() })).toBe(false)
   expect(write).not.toHaveBeenCalled()
