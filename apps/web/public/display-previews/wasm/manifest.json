@@ -1,0 +1,164 @@
+{
+  "toolchain": "emscripten/emsdk:4.0.10@sha256:90b757eb11fa9a0e3ce4d2d9f76d932a56018e4accc37b5a28b2783751e60eb7",
+  "sdk": {
+    "repository": "Keebart/zmk-config",
+    "pinnedRef": "cd98db39164f61fb94646432bb9293331dce58db",
+    "headers": {
+      "mip_preset.h": "5549272a431baa2bd171120701bd27f6ae63c92cf21883fe828feb67b2031500",
+      "mip_canvas.h": "749728be880606a86106ad508e804500dadf928bd9b68dd0f962a72a4bcc7a35"
+    }
+  },
+  "modules": [
+    {
+      "id": "keebart_horizon",
+      "repository": "Keebart/zmk-config",
+      "pinnedRef": "cd98db39164f61fb94646432bb9293331dce58db",
+      "path": "boards/shields/sharp_mip/display/presets/keebart_horizon/preset.c",
+      "inputSha256": "ee68b0880797fdc0862312f189161f56b8e306b8286cdff5282dc70d5e077ba1",
+      "license": "MIT",
+      "artwork": "MIT",
+      "attributions": [
+        "Copyright (c) 2026 Keebart"
+      ],
+      "bytes": 7494,
+      "sha256": "6432b454a60564ab550e88c048f62eebcbff0675338a0d3cfbc5d86ae8b94a5d"
+    },
+    {
+      "id": "famyliar",
+      "repository": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "path": "presets/community/famyliar/sharp_mip/preset.c",
+      "inputSha256": "6dcc0c784af4614b3b0429612eb422544e34955d815548ed4cdece3b4d72bfb9",
+      "license": "MIT",
+      "artwork": "MIT",
+      "attributions": [
+        "Copyright (c) 2026 Kaaybi"
+      ],
+      "bytes": 19603,
+      "sha256": "9f5cae2d5802863e9ba60fbef5c28068c0d9de653280501f60602d8e826ea7cb"
+    },
+    {
+      "id": "forest_friends",
+      "repository": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "path": "presets/community/forest_friends/sharp_mip/preset.c",
+      "inputSha256": "cfcdc9ea2f8e6a9e169ba29e1d023b56ed47558eeaca1fef77725816bb19510e",
+      "license": "MIT",
+      "artwork": "MIT",
+      "attributions": [
+        "Copyright (c) 2026 nahradnik"
+      ],
+      "bytes": 24814,
+      "sha256": "3a1a7ae10790287225d44c834524a9bac40e066591238a5eaf73c3dd1d8fbae6"
+    },
+    {
+      "id": "frog_pond",
+      "repository": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "path": "presets/community/frog_pond/sharp_mip/preset.c",
+      "inputSha256": "f8d19b4f1cb766e62c7653fcc4697ba69603f6f2b1d35dd374f3d1b84c836bc5",
+      "license": "MIT",
+      "artwork": "MIT",
+      "attributions": [
+        "Copyright (c) 2026 tidey1"
+      ],
+      "bytes": 12858,
+      "sha256": "f47fb3cfbb68e5fe102c30b9943abe1f5c0726f668ae6978d04d9fc03ddbfb88"
+    },
+    {
+      "id": "keebart_worldwave",
+      "repository": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "path": "presets/community/keebart_worldwave/sharp_mip/preset.c",
+      "inputSha256": "f126d13b1a76534d1fc44231231683859ef68ff9f88e7e09cb9d19ccc60f6e48",
+      "license": "MIT",
+      "artwork": "MIT with CC BY 4.0 photo and reserved Worldwave works (NOTICE.md)",
+      "attributions": [
+        "Copyright (c) 2026 Worldwave",
+        "Copyright (c) 2026 Keebart (parts taken from Keebart Horizon)",
+        "Worldwave symbol, typefaces and text reserved. Use unchanged within this preset only. See NOTICE.md.",
+        "Keebart Horizon drawing code and lock icons (MIT).",
+        "M42: The Orion Nebula Wide, KPNO/NOIRLab/NSF/AURA/Ryan Steinberg and Family/Adam Block. Modified by Worldwave. CC BY 4.0. https://noirlab.edu/public/images/noao-m42steinberg/"
+      ],
+      "bytes": 49318,
+      "sha256": "9136aef39898568c0c75db2e6fb3fae05db0220549437fcb09a108fbc3446285"
+    },
+    {
+      "id": "keebart_worldwave_crab",
+      "repository": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "path": "presets/community/keebart_worldwave_crab/sharp_mip/preset.c",
+      "inputSha256": "cfc8e3b71adfba8b494b4d9d4b1c475d84493e337508da1d83c47390533cc9a4",
+      "license": "MIT",
+      "artwork": "MIT with CC BY 4.0 photo and reserved Worldwave works (NOTICE.md)",
+      "attributions": [
+        "Copyright (c) 2026 Worldwave",
+        "Copyright (c) 2026 Keebart (parts taken from Keebart Horizon)",
+        "Worldwave symbol, typefaces and text reserved. Use unchanged within this preset only. See NOTICE.md.",
+        "Keebart Horizon drawing code and lock icons (MIT).",
+        "Crab Nebula (MIRI and NIRCam image), NASA, ESA, CSA, STScI, T. Temim (Princeton University). Modified by Worldwave. CC BY 4.0. https://esawebb.org/images/weic2417a/"
+      ],
+      "bytes": 59427,
+      "sha256": "e5a544b522ed7c966f4e12da5e4e21f7a8217c9bb1dbe644d5084ffedfe9c6dc"
+    },
+    {
+      "id": "rolling",
+      "repository": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "path": "presets/community/rolling/sharp_mip/preset.c",
+      "inputSha256": "5f8bb8effe5ca8a9677b3e9eb25bece79f3268acb17ddf4e200d5376f1411181",
+      "license": "MIT",
+      "artwork": "MIT",
+      "attributions": [
+        "Copyright (c) 2026 am-zed"
+      ],
+      "bytes": 3495,
+      "sha256": "1dcc495bfca2ef2283dee20c9274534c8689b26f5ffc23bf077a4cf94e1b5790"
+    },
+    {
+      "id": "unix",
+      "repository": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "path": "presets/community/unix/sharp_mip/preset.c",
+      "inputSha256": "5bf942268102ec000d4fc5bc3eb8131b24d36f72bc44c3e779b784a64904f101",
+      "license": "MIT",
+      "artwork": "MIT",
+      "attributions": [
+        "Copyright (c) 2026 am-zed"
+      ],
+      "bytes": 4023,
+      "sha256": "3e39542c211d6826b0e52e57c621bed8bf3865b68b6cc9e3a6ae6591f106eeac"
+    },
+    {
+      "id": "vim",
+      "repository": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "path": "presets/community/vim/sharp_mip/preset.c",
+      "inputSha256": "5c33954b4f2cbb7d70f7159de269e0baf5ed7e7fd0bc62143a5e40bdfd89b6e1",
+      "license": "MIT",
+      "artwork": "MIT",
+      "attributions": [
+        "Copyright (c) 2026 am-zed"
+      ],
+      "bytes": 3687,
+      "sha256": "d7a9abca7be4b1e5ac55075b70b38b528cafd7537776011354ba693701a6f95c"
+    },
+    {
+      "id": "z16068",
+      "repository": "zmkee/keebart-display-presets",
+      "pinnedRef": "699909b08b70ac8bfe2d445a198482fd2893961f",
+      "path": "presets/community/z16068/sharp_mip/preset.c",
+      "inputSha256": "dc2334ce899684b56c8ac4be5c2d8082f42e7822fe318e2303180b1b2ba5a32d",
+      "license": "MIT",
+      "artwork": "MIT except for third-party icons (OFL-1.1, CC BY 4.0, Apache-2.0)",
+      "attributions": [
+        "Copyright (c) 2026 am-zed",
+        "Nerd Fonts glyphs resized and rasterized to 1 bit. See CREDITS.md.",
+        "ICON_BOLT U+F0E7, Font Awesome, Fonticons, Inc. / Dave Gandy. SIL OFL 1.1 (fonts), CC BY 4.0 (SVG). See licenses/FontAwesome.txt.",
+        "ICON_GUI, ICON_CTRL, ICON_ALT, ICON_SHIFT U+F0633–U+F0636, Material Design Icons, Pictogrammers. Apache-2.0. See licenses/MaterialDesignIcons.txt and licenses/Apache-2.0.txt."
+      ],
+      "bytes": 3645,
+      "sha256": "14d3b000a3eeb8c381b69ea65c4b7366976c84447eea35e1165c8e0a3e878485"
+    }
+  ]
+}

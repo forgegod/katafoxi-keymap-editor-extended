@@ -661,7 +661,29 @@ for (const scheme of ['light', 'dark']) {
     await simulator.getByRole('checkbox', { name: 'Shift' }).press('Space')
     expect(await pixels()).not.toEqual(layer)
     const right = await pixels('right')
-    await simulator.getByLabel('Peripheral connected').uncheck()
+    const connected = simulator.getByLabel('Peripheral connected')
+    await simulator.getByLabel('Peripheral charging').press('Tab')
+    await expect(connected).toBeFocused()
+    await expect(connected).toBeInViewport({ ratio: 1 })
+    const focus = await connected.evaluate(node => {
+      const style = getComputedStyle(node)
+      const width = parseFloat(style.outlineWidth)
+      const offset = parseFloat(style.outlineOffset)
+      const box = node.getBoundingClientRect()
+      const panel = node.closest('.display-combinations-panel')!
+      const toolbar = panel.querySelector('.display-controls')!.getBoundingClientRect()
+      const footer = panel.querySelector('.display-footer')!.getBoundingClientRect()
+      return {
+        visible: style.outlineStyle === 'solid' && width >= 2 && offset >= 2,
+        clear: box.top - width - offset >= toolbar.bottom && box.bottom + width + offset <= footer.top
+      }
+    })
+    expect(focus).toEqual({ visible: true, clear: true })
+    const ring = await measureContrast(panel, [], [
+      ['.simulation input[type=checkbox]:focus-visible', 'outline-color']
+    ])
+    expect(ring.controls[0]).toBeGreaterThanOrEqual(3)
+    await connected.press('Space')
     expect(await pixels('right')).not.toEqual(right)
     await simulator.getByLabel('BLE profile').selectOption({ label: '5' })
     await simulator.getByLabel('Transport').selectOption('USB')
@@ -693,18 +715,36 @@ for (const scheme of ['light', 'dark']) {
   })
 }
 
-test('Live simulator keeps recorded frames on module failure', async ({ page }) => {
-  await page.route('**/*.wasm', route => route.fulfill({ status: 503 }))
-  await loadDisplay(page, 0, true)
-  await page.getByRole('button', { name: 'Displays', exact: true }).click()
-  const panel = page.getByRole('dialog', { name: 'Display combinations' })
-  await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
-  await panel.getByRole('button', { name: 'Frog Pond' }).click()
-  await panel.getByRole('button', { name: 'Live simulator' }).click()
-  const simulator = panel.getByRole('region', { name: 'Display simulator' })
-  await expect(simulator.getByRole('status')).toContainText('Showing recorded frames')
-  await expect(simulator.locator('canvas[data-frame="0"]')).toHaveCount(2)
-  await panel.getByRole('button', { name: 'Play preview' }).click()
-  await expect(simulator.locator('canvas').first()).toHaveAttribute('data-frame', /^[1-5]$/)
-  await expect(panel.getByRole('button', { name: 'Copy .conf' })).toBeEnabled()
-})
+for (const strict of [false, true]) {
+  test(`Live simulator keeps recorded frames on ${strict ? 'strict CSP' : 'module failure'}`, async ({ page }) => {
+    if (strict) {
+      // Allow same-origin application scripts and the module fetch, but deny WASM compilation.
+      await page.route(url => url.pathname === '/', async route => {
+        const response = await route.fetch()
+        await route.fulfill({
+          response, headers: { ...response.headers(), 'Content-Security-Policy': "script-src 'self'" }
+        })
+      })
+    } else {
+      await page.route('**/*.wasm', route => route.fulfill({ status: 503 }))
+    }
+    await loadDisplay(page, 0, true)
+    await page.getByRole('button', { name: 'Displays', exact: true }).click()
+    const panel = page.getByRole('dialog', { name: 'Display combinations' })
+    await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
+    await panel.getByRole('button', { name: 'Frog Pond' }).click()
+    const response = page.waitForResponse('**/frog_pond.wasm')
+    await panel.getByRole('button', { name: 'Live simulator' }).click()
+    expect((await response).status()).toBe(strict ? 200 : 503)
+    const simulator = panel.getByRole('region', { name: 'Display simulator' })
+    await expect(simulator.getByRole('status')).toContainText('Showing recorded frames')
+    await expect(simulator.locator('canvas[data-frame="0"]')).toHaveCount(2)
+    const recorded = panel.locator('.paired-themes canvas[data-preset=frog_pond]')
+    const pixels = (screens: Locator) => screens.evaluateAll(nodes => nodes.map(node =>
+      (node as HTMLCanvasElement).toDataURL()))
+    expect(await pixels(simulator.locator('canvas'))).toEqual(await pixels(recorded))
+    await panel.getByRole('button', { name: 'Play preview' }).click()
+    await expect(simulator.locator('canvas').first()).toHaveAttribute('data-frame', /^[1-5]$/)
+    await expect(panel.getByRole('button', { name: 'Copy .conf' })).toBeEnabled()
+  })
+}

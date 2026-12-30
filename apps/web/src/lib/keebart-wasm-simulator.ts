@@ -113,10 +113,26 @@ export async function instantiatePreset(bytes: ArrayBuffer) {
   }
 }
 
+// A trap can occur after many successful frames, including between halves.
+// Discard the whole pair so PairedScreen can resume its synchronized recording.
+export function renderSimulatorFrame(
+  render: Awaited<ReturnType<typeof instantiatePreset>>,
+  input: SimulatorState
+) {
+  try {
+    return render(input)
+  } catch {
+    return undefined
+  }
+}
+
+// The production Worker in apps/cloudflare forwards the API's CSP, including
+// script-src 'self' 'wasm-unsafe-eval'. A stricter policy without WASM
+// compilation permission rejects instantiate and falls back to recorded frames.
 export async function loadSimulator(id: string, signal: AbortSignal) {
   if (!getKeebartPresetPreviewFrames(id)) return null
   try {
-    const response = await fetch(`/display-previews/wasm/${id}.wasm`, { signal, redirect: 'error' })
+    const response = await fetch(`${import.meta.env.BASE_URL}display-previews/wasm/${id}.wasm`, { signal, redirect: 'error' })
     if (!response.ok) return null
     const bytes = await response.arrayBuffer()
     return signal.aborted ? null : await instantiatePreset(bytes)

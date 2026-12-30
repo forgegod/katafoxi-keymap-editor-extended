@@ -2,7 +2,7 @@
   import { tick } from 'svelte'
   import type { PairedDisplayPreset } from '@keymap-editor/keymap-core'
   import {
-    initialState, loadSimulator, locks, modifiers, startSimulatorClock, transports, typingMeter
+    initialState, loadSimulator, locks, modifiers, renderSimulatorFrame, startSimulatorClock, transports, typingMeter
   } from '../../keebart-wasm-simulator'
   import Button from '../Common/Button.svelte'
   import PairedScreen from './PairedScreen.svelte'
@@ -41,13 +41,25 @@
     return startSimulatorClock(theme.animationMode, reducedMotion, delta => { input.nowMs += delta })
   })
 
-  const frames = $derived.by(() => {
-    if (!render) return
-    return render({
+  $effect.pre(() => {
+    const last = Math.max(0, layers.length - 1)
+    if (input.layer > last) input.layer = last
+  })
+
+  let frames = $state.raw<ReturnType<typeof renderSimulatorFrame>>()
+  $effect(() => {
+    if (!render) {
+      frames = undefined
+      return
+    }
+    const pair = renderSimulatorFrame(render, {
       ...input,
       layerName: layers[input.layer] ?? 'Base',
       nowMs: theme.animationMode === 'events' ? performance.now() : input.nowMs
     })
+    frames = pair
+    // Release the trapped instance and stop its clock until an explicit retry.
+    if (!pair) render = null
   })
 
   async function toggle(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
@@ -84,17 +96,22 @@
             <p>Last key {input.lastKey || '—'} · {input.wpm} WPM</p>
           {/if}
         </div>
-        {#if !frames}
-          <p role="status">{render === null
-            ? 'Live simulator unavailable. Showing recorded frames. Close and reopen the simulator to retry.'
-            : 'Loading live simulator…'}</p>
-        {:else}
-          <div class="simulator-fields">
-            <p>Preview only. Each theme shows different details.</p>
+        <div class="simulator-fields">
+          <p role="status">
+            {#if render === null}
+              Live simulator unavailable. Showing recorded frames. Close and reopen the simulator to retry.
+            {:else if frames}
+              Preview only. Each theme shows different details.
+            {:else}
+              Loading live simulator…
+            {/if}
+          </p>
+          {#if frames}
             <div class="simulator-row">
               <label>Live typing
                 <input type="text" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" oninput={type}
                   onkeydown={event => {
+                    if (event.key === 'Enter') event.preventDefault()
                     if (event.key === 'Enter' || event.key === 'Backspace') press(event.key, performance.now(), input)
                   }} />
               </label>
@@ -154,8 +171,8 @@
               <label class="definition-check"><input type="checkbox" bind:checked={input.peripheralCharging} /> Peripheral charging</label>
             </div>
             <label class="definition-check"><input type="checkbox" bind:checked={input.peripheralConnected} /> Peripheral connected</label>
-          </div>
-        {/if}
+          {/if}
+        </div>
       </section>
     {/if}
   </div>

@@ -1,20 +1,76 @@
+import { createHash } from 'node:crypto'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
-  decodeKeebartFramePixels, getKeebartPresetPreviewFrames, listKeebartPreviewPresetIds
+  decodeKeebartFramePixels, getKeebartPresetPreviewFrames, getPairedDisplayPresets, listKeebartPreviewPresetIds
 } from '@keymap-editor/keymap-core'
 import {
-  initialState, instantiatePreset, loadSimulator, startSimulatorClock, typingMeter
+  initialState, instantiatePreset, loadSimulator, renderSimulatorFrame, startSimulatorClock, typingMeter
 } from './keebart-wasm-simulator'
 
+const here = dirname(fileURLToPath(import.meta.url))
+const assets = resolve(here, '../../public/display-previews/wasm')
+
 function bytes(id: string) {
-  return Uint8Array.from(readFileSync(`public/display-previews/wasm/${id}.wasm`)).buffer
+  return Uint8Array.from(readFileSync(resolve(assets, `${id}.wasm`))).buffer
 }
 
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('records the checked-in bytes, pinned source and artwork credits for all ten modules', () => {
+  const manifest = JSON.parse(readFileSync(resolve(assets, 'manifest.json'), 'utf8'))
+  const pins = readFileSync(resolve(here, '../../../../scripts/render-keebart-previews.mjs'), 'utf8')
+  expect(manifest.modules).toHaveLength(10)
+  // Release builds pin the Docker image. Local --native builds record clang --version.
+  expect(manifest.toolchain).toMatch(/@sha256:[a-f0-9]{64}$|\bclang version \d+\./)
+  expect(manifest.sdk.repository).toBe('Keebart/zmk-config')
+  expect(pins).toContain(`pinnedRef: '${manifest.sdk.pinnedRef}'`)
+  for (const header of ['mip_preset.h', 'mip_canvas.h']) {
+    expect(pins).toContain(`'${header}': '${manifest.sdk.headers[header]}'`)
+  }
+  for (const theme of getPairedDisplayPresets()) {
+    const { id, license } = theme
+    const binary = bytes(id)
+    const source = getKeebartPresetPreviewFrames(id)!
+    const entry = manifest.modules.find((item: { id: string }) => item.id === id)
+    expect(entry).toMatchObject({
+      id, bytes: binary.byteLength, sha256: createHash('sha256').update(new Uint8Array(binary)).digest('hex'),
+      repository: source.repository, pinnedRef: source.pinnedRef, path: source.path,
+      license: 'MIT', artwork: license.artwork, attributions: license.attributions
+    })
+    expect(pins).toContain(`${id}: '${entry.inputSha256}'`)
+  }
+})
+
+it.each(listKeebartPreviewPresetIds())('renders live defaults and edge states for %s without traps', async id => {
+  const render = await instantiatePreset(bytes(id))
+  const edge = {
+    ...initialState(), layer: 255, mods: 15, locks: 15, profile: 5, peripheralConnected: false,
+    centralBattery: 0, centralCharging: true, peripheralBattery: 100, peripheralCharging: true,
+    wpm: 255, wpmHistory: Array(12).fill(255), nowMs: 0xffffffff, keyPressCount: 0xffffffff
+  }
+  const states = [initialState(), edge]
+  for (const transport of ['USB', 'BLE', 'Offline'] as const) {
+    for (const text of ['A'.repeat(256), '語🌐'.repeat(40)]) {
+      states.push({ ...edge, transport, layerName: text, lastKey: text })
+    }
+  }
+  for (const state of states) {
+    const pair = render(state)
+    expect(atob(pair.left)).toHaveLength(1360)
+    expect(atob(pair.right)).toHaveLength(1360)
+  }
+})
+
+it('discards the live pair when rendering traps', () => {
+  const trap = () => { throw new WebAssembly.RuntimeError('unreachable') }
+  expect(renderSimulatorFrame(trap, initialState())).toBeUndefined()
 })
 
 // Replay the native capture sequence across a single instance, including
@@ -24,7 +80,10 @@ it.each(listKeebartPreviewPresetIds())('matches the native frames for %s within 
   expect(binary.byteLength).toBeLessThanOrEqual(65536)
   const module = new WebAssembly.Module(binary)
   expect(WebAssembly.Module.imports(module)).toEqual([])
-  const { memory } = new WebAssembly.Instance(module).exports
+  const { memory, state: address, fb_left, fb_right } = new WebAssembly.Instance(module).exports
+  for (const pointer of [address, fb_left, fb_right]) {
+    expect((pointer as WebAssembly.Global).value).toBeGreaterThanOrEqual(65536)
+  }
   expect(() => (memory as WebAssembly.Memory).grow(1)).toThrow()
   const render = await instantiatePreset(binary)
   const frames = getKeebartPresetPreviewFrames(id)!

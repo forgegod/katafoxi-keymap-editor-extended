@@ -19,6 +19,7 @@ import {
 } from '../../display-combinations'
 import { downloadText } from '../../download'
 import { editor } from '../../editor.svelte.js'
+import * as simulator from '../../keebart-wasm-simulator'
 import KeyboardLayout from '../Keyboard/KeyboardLayout.svelte'
 import SharpMipPreview from './SharpMipPreview.svelte'
 import panelCss from './DisplayCombinationsPanel.css?raw'
@@ -964,6 +965,51 @@ describe('DisplayCombinationsPanel', () => {
     expect(modalRoot.querySelector('.simulator-preview')).toBeNull()
     expect(centralDiff()).toBe(diff)
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('clamps a shrinking layer list and resumes both recordings after a live render trap', async () => {
+    const previous = editor.draftKeymap
+    const frame = btoa('\0'.repeat(1360))
+    const render = vi.fn((state: simulator.SimulatorState) => {
+      if (state.lastKey === 'ENTER') throw new WebAssembly.RuntimeError('unreachable')
+      return { left: frame, right: frame }
+    })
+    const load = vi.spyOn(simulator, 'loadSimulator').mockResolvedValue(render)
+    try {
+      editor.draftKeymap = { layers: [[], []], layer_names: ['Alpha', 'Travel'] }
+      openCentralPicker()
+      findButton('Paired Community Themes').click()
+      flushSync()
+      findButton('Live simulator').click()
+      flushSync()
+      const status = modalRoot.querySelector('.simulation [role=status]')!
+      await vi.waitFor(() => expect(modalRoot.querySelectorAll('canvas[data-frame=live]')).toHaveLength(2))
+      const select = modalRoot.querySelector<HTMLSelectElement>('.simulation select')!
+      select.selectedIndex = 1
+      // happy-dom 15 lacks the option :checked selector used by bind:value.
+      const query = select.querySelector.bind(select)
+      const checked = vi.spyOn(select, 'querySelector').mockImplementation(selector =>
+        selector === ':checked' ? select.selectedOptions[0] : query(selector))
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      checked.mockRestore()
+      flushSync()
+      expect(render).toHaveBeenLastCalledWith(expect.objectContaining({ layer: 1, layerName: 'Travel' }))
+      editor.draftKeymap = { layers: [] }
+      flushSync()
+      expect(render).toHaveBeenLastCalledWith(expect.objectContaining({ layer: 0, layerName: 'Base' }))
+      expect(select.selectedIndex).toBe(0)
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      modalRoot.querySelector('.simulation input[type=text]')!.dispatchEvent(enter)
+      flushSync()
+      expect(enter.defaultPrevented).toBe(true)
+      expect(status.isConnected).toBe(true)
+      expect(status.textContent).toContain('Showing recorded frames')
+      expect(modalRoot.querySelectorAll('.simulation canvas[data-frame="0"]')).toHaveLength(2)
+      expect(load).toHaveBeenCalledOnce()
+    } finally {
+      load.mockRestore()
+      editor.draftKeymap = previous
+    }
   })
 
   it('falls back from a retired staged pair and renders invalid profile URLs as plain author names', () => {
