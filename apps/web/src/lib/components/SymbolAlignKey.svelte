@@ -56,12 +56,13 @@
     display: grid;
     grid-template-columns: auto auto minmax(0, 1fr);
     flex: none;
-    align-self: flex-start;
+    align-self: center;
     align-items: center;
     gap: 4px 10px;
-    width: 100%;
+    width: min(100%, var(--chrome-width, 100%));
     text-align: left;
-    margin-top: 6px;
+    margin-inline: auto;
+    margin-bottom: 6px;
     color: var(--text-muted);
     font-size: var(--font-xs);
     line-height: 1.35;
@@ -77,6 +78,8 @@
     .align-key {
       position: sticky;
       left: 8px;
+      align-self: flex-start;
+      margin-inline: 0;
       width: min(100%, calc(100vw - 32px));
       grid-template-columns: auto 1fr;
     }

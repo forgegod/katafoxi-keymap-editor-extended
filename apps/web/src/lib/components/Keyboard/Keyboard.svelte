@@ -248,6 +248,7 @@
   let dockEl = $state<HTMLElement>()
   let dictionaryEl = $state<HTMLDivElement>()
   let scale = $state(1)
+  let chromeScale = $state(1)
   let encoderLimit = $state(1)
   let minimumStack = $state(0)
 
@@ -255,6 +256,7 @@
     const width = bounds.width
     if (width <= 0) {
       scale = 1
+      chromeScale = 1
       encoderLimit = 1
       minimumStack = 0
       onBoardWidth?.(0)
@@ -279,25 +281,33 @@
       if (!(availableWidth > 0) || !(availableHeight > 0)) return
       const marksHeight = marks ? marks.getBoundingClientRect().height + 6 : 0
       const across = availableWidth / width
-      const room = availableHeight - marksHeight
-      if (!dock) {
-        const usable = Math.max(Math.min(88, availableHeight), room)
-        scale = Math.min(across, Math.max(1, usable) / height)
-        return
-      }
-
       // Reserve the original 112px stage (including padding) on short scrollports.
       const minimum = Math.min(across, (112 - padY) / height)
-      const base = measureDock(dock, 1, width)
-      minimumStack = padY + marksHeight + height * minimum + base
+      const base = dock ? measureDock(dock, 1, width) : 0
+      if (dock) minimumStack = padY + marksHeight + height * minimum + base
 
-      // Solve for a common scale using the unscaled dock, independent of the last
-      // frame. Cap growth for tiny boards, then give spare height back to the keys.
-      const joint = room / (height + base)
-      const limit = Math.max(1, Math.min(2, column.clientWidth / 1280, across, joint))
-      encoderLimit = limit
-      const dockHeight = limit === 1 ? base : measureDock(dock, limit, width)
-      scale = Math.min(across, Math.max(minimum, (room - dockHeight) / height))
+      const fit = (room: number) => {
+        if (!dock) {
+          const usable = Math.max(Math.min(88, availableHeight), room)
+          return { scale: Math.min(across, Math.max(1, usable) / height), limit: 1 }
+        }
+
+        // Solve for a common scale using the unscaled dock, independent of the last
+        // frame. Cap growth for tiny boards, then give spare height back to the keys.
+        const joint = room / (height + base)
+        const limit = Math.max(1, Math.min(2, column.clientWidth / 1280, across, joint))
+        const dockHeight = limit === 1 ? base : measureDock(dock, limit, width)
+        return { scale: Math.min(across, Math.max(minimum, (room - dockHeight) / height)), limit }
+      }
+
+      const board = fit(availableHeight - marksHeight)
+      scale = board.scale
+      encoderLimit = board.limit
+      // The legend inherits the chrome width. Exclude its own height from that
+      // calculation so expanding it only resizes the keys and sensor cards.
+      chromeScale = marks && styles.getPropertyValue('--chrome-width')
+        ? fit(availableHeight).scale
+        : board.scale
     }
 
     let frame = 0
@@ -333,7 +343,7 @@
   const boardWidth = $derived(bounds.width * scale)
   const dockWidth = $derived(bounds.width > 0 ? dockWidthAt(bounds.width, scale) : undefined)
   $effect(() => {
-    if (isReady && boardWidth > 0) onBoardWidth?.(boardWidth)
+    if (isReady && bounds.width > 0) onBoardWidth?.(bounds.width * chromeScale)
   })
 
   const fitStyle = $derived(
@@ -437,6 +447,7 @@
   {/if}
   <div class="keyboard-column" class:with-sensors={hasEncoders} bind:this={columnEl}>
     <div class="keyboard-stage" bind:this={stageEl}>
+      <SymbolAlignKey bind:element={marksEl} />
       <div class="keyboard-fit" style={fitStyle}>
         <div class="keyboard-canvas" style={canvasStyle} onclickcapture={captureKey}>
           {#if isReady}
@@ -493,7 +504,6 @@
           {/if}
         </div>
       </div>
-      <SymbolAlignKey bind:element={marksEl} />
     </div>
     {#if hasEncoders}
       {#key editor.sensorMetadata}
@@ -586,6 +596,14 @@
 
   .with-sensors .keyboard-stage {
     flex: none;
+  }
+
+  @media (max-width: 30rem) {
+    /* The column scrolls the wide stage here. Let the sticky legend follow that scrollport. */
+    .keyboard-stage:has(> :global(.align-key)) {
+      overflow: visible;
+      flex-shrink: 0;
+    }
   }
 
   @media (max-width: 40rem) {

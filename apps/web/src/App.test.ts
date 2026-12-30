@@ -532,7 +532,7 @@ describe('App chrome', () => {
     expect(dock.style.getPropertyValue('--fit-width')).toBe('100%')
   })
 
-  it('keeps the Demo status in the site intro and symbol marks below the keys', async () => {
+  it('keeps the Demo status in the site intro and symbol marks above the keys', async () => {
     target.id = 'app-root'
     const intro = document.createElement('main')
     intro.className = 'site-intro'
@@ -548,7 +548,7 @@ describe('App chrome', () => {
     flushSync()
     const marks = target.querySelector('[aria-label="Symbol difference marks"]')
     expect(marks?.parentElement?.classList.contains('keyboard-stage')).toBe(true)
-    expect(marks?.previousElementSibling?.classList.contains('keyboard-fit')).toBe(true)
+    expect(marks?.nextElementSibling?.classList.contains('keyboard-fit')).toBe(true)
     expect([...target.querySelectorAll('.host-pipeline .lang-flag')].map(el => el.textContent?.trim())).toEqual(['EN', 'DE'])
     expect(marks?.querySelector('.compared')?.textContent).toBe('EN ↔ DE')
 

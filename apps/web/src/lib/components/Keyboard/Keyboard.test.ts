@@ -239,7 +239,7 @@ describe('Keyboard host legend redraw', () => {
     expect(keycapFace(target, 0)).toBe(keycapFace(target, 1))
   })
 
-  it('mounts Symbol difference marks directly below the keys in the keyboard stage', () => {
+  it('mounts Symbol difference marks directly above the keys in the keyboard stage', () => {
     open(twinAKeymap)
     const selector = '[aria-label="Symbol difference marks"]'
     expect(target.querySelector(selector)).toBeNull()
@@ -250,7 +250,8 @@ describe('Keyboard host legend redraw', () => {
 
     const marks = target.querySelector(selector)
     expect(marks?.parentElement).toBe(target.querySelector('.keyboard-stage'))
-    expect(marks?.previousElementSibling?.classList.contains('keyboard-fit')).toBe(true)
+    expect(marks).toBe(target.querySelector('.keyboard-stage')?.firstElementChild)
+    expect(marks?.nextElementSibling?.classList.contains('keyboard-fit')).toBe(true)
 
     editor.symbolAlignOn = false
     flushSync()

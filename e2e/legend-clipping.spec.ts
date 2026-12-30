@@ -216,6 +216,81 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 
   })
 }
 
+for (const board of ['Corne', 'Sofle']) {
+  test(`difference marks stay aligned above ${board} at 2560×1080`, async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.setViewportSize({ width: 2560, height: 1080 })
+    await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+    await page.goto('/')
+    const trigger = page.getByTestId('source-menu-trigger')
+    await expect(trigger).toHaveAccessibleName('Start with layout: Corne')
+    if (board === 'Sofle') {
+      await trigger.click()
+      await page.getByRole('option', { name: /^Sofle layout\b/ }).click()
+      await expect(trigger).toHaveAccessibleName('Start with layout: Sofle')
+      await expect(page.locator('.keyboard-stage + section.encoder-bar')).toBeVisible()
+    }
+    const host = page.getByRole('group', { name: 'What the OS types' })
+    await host.getByRole('button', { name: 'Add language', exact: true }).click()
+    await host.getByRole('option', { name: 'German', exact: true }).click()
+    const marks = page.locator('.keyboard-stage > .align-key:first-child')
+    await expect(marks.locator('.compared')).toHaveText('EN ↔ DE')
+    await page.evaluate(() => document.fonts.ready)
+
+    const measure = () => marks.evaluate(async legend => {
+      const stage = legend.parentElement!
+      const fit = stage.querySelector('.keyboard-fit:last-child')!
+      const dock = stage.parentElement!.querySelector('section.encoder-bar')
+      const frames = new Set<string>()
+      for (let i = 0; i < 6; i++) {
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        frames.add([legend, fit, dock].map(el => el?.getBoundingClientRect().height).join())
+      }
+      const box = legend.getBoundingClientRect()
+      const keys = fit.getBoundingClientRect()
+      const dockTop = dock?.getBoundingClientRect().top
+      const root = document.documentElement
+      return {
+        stable: frames.size === 1,
+        offset: Math.abs(box.left - document.querySelector('.chrome-editor')!.getBoundingClientRect().left),
+        gap: keys.top - box.bottom,
+        adjacent: dockTop === undefined || (stage.getBoundingClientRect().bottom === dockTop &&
+          keys.bottom <= dockTop && dockTop - keys.bottom <= 13),
+        overflow: root.scrollWidth - root.clientWidth,
+        anchors: [legend, legend.querySelector('.mark-details')!, legend.querySelector('.mini-keycap')!]
+          .map(el => el.getBoundingClientRect().left),
+        top: keys.top,
+        height: keys.height
+      }
+    })
+    async function settledLayout() {
+      await expect.poll(async () => (await measure()).stable).toBe(true)
+      const layout = await measure()
+      expect(layout.stable).toBe(true)
+      expect(layout.offset).toBeLessThanOrEqual(2)
+      expect(layout.gap).toBe(6)
+      expect(layout.adjacent).toBe(true)
+      expect(layout.overflow).toBeLessThanOrEqual(0)
+      return layout
+    }
+
+    const initial = await settledLayout()
+    await marks.getByRole('button', { name: 'Full explanations' }).click()
+    const expanded = await settledLayout()
+    expect(expanded.top).toBeGreaterThan(initial.top)
+    expect(expanded.height).toBeLessThan(initial.height)
+    await marks.getByRole('button', { name: 'Hide details' }).click()
+    const collapsed = await settledLayout()
+    expect(collapsed.height).toBe(initial.height)
+    for (const [i, x] of initial.anchors.entries()) {
+      const positions = [x, expanded.anchors[i], collapsed.anchors[i]]
+      expect(Math.max(...positions) - Math.min(...positions)).toBeLessThanOrEqual(0.5)
+    }
+    expect(errors).toEqual([])
+  })
+}
+
 for (const theme of ['light', 'dark'] as const) {
   for (const viewport of [{ width: 360, height: 640 }, { width: 390, height: 844 }, { width: 1280, height: 720 }]) {
     const compactDesktop = viewport.width >= 1200 && viewport.width <= 1440
@@ -619,7 +694,17 @@ for (const theme of ['light', 'dark'] as const) {
       const marks = page.locator('.keyboard-stage').getByRole('region', { name: 'Symbol difference marks' })
       await expect(marks).toBeVisible()
       await expect(marks.locator('.compared')).toHaveText('EN ↔ UK')
+      const gap = await marks.evaluate(el => {
+        const fit = el.parentElement!.querySelector('.keyboard-fit')!
+        return fit.getBoundingClientRect().top - el.getBoundingClientRect().bottom
+      })
+      expect(gap).toBe(6)
       if (viewport.width <= 480) {
+        await expect(marks).toHaveCSS('top', 'auto')
+        const column = page.locator('.keyboard-column')
+        await column.evaluate(el => { el.scrollLeft = el.scrollWidth })
+        expect(await marks.evaluate(el => el.getBoundingClientRect().left)).toBe(8)
+        await column.evaluate(el => { el.scrollLeft = 0 })
         await expect(marks.locator('.samples')).toBeHidden()
         await marks.getByRole('button', { name: 'Full explanations' }).click()
       } else {
