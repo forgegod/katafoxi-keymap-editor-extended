@@ -573,3 +573,91 @@
     z-index: 1;
   }
 }
+
+.simulator-body {
+  margin-top: 8px;
+  padding: 12px;
+  gap: 12px;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.simulator-preview {
+  display: grid;
+  gap: 6px;
+  text-align: center;
+}
+
+.simulator-fields {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.simulation .ui-btn,
+#app-root .simulation :is(input:not([type='checkbox']), select) {
+  min-height: 32px;
+  border-color: var(--border-strong);
+  accent-color: var(--accent);
+}
+
+.simulation :is(label, p) {
+  color: var(--text);
+}
+
+.simulation .definition-check {
+  min-height: 32px;
+  align-items: center;
+}
+
+.simulation input[type='checkbox'] {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
+}
+
+.simulation fieldset,
+.simulator-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: none;
+}
+
+.simulator-row label {
+  flex: 1 1 130px;
+}
+
+@media (min-width: 340px) {
+  .simulator-body {
+    grid-template-columns: minmax(210px, 1fr) minmax(0, 2fr);
+  }
+
+  .simulator-preview {
+    position: sticky;
+    top: 66px;
+  }
+}
+
+@media (min-width: 340px) and (max-width: 679px) {
+  .simulator-body {
+    padding: 8px;
+    gap: 8px;
+    grid-template-columns: 110px minmax(0, 1fr);
+  }
+
+  .simulator-preview .paired-screens {
+    gap: 6px;
+  }
+
+  .simulator-preview .mip-bezel {
+    width: 44px;
+    padding: 3px;
+  }
+}

@@ -1,0 +1,147 @@
+import { getKeebartPresetPreviewFrames, type KeebartPresetPreviewFrames } from '@keymap-editor/keymap-core'
+
+export const modifiers = { Ctrl: 1, Shift: 2, Alt: 4, GUI: 8 }
+export const locks = { Caps: 2, Num: 1, Scroll: 4, 'Caps Word': 8 }
+export const transports = { USB: 0, BLE: 1, Offline: 2 }
+
+export interface SimulatorState {
+  centralBattery: number
+  centralCharging: boolean
+  peripheralBattery: number
+  peripheralCharging: boolean
+  peripheralConnected: boolean
+  transport: keyof typeof transports
+  profile: number
+  layer: number
+  layerName: string
+  mods: number
+  locks: number
+  lastKey: string
+  keyPressCount: number
+  wpm: number
+  wpmHistory: number[]
+  nowMs: number
+  column?: number
+  row?: number
+  computer?: number
+  computerCount?: number
+}
+
+export function initialState(): SimulatorState {
+  return {
+    centralBattery: 82, centralCharging: false, peripheralBattery: 71,
+    peripheralCharging: false, peripheralConnected: true, transport: 'BLE', profile: 1,
+    layer: 0, layerName: '', mods: 0, locks: 0, lastKey: '', keyPressCount: 0,
+    wpm: 0, wpmHistory: [], nowMs: 0
+  }
+}
+
+// Estimate a five-second typing rate (five characters per word). Keep only
+// timestamps and the latest label, never a transcript or a sequence of keys.
+export function typingMeter() {
+  let presses: number[] = []
+  return (key: string, time: number, state: SimulatorState) => {
+    presses = presses.filter(t => time - t < 5000)
+    presses.push(time)
+    state.lastKey = key === ' ' ? 'SPACE' : key.toUpperCase()
+    state.keyPressCount++
+    state.wpm = Math.min(255, Math.round(presses.length * 12 / 5))
+    state.wpmHistory = [...state.wpmHistory.slice(-9), state.wpm]
+  }
+}
+
+const encoder = new TextEncoder()
+
+// wasm32 ksm_state_t, checked by static assertions in build-keebart-wasm.mjs.
+// Clear padding and string tails on every render. encodeInto stops before
+// splitting a UTF-8 character and leaves the reserved NUL byte intact.
+function writeState(bytes: Uint8Array, s: SimulatorState) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const slot = s.profile - 1
+  const bit = 1 << slot
+  bytes.fill(0)
+  bytes.set([
+    s.centralBattery, +s.centralCharging, s.peripheralBattery, +s.peripheralCharging,
+    +s.peripheralConnected, transports[s.transport], slot, 0b111 | bit,
+    s.transport === 'BLE' ? bit : 0, s.layer, s.mods, s.locks, s.wpm
+  ])
+  const samples = s.wpmHistory.slice(-10)
+  bytes.set(samples, 23 - samples.length)
+  view.setUint32(24, s.nowMs, true)
+  encoder.encodeInto(s.layerName, bytes.subarray(28, 60))
+  encoder.encodeInto(s.lastKey, bytes.subarray(61, 84))
+  bytes[85] = s.computer ?? 0
+  bytes[86] = s.computerCount ?? 0
+  view.setUint32(120, s.keyPressCount, true)
+  bytes[124] = s.column ?? 255
+  bytes[125] = s.row ?? 255
+}
+
+type Render = (frame: number, state: number) => void
+interface PresetExports extends WebAssembly.Exports {
+  memory: WebAssembly.Memory
+  state: WebAssembly.Global
+  fb_left: WebAssembly.Global
+  fb_right: WebAssembly.Global
+  ksm_preset_render_left: Render
+  ksm_preset_render_right: Render
+}
+
+export async function instantiatePreset(bytes: ArrayBuffer) {
+  if (bytes.byteLength > 64 * 1024) throw new RangeError('Oversized display preset')
+  const { instance } = await WebAssembly.instantiate(bytes, {})
+  const wasm = instance.exports as PresetExports
+  const buffer = wasm.memory.buffer
+  const state = new Uint8Array(buffer, wasm.state.value, 128)
+  const left = new Uint8Array(buffer, wasm.fb_left.value, 1360)
+  const right = new Uint8Array(buffer, wasm.fb_right.value, 1360)
+
+  // Match the bundled frame format so PairedScreen uses exactly the same
+  // bit order, polarity and rotation for either source.
+  function draw(frame: Uint8Array, render: Render) {
+    frame.fill(0)
+    render(frame.byteOffset, state.byteOffset)
+    return btoa(String.fromCharCode(...frame))
+  }
+
+  return (input: SimulatorState) => {
+    writeState(state, input)
+    return {
+      left: draw(left, wasm.ksm_preset_render_left),
+      right: draw(right, wasm.ksm_preset_render_right)
+    }
+  }
+}
+
+export async function loadSimulator(id: string, signal: AbortSignal) {
+  if (!getKeebartPresetPreviewFrames(id)) return null
+  try {
+    const response = await fetch(`/display-previews/wasm/${id}.wasm`, { signal, redirect: 'error' })
+    if (!response.ok) return null
+    const bytes = await response.arrayBuffer()
+    return signal.aborted ? null : await instantiatePreset(bytes)
+  } catch {
+    // Includes disabled WebAssembly, offline/cache misses and invalid assets.
+    return null
+  }
+}
+
+export function startSimulatorClock(
+  mode: KeebartPresetPreviewFrames['animationMode'],
+  reducedMotion: boolean,
+  advance: (deltaMs: number) => void
+) {
+  if (mode === 'events' || reducedMotion) return
+  const period = mode === 'balanced' ? 200 : 50
+  let timer: ReturnType<typeof setInterval>
+  function sync() {
+    clearInterval(timer)
+    if (!document.hidden) timer = setInterval(() => advance(period), period)
+  }
+  sync()
+  document.addEventListener('visibilitychange', sync)
+  return () => {
+    clearInterval(timer)
+    document.removeEventListener('visibilitychange', sync)
+  }
+}

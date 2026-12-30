@@ -52,6 +52,7 @@
   import Button from '../Common/Button.svelte'
   import Modal from '../Common/Modal.svelte'
   import CentralStatusPreview from './CentralStatusPreview.svelte'
+  import LiveSimulator from './LiveSimulator.svelte'
   import PairedThemes from './PairedThemes.svelte'
   import { livePair, pairedPlaying } from './paired-preview.svelte.js'
   import SharpMipPreview from './SharpMipPreview.svelte'
@@ -638,6 +639,11 @@
   {/if}
   {#if durationInputInvalid}
     <p role="alert">Total duration must be an integer between 300 and 600000 ms.</p>
+  {/if}
+
+  {#if selectedPair && pairAvailable && !wired}
+    <LiveSimulator theme={selectedPair} layers={editor.hostLegendLayerNames}
+      {inverted} rotate180={visualPreviewRotation === 180} {playing} {reducedMotion} />
   {/if}
 
   {#if selectedPair && !previewConfig}

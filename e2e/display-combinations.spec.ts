@@ -5,7 +5,7 @@ import {
   applyDisplayConfigPatch, getPairedDisplayPresets, getSharpMipDisplayCatalog,
   isPairedDisplayPresetAvailable, type DisplayConfigPatch
 } from '../packages/keymap-core/dist/index.js'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Locator } from '@playwright/test'
 import { HEAD_SHA, REPO_FULL_NAME, installGithubMocks } from './github-mock'
 import { clickAndDownload, openSource, skipCoachAndOpenEditor } from './helpers'
 
@@ -304,6 +304,40 @@ test('Clipboard display previews paint extracted pixels and honor reduced motion
   await expect(path).toHaveAttribute('data-frame-asset', /^corro(0[2-9]|1[0-2])$/)
 })
 
+function measureContrast(panel: Locator, text: string[], controls: string[][]) {
+  return panel.evaluate((root, { text, controls }) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const ctx = canvas.getContext('2d')!
+    function luminance(colors: string[]) {
+      ctx.clearRect(0, 0, 1, 1)
+      for (const color of colors) {
+        ctx.fillStyle = color
+        ctx.fillRect(0, 0, 1, 1)
+      }
+      const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, byte => {
+        const value = byte / 255
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+      })
+      return r * 0.2126 + g * 0.7152 + b * 0.0722
+    }
+    function ratio(selector: string, property = 'color') {
+      const node = root.querySelector(selector)!
+      const fills = []
+      for (let el: Element | null = property === 'color' ? node : node.parentElement; el; el = el.parentElement) {
+        fills.unshift(getComputedStyle(el).backgroundColor)
+      }
+      const ink = luminance([...fills, getComputedStyle(node).getPropertyValue(property)])
+      const bg = luminance(fills)
+      return (Math.max(ink, bg) + 0.05) / (Math.min(ink, bg) + 0.05)
+    }
+    return {
+      text: text.map(selector => ratio(selector)),
+      controls: controls.map(([selector, property]) => ratio(selector, property))
+    }
+  }, { text, controls })
+}
+
 const pairedThemes = getPairedDisplayPresets()
 const availableThemes = pairedThemes.filter(isPairedDisplayPresetAvailable)
 
@@ -354,41 +388,14 @@ for (const scheme of ['light', 'dark']) {
     await expect(panel.getByRole('button', { name: 'Export .conf' })).toBeEnabled()
     await expect(panel.locator('.display-diff-pre')).toContainText('+ CONFIG_SHARP_MIP_KEEBART_PRESET=y')
     await expect(paired).toBeFocused()
-    const contrast = await panel.evaluate(root => {
-      const canvas = document.createElement('canvas')
-      canvas.width = canvas.height = 1
-      const ctx = canvas.getContext('2d')!
-      function luminance(colors: string[]) {
-        ctx.clearRect(0, 0, 1, 1)
-        for (const color of colors) {
-          ctx.fillStyle = color
-          ctx.fillRect(0, 0, 1, 1)
-        }
-        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, byte => {
-          const value = byte / 255
-          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-        })
-        return r * 0.2126 + g * 0.7152 + b * 0.0722
-      }
-      function ratio(selector: string, property = 'color') {
-        const node = root.querySelector(selector)!
-        const fills = []
-        for (let el: Element | null = property === 'color' ? node : node.parentElement; el; el = el.parentElement) {
-          fills.unshift(getComputedStyle(el).backgroundColor)
-        }
-        const ink = luminance([...fills, getComputedStyle(node).getPropertyValue(property)])
-        const bg = luminance(fills)
-        return (Math.max(ink, bg) + 0.05) / (Math.min(ink, bg) + 0.05)
-      }
-      return {
-        text: ['.paired-theme .display-preset-title', '.paired-theme .display-preset-meta', '.paired-theme .display-chip',
-          '.firmware-starter a', '.firmware-starter p',
-          '.paired-theme a', '.paired-theme summary', '.display-mode button',
-          '.display-diff-box .display-reflash-notice', '.display-diff-line.is-add'].map(s => ratio(s)),
-        controls: [ratio('.display-mode button:focus-visible', 'outline-color'),
-          ratio('.paired-theme button[aria-pressed=false]', 'border-top-color'), ratio('.display-controls button', 'border-top-color')]
-      }
-    })
+    const contrast = await measureContrast(panel, [
+      '.paired-theme .display-preset-title', '.paired-theme .display-preset-meta', '.paired-theme .display-chip',
+      '.firmware-starter a', '.firmware-starter p', '.paired-theme a', '.paired-theme summary',
+      '.display-mode button', '.display-diff-box .display-reflash-notice', '.display-diff-line.is-add'
+    ], [
+      ['.display-mode button:focus-visible', 'outline-color'],
+      ['.paired-theme button[aria-pressed=false]', 'border-top-color'], ['.display-controls button', 'border-top-color']
+    ])
     expect(Math.min(...contrast.text)).toBeGreaterThanOrEqual(4.5)
     expect(Math.min(...contrast.controls)).toBeGreaterThanOrEqual(3)
     for (const [name, credit] of [['Keebart Worldwave', /Orion Nebula.*CC BY 4.0/],
@@ -479,7 +486,10 @@ async function openPairedGithub(page: Page, driver = 'sharp_mip') {
         layouts: { default: { layout: [{ x: 0, y: 0, row: 0, col: 0 }] } },
         ...(oled ? { x_displays: { default: slots } } : {})
       },
-      keymap: { keyboard: 'test', layer_names: ['base'], layers: [[{ value: '&kp', params: [{ value: 'A', params: [] }] }]] },
+      keymap: {
+        keyboard: 'test', layer_names: ['base', 'Travel'],
+        layers: ['A', 'B'].map(value => [{ value: '&kp', params: [{ value, params: [] }] }])
+      },
       headSha: HEAD_SHA, keymapPath, ownershipMode: 'scoped', jsonChoiceRequired: false,
       displayConfig: {
         supported: true, driver, confPath: 'config/display.conf', slots, confLines: conf.split('\n')
@@ -614,3 +624,87 @@ for (const theme of availableThemes) {
     await expect(diff).not.toContainText('KEEBART_PRESET')
   })
 }
+
+for (const scheme of ['light', 'dark']) {
+  test(`Live simulator loads one preset and reacts to the current keymap in ${scheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.addInitScript(value => localStorage.setItem('color-scheme-preference', value), scheme)
+    const requests: string[] = []
+    page.on('request', request => {
+      if (request.url().endsWith('.wasm')) requests.push(request.url())
+    })
+    const { panel } = await openPairedGithub(page)
+    await page.setViewportSize(scheme === 'light' ? { width: 360, height: 640 } : { width: 1280, height: 720 })
+    await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
+    await panel.getByRole('button', { name: /Horizon/ }).click()
+    const toggle = panel.getByRole('button', { name: 'Live simulator' })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(requests).toEqual([])
+    await toggle.press('Enter')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    const simulator = panel.getByRole('region', { name: 'Display simulator' })
+    await expect(simulator.locator('canvas[data-frame=live]')).toHaveCount(2)
+    await expect(simulator.locator('canvas').first()).toBeInViewport({ ratio: 1 })
+    await expect(panel.locator('.paired-themes canvas[data-frame=live]')).toHaveCount(0)
+    const pixels = (side = 'left') => simulator.locator(`canvas[data-side=${side}]`)
+      .evaluate(node => (node as HTMLCanvasElement).toDataURL())
+    const before = await pixels()
+    const typing = simulator.getByRole('textbox', { name: 'Live typing' })
+    await typing.press('a')
+    await expect(simulator.locator('canvas').last()).toBeInViewport({ ratio: 1 })
+    await expect(simulator).toContainText('Last key A')
+    const typed = await pixels()
+    expect(typed).not.toEqual(before)
+    await simulator.getByLabel('Active layer').selectOption({ label: 'Travel' })
+    const layer = await pixels()
+    expect(layer).not.toEqual(typed)
+    await simulator.getByRole('checkbox', { name: 'Shift' }).press('Space')
+    expect(await pixels()).not.toEqual(layer)
+    const right = await pixels('right')
+    await simulator.getByLabel('Peripheral connected').uncheck()
+    expect(await pixels('right')).not.toEqual(right)
+    await simulator.getByLabel('BLE profile').selectOption({ label: '5' })
+    await simulator.getByLabel('Transport').selectOption('USB')
+    await expect(simulator.getByLabel('BLE profile')).toBeDisabled()
+    await expect(panel.locator('.display-gallery')).toBeVisible()
+    expect(await panel.locator('.display-gallery').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    for (const name of ['Export .conf', 'Copy .conf', 'Cancel', 'Stage display config']) {
+      await expect(panel.locator('.display-footer').getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+    }
+    await toggle.press('Tab')
+    await expect(typing).toBeFocused()
+    const contrast = await measureContrast(panel, [
+      '.simulation button', '.simulation p', '.simulation label', '.simulation select', '.simulation legend'
+    ], [
+      ['.simulation button', 'border-top-color'], ['.simulation select', 'border-top-color'],
+      ['.simulation input:focus-visible', 'outline-color']
+    ])
+    expect(Math.min(...contrast.text)).toBeGreaterThanOrEqual(4.5)
+    expect(Math.min(...contrast.controls)).toBeGreaterThanOrEqual(3)
+    if (AxeBuilder) {
+      const audit = await new AxeBuilder({ page }).include('.simulation').options({ preload: false })
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+      expect(audit.violations).toEqual([])
+    }
+    expect(requests).toEqual([new URL('/display-previews/wasm/keebart_horizon.wasm', page.url()).href])
+    await toggle.click()
+    await expect(simulator).toHaveCount(0)
+    await expect(panel.locator('.paired-themes canvas')).toHaveCount(20)
+  })
+}
+
+test('Live simulator keeps recorded frames on module failure', async ({ page }) => {
+  await page.route('**/*.wasm', route => route.fulfill({ status: 503 }))
+  await loadDisplay(page, 0, true)
+  await page.getByRole('button', { name: 'Displays', exact: true }).click()
+  const panel = page.getByRole('dialog', { name: 'Display combinations' })
+  await panel.getByRole('button', { name: 'Paired Community Themes' }).click()
+  await panel.getByRole('button', { name: 'Frog Pond' }).click()
+  await panel.getByRole('button', { name: 'Live simulator' }).click()
+  const simulator = panel.getByRole('region', { name: 'Display simulator' })
+  await expect(simulator.getByRole('status')).toContainText('Showing recorded frames')
+  await expect(simulator.locator('canvas[data-frame="0"]')).toHaveCount(2)
+  await panel.getByRole('button', { name: 'Play preview' }).click()
+  await expect(simulator.locator('canvas').first()).toHaveAttribute('data-frame', /^[1-5]$/)
+  await expect(panel.getByRole('button', { name: 'Copy .conf' })).toBeEnabled()
+})

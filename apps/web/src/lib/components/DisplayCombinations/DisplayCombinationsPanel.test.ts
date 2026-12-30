@@ -918,6 +918,7 @@ describe('DisplayCombinationsPanel', () => {
       expect(modalRoot.textContent).toContain('OLED 64×128 · Wired preview')
       expect(modalRoot.querySelector('a[href$="/fork"]')).toBeNull()
       expect(modalRoot.textContent).toContain('QMK')
+      expect(modalRoot.textContent).not.toContain('Live simulator')
       expect(modalRoot.querySelectorAll('.paired-theme')).toHaveLength(5)
       expect(modalRoot.querySelectorAll('canvas[width="64"][height="128"]')).toHaveLength(10)
       clickPreset('Famyliar')
@@ -933,6 +934,36 @@ describe('DisplayCombinationsPanel', () => {
     } finally {
       editor.displayConfig = previous
     }
+  })
+
+  it('loads only the active live pair, cancels stale loads and leaves the grid and diff intact', async () => {
+    const fetch = vi.fn().mockImplementationOnce(() => new Promise(() => {}))
+      .mockRejectedValue(new Error('offline'))
+    vi.stubGlobal('fetch', fetch)
+    const catalog = getSharpMipDisplayCatalog()
+    const [first, second] = catalog.pairedPresets!
+    openCentralPicker(catalog)
+    findButton('Paired Community Themes').click()
+    flushSync()
+    expect(fetch).not.toHaveBeenCalled()
+    const toggle = findButton('Live simulator')
+    toggle.click()
+    flushSync()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(fetch.mock.calls[0][0]).toBe(`/display-previews/wasm/${first.id}.wasm`)
+    clickPreset(second.name)
+    const diff = centralDiff()
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
+    expect(fetch.mock.calls[1][0]).toBe(`/display-previews/wasm/${second.id}.wasm`)
+    await vi.waitFor(() => expect(modalRoot.textContent).toContain('Showing recorded frames'))
+    expect(modalRoot.querySelectorAll('.simulator-preview canvas')).toHaveLength(2)
+    expect(modalRoot.querySelectorAll('.paired-theme canvas')).toHaveLength(20)
+    toggle.click()
+    flushSync()
+    expect(fetch.mock.calls[1][1].signal.aborted).toBe(true)
+    expect(modalRoot.querySelector('.simulator-preview')).toBeNull()
+    expect(centralDiff()).toBe(diff)
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('falls back from a retired staged pair and renders invalid profile URLs as plain author names', () => {
