@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import Button from './Common/Button.svelte'
+  import { KEEBART_ZMK_CONFIG_FORK_URL } from '../keebart-repo'
   import {
     COACH_TOUR_STEPS,
     clearCoachTourDone,
@@ -231,6 +232,14 @@
       </p>
       <h2 class="coach-title" id="coach-tour-title">{step.title}</h2>
       <p class="coach-body">{step.body}</p>
+      {#if step.keebartStarter}
+        <p class="coach-body coach-starter">
+          {step.keebartStarter}
+          <a href={KEEBART_ZMK_CONFIG_FORK_URL} target="_blank" rel="noopener noreferrer">
+            Fork Keebart firmware repo ↗
+          </a>
+        </p>
+      {/if}
       <div class="coach-actions" class:coach-actions-finish={isLast}>
         {#if isLast}
           <div class="coach-cta-row" class:single={!showGithub || !onConnectGithub}>
@@ -310,6 +319,8 @@
     z-index: 1;
     box-sizing: border-box;
     width: min(22rem, calc(100vw - 24px));
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
     margin: 0;
     padding: 12px 14px;
     background: var(--surface);
@@ -341,6 +352,25 @@
     color: var(--text);
     font-size: var(--font-sm, 0.85rem);
     line-height: 1.4;
+  }
+
+  .coach-starter {
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+
+  .coach-starter a {
+    display: flex;
+    align-items: center;
+    min-height: 28px;
+    color: var(--accent-strong);
+    font-weight: 700;
+    text-underline-offset: 0.15em;
+  }
+
+  .coach-starter a:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
   }
 
   .coach-actions {

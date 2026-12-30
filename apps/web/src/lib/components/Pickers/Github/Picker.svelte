@@ -8,6 +8,12 @@
   import github from '../../../github/api.svelte.js'
   import { manageReposUrl } from '../../../github/chrome-label.js'
   import * as storage from '../../../github/storage'
+  import {
+    KEEBART_FORK_GUIDANCE,
+    KEEBART_ZMK_CONFIG_CLONE_CMD,
+    KEEBART_ZMK_CONFIG_FORK_URL,
+    KEEBART_ZMK_CONFIG_REPO
+  } from '../../../keebart-repo'
   import { findBy, mapProp } from '../../../utils'
   import ValidationErrors from './ValidationErrors.svelte'
   import IconButton from '../../Common/IconButton.svelte'
@@ -419,6 +425,17 @@
   const authorized = $derived(github.isGitHubAuthorized())
   const appInstalled = $derived(github.isAppInstalled())
   const ready = $derived(github.initialized)
+  let cloneFeedback = $state<'copied' | 'failed' | null>(null)
+
+  async function copyCloneCommand() {
+    cloneFeedback = null
+    try {
+      await navigator.clipboard.writeText(KEEBART_ZMK_CONFIG_CLONE_CMD)
+      cloneFeedback = 'copied'
+    } catch {
+      cloneFeedback = 'failed'
+    }
+  }
 
   async function beginLoginFlow() {
     await editor.flushPendingPersist()
@@ -642,7 +659,56 @@
 
 {@render fields()}
 
+{#if ready && (!authorized || !appInstalled)}
+  <div class="firmware-starter">
+    <strong>Own a Keebart ZMK board?</strong>
+    <a href={KEEBART_ZMK_CONFIG_FORK_URL} target="_blank" rel="noopener noreferrer">
+      Fork {KEEBART_ZMK_CONFIG_REPO} ↗
+    </a>
+    <p>{KEEBART_FORK_GUIDANCE}</p>
+    <Button onclick={copyCloneCommand}>Copy git clone command</Button>
+    <div role="status">
+      {#if cloneFeedback === 'copied'}
+        Copied git clone command.
+      {:else if cloneFeedback === 'failed'}
+        Could not copy the command. Copy it manually below.
+        <code>{KEEBART_ZMK_CONFIG_CLONE_CMD}</code>
+      {/if}
+    </div>
+  </div>
+{/if}
+
 <style>
+  .firmware-starter {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: var(--font-sm);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    color: var(--text);
+  }
+
+  .firmware-starter a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    color: var(--accent-strong);
+    text-underline-offset: 0.15em;
+  }
+
+  .firmware-starter p {
+    margin: 0 0 6px;
+  }
+
+  .firmware-starter code {
+    display: block;
+    user-select: all;
+  }
+
   .identity-line {
     display: flex;
     flex-direction: column;

@@ -94,6 +94,7 @@ describe('CoachTour', () => {
       if (i === 2) expect(dialog()?.textContent).toContain('Manage layers & rules')
       if (i === 4) expect(dialog()?.textContent).toContain('+ Lang')
       if (i === titles.length - 1) break
+      expect(dialog()?.querySelector('a[href$="/fork"]')).toBeNull()
       const next = [...document.querySelectorAll('button')].find(btn =>
         btn.textContent?.trim() === 'Next'
       )
@@ -132,6 +133,12 @@ describe('CoachTour', () => {
       )
     ).toBe(false)
     expect(dialog()?.querySelector('.coach-cta-row')).toBeTruthy()
+    const fork = dialog()?.querySelector('a')
+    expect(fork?.textContent?.trim()).toBe('Fork Keebart firmware repo ↗')
+    expect(fork?.getAttribute('href')).toBe('https://github.com/zmkee/keebart-zmk-config/fork')
+    expect(fork?.getAttribute('target')).toBe('_blank')
+    expect(fork?.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(dialog()?.textContent).toMatch(/enable GitHub Actions.*install the ZMKee GitHub App/)
 
     const paste = [...document.querySelectorAll('button')].find(btn =>
       btn.textContent?.includes('Paste .keymap')

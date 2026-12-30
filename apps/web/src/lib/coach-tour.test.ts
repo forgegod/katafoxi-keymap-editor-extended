@@ -34,6 +34,10 @@ describe('coach-tour', () => {
     expect(COACH_TOUR_STEPS[0].body).not.toMatch(/sample|table/)
     expect(COACH_TOUR_STEPS[2].body).toContain('Manage layers & rules')
     expect(COACH_TOUR_STEPS.at(-1)?.finish).toBe(true)
+    expect(COACH_TOUR_STEPS.filter(step => step.keebartStarter).map(step => step.id)).toEqual(['bring-own'])
+    expect(COACH_TOUR_STEPS.at(-1)?.keebartStarter).toBe(
+      'Own a Keebart ZMK board? Fork zmkee/keebart-zmk-config to save keymap and display changes, enable GitHub Actions in your fork to build firmware, then install the ZMKee GitHub App on it.'
+    )
   })
 
   it('persists done flag in localStorage', () => {

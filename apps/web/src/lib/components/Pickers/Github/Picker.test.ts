@@ -78,6 +78,7 @@ describe('Github Picker', () => {
     target?.remove()
     localStorage.clear()
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     github.authorized = false
     github.login = null
     github.initialized = false
@@ -112,6 +113,56 @@ describe('Github Picker', () => {
     button.click()
     flushSync()
   }
+
+  it.each([
+    { state: 'signed out', authorized: false, installed: false },
+    { state: 'missing the App', authorized: true, installed: false },
+    { state: 'without accessible repositories', authorized: true, installed: true }
+  ])('offers the firmware fork and clone command when $state', async ({ authorized, installed }) => {
+    github.authorized = authorized
+    github.installations = installed ? [{ id: 1 }] : []
+    github.repositories = []
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    open()
+    const fork = target.querySelector('a[href$="/fork"]')
+    expect(fork?.textContent?.trim()).toBe('Fork zmkee/keebart-zmk-config ↗')
+    expect(fork?.getAttribute('href')).toBe('https://github.com/zmkee/keebart-zmk-config/fork')
+    expect(fork?.getAttribute('target')).toBe('_blank')
+    expect(fork?.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(target.textContent).toMatch(/GitHub Actions.*ZMKee GitHub App/)
+    clickButton('Copy git clone command')
+    expect(writeText).toHaveBeenCalledWith('git clone https://github.com/zmkee/keebart-zmk-config.git')
+    await vi.waitFor(() => {
+      expect(target.querySelector('[role="status"]')?.textContent?.trim()).toBe('Copied git clone command.')
+    })
+  })
+
+  it.each(['unavailable', 'denied'])('allows manual copying when clipboard access is %s', async state => {
+    github.repositories = []
+    const clipboard = state === 'denied' ? { writeText: vi.fn().mockRejectedValue(new Error('Denied')) } : undefined
+    vi.stubGlobal('navigator', { clipboard })
+    open()
+    clickButton('Copy git clone command')
+    await vi.waitFor(() => {
+      const feedback = target.querySelector('[role="status"]')?.textContent
+      expect(feedback).toContain('Could not copy')
+      expect(feedback).toContain('git clone https://github.com/zmkee/keebart-zmk-config.git')
+    })
+  })
+
+  it('hides the starter while loading and when repositories are accessible', () => {
+    vi.spyOn(github, 'fetchRepoBranches').mockResolvedValue([])
+    github.initialized = false
+    github.authorized = false
+    open()
+    expect(target.querySelector('a[href$="/fork"]')).toBeNull()
+    github.authorized = true
+    github.initialized = true
+    flushSync()
+    expect(target.querySelector('a[href$="/fork"]')).toBeNull()
+    expect(target.textContent).not.toContain('Copy git clone command')
+  })
 
   it('requires an explicit keymap choice before loading a multi-file repository', async () => {
     vi.spyOn(github, 'fetchRepoBranches').mockResolvedValue([{ name: 'main' }])

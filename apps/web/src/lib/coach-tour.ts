@@ -1,4 +1,5 @@
 /** First-visit coach tour (demo only). English UI copy. */
+import { KEEBART_ZMK_CONFIG_REPO } from './keebart-repo'
 
 export const COACH_TOUR_STORAGE_KEY = 'coachTourDone'
 
@@ -14,6 +15,7 @@ export type CoachTourStep = {
   id: CoachTourStepId
   title: string
   body: string
+  keebartStarter?: string
   /** CSS selector under #app-root / document. */
   selector: string
   /** Expand the host-legend strip so layer rows and eyes are visible. */
@@ -59,6 +61,7 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
     id: 'bring-own',
     title: 'Bring your own keymap',
     body: 'Demo edits stay in this browser. Paste a .keymap from your firmware repo, or connect GitHub to commit.',
+    keebartStarter: `Own a Keebart ZMK board? Fork ${KEEBART_ZMK_CONFIG_REPO} to save keymap and display changes, enable GitHub Actions in your fork to build firmware, then install the ZMKee GitHub App on it.`,
     selector: '.chrome-source .source-menu, .chrome-source',
     finish: true
   }

@@ -42,6 +42,23 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 
     await expect(cancel).toBeEnabled()
 
     const gallery = panel.locator('.display-gallery')
+    const fork = gallery.getByRole('link', { name: 'Fork zmkee/keebart-zmk-config ↗' })
+    await expect(fork).toHaveAttribute('href', 'https://github.com/zmkee/keebart-zmk-config/fork')
+    await expect(fork).toHaveAttribute('target', '_blank')
+    await expect(fork).toHaveAttribute('rel', 'noopener noreferrer')
+    await expect(gallery).toContainText(/GitHub Actions.*ZMKee GitHub App/)
+    await expect(fork).toBeInViewport({ ratio: 1 })
+    const target = await fork.boundingBox()
+    expect(target!.width).toBeGreaterThanOrEqual(24)
+    expect(target!.height).toBeGreaterThanOrEqual(24)
+    const footer = panel.locator('.display-footer')
+    await expect(footer).toBeInViewport({ ratio: 1 })
+    await expect(footer.getByRole('link')).toHaveCount(0)
+    await expect(stage).toBeDisabled()
+    for (const name of ['Export .conf', 'Copy .conf']) {
+      await expect(footer.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+    }
+    const footerBox = await footer.boundingBox()
     expect(await gallery.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
     await expect(gallery).not.toHaveCSS('scrollbar-color', 'auto')
     const styles = panel.getByRole('group', { name: 'Central status style' })
@@ -71,6 +88,8 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 
       return lines.length > 1 && lines.every(line => line.left >= box.left && line.right <= box.right)
     })).toBe(true)
     expect(await gallery.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await expect(fork).not.toBeInViewport()
+    expect(await footer.boundingBox()).toEqual(footerBox)
 
     await panel.getByRole('button', { name: /^Bongo Cat \(WPM Reactive\)/ }).click()
     await expect(panel.getByRole('button', { name: /^Hammerbeam Slideshow/ })).toBeDisabled()
@@ -107,6 +126,7 @@ test('Piantor Pro BT fits two Sharp MiP screens between all 42 keys', async ({ p
   await page.getByRole('button', { name: 'Displays' }).click()
   const panel = page.getByRole('dialog', { name: 'Display combinations' })
   await expect(panel.getByText(/160x68 · sharp_mip/)).toBeVisible()
+  await expect(panel.getByRole('link', { name: /Fork zmkee/ })).toBeVisible()
   await expect(panel.getByText(/preview sandbox/)).toHaveCount(0)
 })
 
@@ -129,6 +149,7 @@ for (const [board, scheme, count] of [['Corne', 'light', 42], ['Sofle', 'dark', 
     await page.getByRole('button', { name: 'Displays' }).click()
     const panel = page.getByRole('dialog', { name: 'Display combinations' })
     await expect(panel.getByText('OLED 64×128 · Wired preview')).toBeVisible()
+    await expect(panel.locator('a[href$="/fork"]')).toHaveCount(0)
     await expect(panel.getByText(/QMK.*ZMK Sharp MiP Kconfig/)).toBeVisible()
     await expect(panel.getByRole('article')).toHaveCount(5)
     const theme = panel.getByRole('button', { name: /Famyliar/ })
@@ -361,6 +382,7 @@ for (const scheme of ['light', 'dark']) {
       }
       return {
         text: ['.paired-theme .display-preset-title', '.paired-theme .display-preset-meta', '.paired-theme .display-chip',
+          '.firmware-starter a', '.firmware-starter p',
           '.paired-theme a', '.paired-theme summary', '.display-mode button',
           '.display-diff-box .display-reflash-notice', '.display-diff-line.is-add'].map(s => ratio(s)),
         controls: [ratio('.display-mode button:focus-visible', 'outline-color'),
@@ -472,6 +494,8 @@ async function openPairedGithub(page: Page, driver = 'sharp_mip') {
   await launcher.click()
   const panel = page.getByRole('dialog', { name: 'Display combinations' })
   const stage = panel.getByRole('button', { name: 'Stage display config' })
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('a[href$="/fork"]')).toHaveCount(0)
   return { github, launcher, panel, stage }
 }
 

@@ -731,6 +731,7 @@ describe('DisplayCombinationsPanel', () => {
     expect(findButton('Stage display config').disabled).toBe(true)
     expect(modalRoot.querySelector('.display-diff-header h3')?.textContent).toBe('Kconfig preview')
     expect(modalRoot.textContent).toContain('Apply central style and add-on changes directly in the firmware .conf file.')
+    expect(modalRoot.querySelector('a[href$="/fork"]')).toBeNull()
   })
 
   it('starts animated central SVGs paused with reduced motion and permits explicit playback', () => {
@@ -812,6 +813,7 @@ describe('DisplayCombinationsPanel', () => {
     findButton('Displays').click()
     flushSync()
     expect(modalRoot.textContent).toContain('This preview sandbox shows displays only in the dialog')
+    expect(modalRoot.querySelector('a[href$="/fork"]')).toBeNull()
     expect(modalRoot.querySelectorAll('.display-stage-pair .mip-preview')).toHaveLength(2)
     expect(findButton('Stage display config').disabled).toBe(true)
     findButton('Export .conf').click()
@@ -847,6 +849,13 @@ describe('DisplayCombinationsPanel', () => {
     flushSync()
     expect(modalRoot.textContent).not.toContain('preview sandbox')
     expect(modalRoot.querySelector('.display-central-picker')).toBeNull()
+    const fork = modalRoot.querySelector('.display-gallery a[href$="/fork"]')
+    expect(fork?.textContent?.trim()).toBe('Fork zmkee/keebart-zmk-config ↗')
+    expect(fork?.getAttribute('href')).toBe('https://github.com/zmkee/keebart-zmk-config/fork')
+    expect(fork?.getAttribute('target')).toBe('_blank')
+    expect(fork?.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(fork?.parentElement?.textContent).toMatch(/GitHub Actions.*ZMKee GitHub App/)
+    expect(modalRoot.querySelector('.display-footer a[href$="/fork"]')).toBeNull()
     expect(findButton('Export .conf').disabled).toBe(false)
   })
 
@@ -903,10 +912,11 @@ describe('DisplayCombinationsPanel', () => {
     try {
       view = mount(DisplayCombinationsPanel, {
         target,
-        props: { catalog: getSharpMipDisplayCatalog(), source: 'demo', declared: null, open: true, onStage }
+        props: { catalog: getSharpMipDisplayCatalog(), source: 'demo', declared: null, previewOnly: true, open: true, onStage }
       })
       flushSync()
       expect(modalRoot.textContent).toContain('OLED 64×128 · Wired preview')
+      expect(modalRoot.querySelector('a[href$="/fork"]')).toBeNull()
       expect(modalRoot.textContent).toContain('QMK')
       expect(modalRoot.querySelectorAll('.paired-theme')).toHaveLength(5)
       expect(modalRoot.querySelectorAll('canvas[width="64"][height="128"]')).toHaveLength(10)

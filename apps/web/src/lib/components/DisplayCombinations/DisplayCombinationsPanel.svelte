@@ -47,6 +47,7 @@
   } from '../../display-combinations'
   import { downloadFileName, downloadText } from '../../download'
   import { editor } from '../../editor.svelte.js'
+  import { KEEBART_FORK_GUIDANCE, KEEBART_ZMK_CONFIG_FORK_URL, KEEBART_ZMK_CONFIG_REPO } from '../../keebart-repo'
   import type { KeyboardSelectionSource } from '../../editor/types'
   import Button from '../Common/Button.svelte'
   import Modal from '../Common/Modal.svelte'
@@ -755,6 +756,15 @@
       <div class="display-gallery" class:paired-gallery={pairedMode}>
         {#if sandbox && !pairedMode}
           <p class="display-warnings">This preview sandbox shows displays only in the dialog because the layout has no verified x_displays coordinates.</p>
+        {/if}
+
+        {#if previewOnly && declared?.driver === 'sharp_mip' && source !== 'github'}
+          <div class="definition-group firmware-starter">
+            <a class="display-addon-link" href={KEEBART_ZMK_CONFIG_FORK_URL} target="_blank" rel="noopener noreferrer">
+              Fork {KEEBART_ZMK_CONFIG_REPO} ↗
+            </a>
+            <p>{KEEBART_FORK_GUIDANCE}</p>
+          </div>
         {/if}
 
         {#if wired}
