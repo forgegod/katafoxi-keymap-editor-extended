@@ -36,6 +36,43 @@ import {
 describe('central status settings', () => {
   const initial = DEFAULT_CENTRAL_STYLE_SELECTION
 
+  it.each([
+    { styleId: 'default', addonIds: [], runtime: false },
+    { styleId: 'default', addonIds: ['modifiers'], runtime: false },
+    { styleId: 'compact', addonIds: [], runtime: true }
+  ])('preserves Bongo Cat when editing $styleId with add-ons $addonIds and runtime switching $runtime',
+    ({ styleId, addonIds, runtime }) => {
+      const catalog = getSharpMipDisplayCatalog()
+      const previousLines = ['CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y']
+      if (runtime) previousLines.push('CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y # enabled')
+      const style = { ...initial, styleId, explicit: true, addonIds }
+      const preview = previewCentralStyleConfig(catalog, style, previousLines)!
+      const staged = stageDisplayCombination(catalog, { centralStyle: style, previousLines })
+      expect(preview.diffLines).toEqual(staged.diffLines)
+      expect(staged.options.bongoCat).toBeUndefined()
+      expect(staged.diffLines.some(line => line.text.includes('BONGO_CAT'))).toBe(false)
+      expect(resolveActiveDisplayPreviews(catalog, previousLines, staged).centralPreset?.id).toBe('central_bongo_cat')
+    })
+
+  it('distinguishes an explicit central preset clear from an omitted preset', () => {
+    const catalog = getSharpMipDisplayCatalog()
+    const previousLines = ['CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y']
+    const staged = stageDisplayCombination(catalog, { centralPresetId: null, previousLines })
+    expect(staged.options.bongoCat).toBe(false)
+    expect(staged.lines).toEqual(['CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=n'])
+  })
+
+  it('stages inversion and rotation alongside a standalone Bongo Cat clear', () => {
+    const options = { bongoCat: false, inverted: true, rotate180: true }
+    const staged = stageDisplayCombination(getSharpMipDisplayCatalog(), options)
+    expect(staged.options).toEqual(options)
+    expect(staged.lines).toEqual([
+      'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=n',
+      'CONFIG_SHARP_MIP_ROTATE_180=y',
+      'CONFIG_SHARP_MIP_WIDGET_INVERTED=y'
+    ])
+  })
+
   it('seeds an active central style from the .conf as an implicit selection', () => {
     const catalog = getSharpMipDisplayCatalog()
     const readSelection = (lines: string[]) =>

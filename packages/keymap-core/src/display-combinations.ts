@@ -1610,6 +1610,23 @@ export function parsePairedDisplayPresetKconfig(
   return { pairedPresetId: choices[0].id, ...parseDisplayPanelOptions(catalog, conf) }
 }
 
+function emitPanelFlags(catalog: DisplayCatalog, options: PanelOptions): string[] {
+  if ([options.rotate180, options.inverted].some(flag => flag !== undefined && typeof flag !== 'boolean')) {
+    throw new Error('Display inversion and rotation must be boolean.')
+  }
+  if (options.rotate180 && !catalog.capability.rotation_supported.includes(180)) {
+    throw new Error('Display catalog does not support 180-degree rotation.')
+  }
+  const lines: string[] = []
+  if (options.inverted !== undefined) {
+    lines.push(`${catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL}=${options.inverted ? 'y' : 'n'}`)
+  }
+  if (options.rotate180 !== undefined) {
+    lines.push(`${catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL}=${options.rotate180 ? 'y' : 'n'}`)
+  }
+  return lines
+}
+
 export function emitPairedDisplayPresetKconfig(
   catalog: DisplayCatalog,
   pairedPresetId: string,
@@ -1621,24 +1638,14 @@ export function emitPairedDisplayPresetKconfig(
   if (exclusiveKeys.some(key => patch[key] !== undefined)) {
     throw new Error('Cannot combine a paired display preset with independent display settings.')
   }
-  if ([options.rotate180, options.inverted].some(flag => flag !== undefined && typeof flag !== 'boolean')) {
-    throw new Error('Display inversion and rotation must be boolean.')
-  }
   const selection = findPairedDisplayPreset(catalog, pairedPresetId)
   if (!selection) throw new Error(`Unknown paired display preset "${pairedPresetId}".`)
   const pair = readPairedPreset({ ...selection }, 'pairedPreset')
   if (!isPairedDisplayPresetAvailable(pair)) throw new Error(`Paired display preset "${pairedPresetId}" is unavailable.`)
-  if (options.rotate180 && !catalog.capability.rotation_supported.includes(180)) {
-    throw new Error('Display catalog does not support 180-degree rotation.')
-  }
-  const lines = [`${pair.kconfigEnableSymbol}=y`, `${pair.kconfigSymbol}=y`, ...emitRgbOverlay(catalog, options)]
-  if (options.inverted !== undefined) {
-    lines.push(`${catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL}=${options.inverted ? 'y' : 'n'}`)
-  }
-  if (options.rotate180 !== undefined) {
-    lines.push(`${catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL}=${options.rotate180 ? 'y' : 'n'}`)
-  }
-  return lines.sort(codeUnitSort)
+  return [
+    `${pair.kconfigEnableSymbol}=y`, `${pair.kconfigSymbol}=y`,
+    ...emitPanelFlags(catalog, options), ...emitRgbOverlay(catalog, options)
+  ].sort(codeUnitSort)
 }
 
 export interface EmitCentralStyleKconfigOptions {
@@ -1795,10 +1802,14 @@ export function planDisplayConfigPatch(
     } else if (patch.centralAddonIds || patch.centralStyleOptions || patch.centralAddonOptions) {
       throw new Error('Central options and add-ons require a central style.')
     }
-    if (!roles.size && !style && patch.bongoCat === undefined) throw new Error('A display selection is required.')
+    if (!roles.size && !style) {
+      if (patch.bongoCat === undefined) throw new Error('A display selection is required.')
+      lines.push(...emitPanelFlags(catalog, patch))
+    }
     const staleCat = style && style.id !== 'default' && !ids.includes(SHARP_MIP_BONGO_CAT_PRESET_ID) &&
       effective.some(values => values.get(SHARP_MIP_BONGO_CAT_SYMBOL) && !values.get(SHARP_MIP_CENTRAL_RUNTIME_SWITCH))
-    if (patch.bongoCat === false || staleCat) lines.push(SHARP_MIP_BONGO_CAT_SYMBOL + '=n')
+    if (staleCat) patch.bongoCat = false
+    if (patch.bongoCat === false) lines.push(SHARP_MIP_BONGO_CAT_SYMBOL + '=n')
     lines.push(...emitRgbOverlay(catalog, patch))
   }
   // Commenting a positive assignment alone can expose a board default.

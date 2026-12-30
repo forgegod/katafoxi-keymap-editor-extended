@@ -689,7 +689,11 @@ export function stageDisplayCombination(
   }
 
   const explicitCentralStyle = selection.centralStyle?.explicit ? selection.centralStyle : null
-  if (!paired && selectedPresets.length === 0 && !explicitCentralStyle && selection.bongoCat === undefined) {
+  const previous = readKconfigAssignments(previousLines)
+  const clearCentral = !paired && selection.centralPresetId === null &&
+    previous.get(SHARP_MIP_BONGO_CAT_SYMBOL) === 'y'
+  const bongoCat = selection.bongoCat ?? (clearCentral ? false : undefined)
+  if (!paired && selectedPresets.length === 0 && !explicitCentralStyle && bongoCat === undefined) {
     throw new Error('Select at least one display preset to stage.')
   }
 
@@ -727,8 +731,8 @@ export function stageDisplayCombination(
 
   const supportsRotate180 = catalog.capability.rotation_supported.includes(180)
   const rotate180 = supportsRotate180 && Boolean(selection.rotate180)
-  const anySupportsInvert =
-    paired || selectedPresets.some(p => p.supportsInvert) || Boolean(resolvedCentralStyle?.supportsInvert)
+  const anySupportsInvert = paired || bongoCat !== undefined ||
+    selectedPresets.some(p => p.supportsInvert) || Boolean(resolvedCentralStyle?.supportsInvert)
   const inverted = anySupportsInvert && Boolean(selection.inverted)
   const anySupportsDuration = selectedPresets.some(p => presetSupportsDuration(p))
   const validDuration =
@@ -740,14 +744,10 @@ export function stageDisplayCombination(
       ? selection.durationMs
       : null
 
-  const previous = readKconfigAssignments(previousLines)
   // Toggling a previously absent legacy add-on on and back off leaves no change.
   const currentPanel = parseDisplayPanelOptions(catalog, previousLines)
   const rgbControlOverlay = selection.rgbControlOverlay ??
     (currentPanel.rgbControlOverlay ? explicitCentralStyle?.rgbControlOverlay : undefined)
-  const bongoCat = selection.bongoCat ?? (
-    explicitCentralStyle && !centralPreset && previous.get(SHARP_MIP_BONGO_CAT_SYMBOL) === 'y' ? false : undefined
-  )
   const options: StagedDisplayConfig['options'] = {
     ...(anySupportsInvert && selection.inverted !== undefined ? { inverted } : {}),
     ...(supportsRotate180 && selection.rotate180 !== undefined ? { rotate180 } : {}),
@@ -765,6 +765,8 @@ export function stageDisplayCombination(
     ...(stagedCentralStyle ? { centralStyle: stagedCentralStyle } : {})
   }
   const plan = planDisplayConfigPatch(catalog, previousLines.join('\n'), stagedDisplayPatch('', staged))
+  // Core also clears a stale Bongo Cat setting when the selected style requires it.
+  if (plan.patch.bongoCat !== undefined) options.bongoCat = plan.patch.bongoCat
   if (plan.patch.rgbControlOverlay !== undefined) options.rgbControlOverlay = plan.patch.rgbControlOverlay
   if (plan.patch.rgbControlOverlayTimeoutMs !== undefined) {
     options.rgbControlOverlayTimeoutMs = plan.patch.rgbControlOverlayTimeoutMs
@@ -783,7 +785,7 @@ export function stageDisplayCombination(
   return {
     ...staged, inverted, rotate180, durationMs: validDuration, lines,
     diffLines: buildDisplayKconfigDiffLines(previousLines, lines, { removableSymbols: plan.managed }),
-    reflashRequired: paired || bongoCat !== undefined || selectedPresets.some(p => p.reflashRequired) ||
+    reflashRequired: paired || options.bongoCat !== undefined || selectedPresets.some(p => p.reflashRequired) ||
       Boolean(resolvedCentralStyle?.reflashRequired || stagedCentralStyle?.addonIds.length),
     notice: DISPLAY_REFLASH_NOTICE
   }

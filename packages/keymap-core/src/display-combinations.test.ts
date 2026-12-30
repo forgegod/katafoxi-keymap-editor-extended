@@ -278,6 +278,19 @@ describe('display configuration mode changes', () => {
   const timeout = rgb + '_TIMEOUT_MS'
   const cat = 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT'
 
+  it('applies panel flags on a standalone Bongo Cat clear and checks rotation support', () => {
+    const patch = { confPath, bongoCat: false, inverted: true, rotate180: true }
+    expect(applyDisplayConfigPatch(pairedCatalog, '', patch)).toBe(
+      `${cat}=n\nCONFIG_SHARP_MIP_ROTATE_180=y\nCONFIG_SHARP_MIP_WIDGET_INVERTED=y\n`
+    )
+    const catalog = structuredClone(pairedCatalog)
+    catalog.capability.rotation_supported = [0]
+    expect(() => applyDisplayConfigPatch(catalog, '', patch)).toThrow(/rotation/)
+    expect(applyDisplayConfigPatch(catalog, '', { ...patch, inverted: false, rotate180: false })).toBe(
+      `${cat}=n\nCONFIG_SHARP_MIP_ROTATE_180=n\nCONFIG_SHARP_MIP_WIDGET_INVERTED=n\n`
+    )
+  })
+
   it('preserves shared RGB and timeout across both mode changes', () => {
     const source = `${rgb}=y # shared\r\n${timeout}=900\r\n`
     const custom = source + 'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y\r\n'
