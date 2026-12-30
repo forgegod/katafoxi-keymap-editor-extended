@@ -352,6 +352,25 @@ describe('display-combinations web helpers', () => {
     }
   })
 
+  it('rejects GitHub OLED even when the report claims support and supplies Sharp MiP configuration', () => {
+    const slots = ['central', 'peripheral'].map((role, i) => ({
+      driver: 'oled_64x128', width_px: 128, height_px: 64, orientation: 'portrait',
+      role, rotation_deg: 0, x: i * 2, y: 1, w: 1, h: 2
+    }))
+    const info = { layouts: { default: { layout: [{ x: 0, y: 0 }] } }, x_displays: { default: slots } }
+    const local = displayConfigFromInfo(info)
+    expect(local).toMatchObject({ supported: false, preview: { slots, previewOnly: true, exportable: false } })
+    const github = {
+      supported: true, driver: 'oled_64x128', slots, confPath: 'config/board.conf',
+      confLines: ['CONFIG_SHARP_MIP_ROTATE_180=y']
+    }
+    for (const report of [local, github]) {
+      expect(deriveDisplayStateFromReport(report, getSharpMipDisplayCatalog())).toMatchObject({
+        declared: null, slots: null, currentKconfigLines: [], unavailableReason: 'Unsupported display driver "oled_64x128".'
+      })
+    }
+  })
+
   it('takes explicit non-GitHub positions only from the loaded layout', () => {
     const slot = {
       driver: 'sharp_mip', width_px: 68, height_px: 160, orientation: 'portrait',

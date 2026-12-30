@@ -17,7 +17,15 @@ export type DemoCatalogEntry = {
   blurb: string
   repoUrl: string
   default?: boolean
-  display?: 'pending_coords'
+  hardware?: {
+    brand: 'keebart'
+    firmware: 'zmk' | 'qmk'
+    layouts: ('default_layout' | 'five_col_layout')[]
+    encoders: 'none' | 'optional'
+    defaultEncoders: 'none' | 'left' | 'both'
+    display?: { driver: 'sharp_mip' | 'oled_64x128'; optional: boolean; defaultEnabled: boolean }
+    exclusive?: ('display' | 'encoder')[][]
+  }
 }
 
 export type DemoBundle = {
@@ -61,7 +69,8 @@ export function writeStoredDemoId(id: string) {
 }
 
 /** Load a bundled demo keyboard (layout + parsed keymap). */
-export function loadDemo(id: string): Promise<DemoBundle> {
+export function loadDemo(id: string, layoutName?: string): Promise<DemoBundle> {
+  if (layoutName !== undefined) return loadDemoUncached(id, layoutName)
   const cached = DEMO_CACHE.get(id)
   if (cached) return cached
   const pending = loadDemoUncached(id)
@@ -72,12 +81,13 @@ export function loadDemo(id: string): Promise<DemoBundle> {
   return pending
 }
 
-async function loadDemoUncached(id: string): Promise<DemoBundle> {
+async function loadDemoUncached(id: string, requestedLayout?: string): Promise<DemoBundle> {
   const entry = DEMO_CATALOG.find(item => item.id === id)
   if (!entry) throw new Error(`Unknown demo: ${id}`)
-  const files = await loadDemoFiles(id)
+  const files = await loadDemoFiles(id, requestedLayout)
 
   const { keyboard, layoutName } = pickInfoLayout(files.info, {
+    layoutName: requestedLayout,
     fallbackKeyboard: id
   })
   const raw = parseDtsKeymap(files.keymapSource, {
@@ -87,17 +97,13 @@ async function loadDemoUncached(id: string): Promise<DemoBundle> {
   })
   const bundle = loadKeyboardBundle({
     infoJson: files.info,
+    layoutName,
     keymap: parseKeymap(raw),
     fallbackKeyboard: keyboard
   })
   const slot = parseDisplaySlotsFromInfoJson(files.info, layoutName)?.[0]
-  let displayBadge = null
-  if (slot) {
-    const driver = slot.driver === 'sharp_mip' ? 'Sharp MiP' : slot.driver
-    displayBadge = `${driver} · ${slot.width_px}×${slot.height_px}`
-  } else if (entry.display === 'pending_coords') {
-    displayBadge = 'Display pending coords'
-  }
+  const displayBadge = slot?.driver === 'sharp_mip' ? 'Sharp MiP · 160×68'
+    : slot?.driver === 'oled_64x128' ? 'OLED · 64×128' : null
 
   return {
     entry,

@@ -1,6 +1,22 @@
 {
   "demos": [
     {
+      "id": "keebart_3w6_pro",
+      "name": "3w6 Pro",
+      "blurb": "36-key split · staggered columns · 1.5u thumbs",
+      "repoUrl": "https://www.keebart.com/de/vergleich",
+      "hardware": {
+        "brand": "keebart",
+        "firmware": "qmk",
+        "layouts": [
+          "default_layout"
+        ],
+        "encoders": "none",
+        "defaultEncoders": "none",
+        "exclusive": []
+      }
+    },
+    {
       "id": "corne",
       "name": "Corne",
       "blurb": "42-key split · 3×6 + thumbs",
@@ -8,10 +24,75 @@
       "default": true
     },
     {
+      "id": "corne_choc_pro_wired",
+      "name": "Corne Choc Pro",
+      "blurb": "Split · displays replace four inner keys",
+      "repoUrl": "https://www.keebart.com/de/vergleich",
+      "hardware": {
+        "brand": "keebart",
+        "firmware": "qmk",
+        "layouts": [
+          "default_layout",
+          "five_col_layout"
+        ],
+        "encoders": "optional",
+        "defaultEncoders": "none",
+        "display": {
+          "driver": "oled_64x128",
+          "optional": true,
+          "defaultEnabled": true
+        },
+        "exclusive": [
+          [
+            "display",
+            "encoder"
+          ]
+        ]
+      }
+    },
+    {
       "id": "corne_choc_pro",
       "name": "Corne Choc Pro BT",
       "blurb": "Split · displays replace four inner keys",
-      "repoUrl": "https://github.com/forgegod/keebart-zmk-config"
+      "repoUrl": "https://github.com/zmkee/keebart-zmk-config",
+      "hardware": {
+        "brand": "keebart",
+        "firmware": "zmk",
+        "layouts": [
+          "default_layout",
+          "five_col_layout"
+        ],
+        "encoders": "optional",
+        "defaultEncoders": "none",
+        "display": {
+          "driver": "sharp_mip",
+          "optional": true,
+          "defaultEnabled": true
+        },
+        "exclusive": [
+          [
+            "display",
+            "encoder"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "corne_mx_pro",
+      "name": "Corne MX Pro",
+      "blurb": "46-key split · MX switches",
+      "repoUrl": "https://www.keebart.com/de/vergleich",
+      "hardware": {
+        "brand": "keebart",
+        "firmware": "qmk",
+        "layouts": [
+          "default_layout",
+          "five_col_layout"
+        ],
+        "encoders": "optional",
+        "defaultEncoders": "none",
+        "exclusive": []
+      }
     },
     {
       "id": "glove80",
@@ -52,9 +133,24 @@
     {
       "id": "piantor_pro_bt",
       "name": "Piantor Pro BT",
-      "blurb": "42-key split · display sandbox",
-      "repoUrl": "https://github.com/forgegod/keebart-zmk-config",
-      "display": "pending_coords"
+      "blurb": "42-key split · staggered columns",
+      "repoUrl": "https://github.com/zmkee/keebart-zmk-config",
+      "hardware": {
+        "brand": "keebart",
+        "firmware": "zmk",
+        "layouts": [
+          "default_layout",
+          "five_col_layout"
+        ],
+        "encoders": "none",
+        "defaultEncoders": "none",
+        "display": {
+          "driver": "sharp_mip",
+          "optional": true,
+          "defaultEnabled": true
+        },
+        "exclusive": []
+      }
     },
     {
       "id": "planck",
@@ -75,10 +171,46 @@
       "repoUrl": "https://github.com/josefadamcik/SofleKeyboard"
     },
     {
+      "id": "sofle_choc_pro_wired",
+      "name": "Sofle Choc Pro",
+      "blurb": "60-key split · dual encoders",
+      "repoUrl": "https://www.keebart.com/de/vergleich",
+      "hardware": {
+        "brand": "keebart",
+        "firmware": "qmk",
+        "layouts": [
+          "default_layout"
+        ],
+        "encoders": "optional",
+        "defaultEncoders": "both",
+        "display": {
+          "driver": "oled_64x128",
+          "optional": true,
+          "defaultEnabled": true
+        },
+        "exclusive": []
+      }
+    },
+    {
       "id": "sofle_choc_pro",
       "name": "Sofle Choc Pro BT",
       "blurb": "60-key split · dual encoders",
-      "repoUrl": "https://github.com/forgegod/keebart-zmk-config"
+      "repoUrl": "https://github.com/zmkee/keebart-zmk-config",
+      "hardware": {
+        "brand": "keebart",
+        "firmware": "zmk",
+        "layouts": [
+          "default_layout"
+        ],
+        "encoders": "optional",
+        "defaultEncoders": "both",
+        "display": {
+          "driver": "sharp_mip",
+          "optional": true,
+          "defaultEnabled": true
+        },
+        "exclusive": []
+      }
     },
     {
       "id": "cradio",

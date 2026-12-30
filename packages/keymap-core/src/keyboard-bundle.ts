@@ -54,6 +54,8 @@ export function pickInfoLayout(
 }
 
 export type LoadKeyboardBundleOptions = {
+  /** Select a named layout when explicit geometry is available. */
+  layoutName?: string
   /** Opt-in domain preview only. Existing adapters do not automatically discover or accept geometry. */
   discovery?: LayoutCatalogRequest
   /** Parsed info.json root, or null/undefined when absent. */
@@ -116,7 +118,7 @@ export function loadKeyboardBundle(
     if (Array.isArray(infoJson) || Array.isArray((infoJson as InfoJsonLayouts).layouts)) {
       throw new KeymapValidationError(['Explicit layout JSON must contain a layouts object, not an array'])
     }
-    const picked = pickInfoLayout(infoJson, { fallbackKeyboard })
+    const picked = pickInfoLayout(infoJson, { fallbackKeyboard, layoutName: options.layoutName })
     validateLayoutBindingOrder(picked.layout, keymap.layers)
     return {
       layout: picked.layout,

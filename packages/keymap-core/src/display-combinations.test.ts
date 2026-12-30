@@ -7,6 +7,7 @@ import sharpMipPresets from '../data/display-presets-sharp-mip.json' with { type
 import { describe, expect, it } from 'vitest'
 import {
   decodePreviewFramePath,
+  deriveDisplayPreviewFromInfo,
   DisplayCatalogValidationError,
   emitCentralStyleKconfig,
   getCentralStylePreviewTransform,
@@ -64,6 +65,23 @@ const pairedIds = [
 
 describe('Sharp MiP paired catalog', () => {
   const catalog = getSharpMipDisplayCatalog()
+
+  it('derives only compatible preview themes for validated portrait OLED pairs', () => {
+    const slot = {
+      driver: 'oled_64x128', width_px: 128, height_px: 64, orientation: 'portrait',
+      role: 'central', rotation_deg: 0, x: 1, y: 1, w: 1, h: 2
+    }
+    const preview = (overrides = {}) => deriveDisplayPreviewFromInfo({
+      layouts: { default: { layout: [{ x: 0, y: 0 }] } },
+      x_displays: { default: [slot, { ...slot, role: 'peripheral', x: 3, ...overrides }] }
+    }, catalog)
+    expect(preview()).toMatchObject({ driver: 'oled_64x128', previewOnly: true, exportable: false })
+    expect(preview()?.themes.map(theme => theme.id)).toEqual(['keebart_horizon', 'famyliar', 'rolling', 'unix', 'vim'])
+    for (const invalid of [
+      { role: 'central' }, { driver: 'sharp_mip' }, { orientation: 'landscape' },
+      { width_px: 64 }, { height_px: 128 }, { rotation_deg: 90 }, { replaces_positions: [1] }, { x: NaN }
+    ]) expect(preview(invalid)).toBeNull()
+  })
 
   it('ships all ten pinned designs with measured per-half flash deltas', () => {
     const pairs = getPairedDisplayPresets(catalog)

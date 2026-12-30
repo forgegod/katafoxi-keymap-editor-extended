@@ -1,0 +1,51 @@
+/*
+ * Copyright (c) 2020 The ZMK Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include <behaviors.dtsi>
+#include <dt-bindings/zmk/keys.h>
+
+/ {
+    chosen {
+        zmk,physical-layout = &five_col_layout;
+    };
+
+    keymap {
+        compatible = "zmk,keymap";
+
+        QWERTY {
+            display-name = "QWERTY";
+            bindings = <
+                &kp Q  &kp W  &kp E  &kp R  &kp T  &kp C_MUTE  &kp C_PP  &kp Y  &kp U  &kp I  &kp O  &kp P
+                &mt LGUI A  &mt LALT S  &mt LCTRL D  &mt LSHFT F  &kp G  &kp LALT  &kp RALT  &kp H  &mt RSHFT J  &mt RCTRL K  &mt RALT L  &mt RGUI SEMI
+                &kp Z  &kp X  &kp C  &kp V  &kp B  &kp N  &kp M  &kp COMMA  &kp DOT  &kp FSLH
+                                &kp ESC  &mo 1  &kp SPACE  &kp RET  &mo 2  &kp BSPC
+            >;
+            sensor-bindings = <&inc_dec_kp C_VOL_DN C_VOL_UP &inc_dec_kp C_PREV C_NEXT>;
+        };
+
+        NUMBER {
+            display-name = "NUMBER";
+            bindings = <
+                &kp N1  &kp N2  &kp N3  &kp N4  &kp N5  &kp C_MUTE  &kp C_PP  &kp N6  &kp N7  &kp N8  &kp N9  &kp N0
+                &kp TAB  &kp HOME  &kp PG_DN  &kp PG_UP  &kp END  &kp LALT  &kp RALT  &kp LEFT  &kp DOWN  &kp UP  &kp RIGHT  &kp DEL
+                &kp LC(Z)  &kp LC(X)  &kp LC(C)  &kp LC(V)  &kp INS  &kp C_PREV  &kp C_VOL_DN  &kp C_VOL_UP  &kp C_NEXT  &kp C_PP
+                                &trans  &trans  &trans  &trans  &trans  &trans
+            >;
+            sensor-bindings = <&inc_dec_kp C_VOL_DN C_VOL_UP &inc_dec_kp C_PREV C_NEXT>;
+        };
+
+        SYMBOL {
+            display-name = "SYMBOL";
+            bindings = <
+                &kp EXCL  &kp AT  &kp HASH  &kp DLLR  &kp PRCNT  &kp C_MUTE  &kp C_PP  &kp CARET  &kp AMPS  &kp ASTRK  &kp LPAR  &kp RPAR
+                &kp GRAVE  &kp SQT  &kp DQT  &kp COLON  &kp SEMI  &kp LALT  &kp RALT  &kp MINUS  &kp EQUAL  &kp LBKT  &kp RBKT  &kp BSLH
+                &kp TILDE  &kp LT  &kp GT  &kp QMARK  &kp FSLH  &kp UNDER  &kp PLUS  &kp LBRC  &kp RBRC  &kp PIPE
+                                &kp TAB  &trans  &trans  &trans  &trans  &kp DEL
+            >;
+            sensor-bindings = <&inc_dec_kp C_VOL_DN C_VOL_UP &inc_dec_kp C_PREV C_NEXT>;
+        };
+    };
+};

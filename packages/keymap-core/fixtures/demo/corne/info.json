@@ -1,6 +1,7 @@
 {
   "id": "corne",
   "name": "Corne",
+  "x_layout_keymaps": { "five_column_transform": "corne.five_column_transform.keymap" },
   "layouts": {
     "default_transform": {
       "name": "default_transform",

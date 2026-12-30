@@ -97,6 +97,57 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 
   })
 }
 
+test('Piantor Pro BT fits two Sharp MiP screens between all 42 keys', async ({ page }) => {
+  await skipCoachAndOpenEditor(page)
+  await openSource(page, 'Start')
+  await page.getByRole('option', { name: /^Piantor Pro BT layout/ }).click()
+  const board = page.locator('.keyboard-canvas')
+  await expect(board.locator('[data-display-driver="sharp_mip"] .mip-preview')).toHaveCount(2)
+  await expect(board.locator('.key')).toHaveCount(42)
+  await page.getByRole('button', { name: 'Displays' }).click()
+  const panel = page.getByRole('dialog', { name: 'Display combinations' })
+  await expect(panel.getByText(/160x68 · sharp_mip/)).toBeVisible()
+  await expect(panel.getByText(/preview sandbox/)).toHaveCount(0)
+})
+
+for (const [board, scheme, count] of [['Corne', 'light', 42], ['Sofle', 'dark', 60]] as const) {
+  test(`Wired ${board} Choc Pro previews OLED themes without ZMK output`, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem('color-scheme-preference', value), scheme)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await skipCoachAndOpenEditor(page)
+    await openSource(page, 'Start')
+    await page.getByRole('option', { name: new RegExp(`^${board} Choc Pro layout`) }).click()
+    const screens = page.locator('.keyboard-canvas [data-display-driver="oled_64x128"] canvas[width="64"][height="128"]')
+    await expect(screens).toHaveCount(2)
+    await expect(page.locator('.keyboard-canvas .key')).toHaveCount(count)
+    await page.getByRole('button', { name: 'Displays' }).click()
+    const panel = page.getByRole('dialog', { name: 'Display combinations' })
+    await expect(panel.getByText('OLED 64×128 · Wired preview')).toBeVisible()
+    await expect(panel.getByText(/QMK.*ZMK Sharp MiP Kconfig/)).toBeVisible()
+    await expect(panel.getByRole('article')).toHaveCount(5)
+    const theme = panel.getByRole('button', { name: /Famyliar/ })
+    await theme.press('Space')
+    await expect(theme).toHaveAttribute('aria-pressed', 'true')
+    await expect(panel.locator('.display-diff-pre')).toHaveCount(0)
+    for (const name of ['Copy .conf', 'Export .conf', 'Stage display config']) {
+      await expect(panel.getByRole('button', { name })).toBeDisabled()
+    }
+    await panel.getByRole('button', { name: 'Preview on keyboard' }).click()
+    await expect(panel).toBeHidden()
+    for (const screen of await screens.all()) {
+      await expect(screen).toHaveAttribute('data-preset', 'famyliar')
+      await expect(screen).toBeInViewport()
+      expect(await screen.evaluate((canvas: HTMLCanvasElement) => {
+        const pixels = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data
+        return new Set(pixels.filter((_, i) => i % 4 === 0)).size
+      })).toBe(2)
+    }
+    await page.getByRole('button', { name: 'Return to themes' }).click()
+    await panel.getByRole('button', { name: 'Cancel' }).click()
+    await expect(screens.first()).toHaveAttribute('data-preset', 'keebart_horizon')
+  })
+}
+
 test('Start previews and exports Sharp MiP settings without putting displays on the keyboard', async ({ page, context }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await skipCoachAndOpenEditor(page)
@@ -368,12 +419,13 @@ test('Both paired screens stay synchronized with the keyboard while paused, inve
   await expect(page.locator('.display-slot-overlay canvas')).toHaveCount(0)
 })
 
-async function openPairedGithub(page: Page) {
+async function openPairedGithub(page: Page, driver = 'sharp_mip') {
+  const oled = driver === 'oled_64x128'
   const keymapPath = 'config/display.keymap'
   const github = await installGithubMocks(page, { paths: [keymapPath] })
   const catalog = getSharpMipDisplayCatalog()
   const slots = ['central', 'peripheral'].map((role, i) => ({
-    role, driver: 'sharp_mip', width_px: 160, height_px: 68, orientation: 'portrait',
+    role, driver, width_px: oled ? 128 : 160, height_px: oled ? 64 : 68, orientation: 'portrait',
     rotation_deg: 0, x: i * 2, y: 1, w: 1, h: 2
   }))
   const initialConf = 'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y'
@@ -384,11 +436,11 @@ async function openPairedGithub(page: Page) {
       return applyDisplayConfigPatch(catalog, previous, displayConfig)
     }, initialConf)
     return route.fulfill({ json: {
-      info: { layouts: { default: { layout: [{ x: 0, y: 0, row: 0, col: 0 }] } } },
+      info: { x_displays: { default: slots }, layouts: { default: { layout: [{ x: 0, y: 0, row: 0, col: 0 }] } } },
       keymap: { keyboard: 'test', layer_names: ['base'], layers: [[{ value: '&kp', params: [{ value: 'A', params: [] }] }]] },
       headSha: HEAD_SHA, keymapPath, ownershipMode: 'scoped', jsonChoiceRequired: false,
       displayConfig: {
-        supported: true, driver: 'sharp_mip', confPath: 'config/display.conf', slots, confLines: conf.split('\n')
+        supported: true, driver, confPath: 'config/display.conf', slots, confLines: conf.split('\n')
       }
     } })
   })
@@ -402,6 +454,15 @@ async function openPairedGithub(page: Page) {
   const stage = panel.getByRole('button', { name: 'Stage display config' })
   return { github, launcher, panel, stage }
 }
+
+test('GitHub OLED declarations cannot stage Sharp MiP configuration', async ({ page }) => {
+  const { panel, stage } = await openPairedGithub(page, 'oled_64x128')
+  await expect(panel.getByText(/Unsupported display driver "oled_64x128"/)).toBeVisible()
+  await expect(stage).toBeDisabled()
+  await expect(panel.getByRole('button', { name: /Copy \.conf|Export \.conf/ })).toHaveCount(0)
+  await expect(panel.locator('.display-diff-pre, .paired-theme')).toHaveCount(0)
+  await expect(page.locator('.display-slot-overlay')).toHaveCount(0)
+})
 
 test('Pausing a staged theme keeps the same keyboard pixels after closing and reopening', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })

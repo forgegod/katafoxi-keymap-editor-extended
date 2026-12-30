@@ -76,6 +76,19 @@ describe('pickInfoLayout', () => {
 })
 
 describe('loadKeyboardBundle', () => {
+  it('uses the first layout unless an alternate layout is requested', () => {
+    const infoJson = { layouts: {
+      default_layout: info.layouts.LAYOUT,
+      five_col_layout: { layout: info.layouts.LAYOUT.layout.slice(0, 1) }
+    } }
+    expect(loadKeyboardBundle({ infoJson, keymap }).layoutName).toBe('default_layout')
+    const small = parseKeymap({ layers: [['&kp A']] })
+    const bundle = loadKeyboardBundle({ infoJson, keymap: small, layoutName: 'five_col_layout' })
+    expect(bundle.layoutName).toBe('five_col_layout')
+    expect(bundle.layout).toHaveLength(1)
+    expect(() => loadKeyboardBundle({ infoJson, keymap, layoutName: 'missing' })).toThrow(KeymapValidationError)
+  })
+
   it.each([{}, { layouts: null }, { layouts: [] }, false, 'not JSON geometry'])('does not treat malformed explicit input as absent: %j', infoJson => {
     expect(() => loadKeyboardBundle({ keymap, infoJson })).toThrow()
   })

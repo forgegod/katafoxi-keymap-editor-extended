@@ -13,6 +13,7 @@ import {
 } from '@keymap-editor/keymap-core'
 import {
   DISPLAY_REFLASH_NOTICE,
+  displayConfigFromInfo,
   stageDisplayCombination,
   type StagedDisplayConfig
 } from '../../display-combinations'
@@ -887,6 +888,41 @@ describe('DisplayCombinationsPanel', () => {
       )
     })
     expect(modalRoot.textContent).not.toContain('Copied .conf snippet.')
+  })
+
+  it('offers only wired previews and never stages or exports their selections', () => {
+    const slots = ['central', 'peripheral'].map((role, i) => ({
+      role, driver: 'oled_64x128', width_px: 128, height_px: 64, orientation: 'portrait',
+      rotation_deg: 0, x: i * 2, y: 1, w: 1, h: 2
+    }))
+    const previous = editor.displayConfig
+    editor.displayConfig = displayConfigFromInfo({
+      layouts: { default: { layout: [{ x: 0, y: 0 }] } }, x_displays: { default: slots }
+    })
+    const onStage = vi.fn()
+    try {
+      view = mount(DisplayCombinationsPanel, {
+        target,
+        props: { catalog: getSharpMipDisplayCatalog(), source: 'demo', declared: null, open: true, onStage }
+      })
+      flushSync()
+      expect(modalRoot.textContent).toContain('OLED 64×128 · Wired preview')
+      expect(modalRoot.textContent).toContain('QMK')
+      expect(modalRoot.querySelectorAll('.paired-theme')).toHaveLength(5)
+      expect(modalRoot.querySelectorAll('canvas[width="64"][height="128"]')).toHaveLength(10)
+      clickPreset('Famyliar')
+      expect(modalRoot.querySelector('[aria-pressed=true]')?.textContent).toContain('Famyliar')
+      expect(modalRoot.textContent).not.toMatch(/CONFIG_SHARP_MIP|Future wired|Mix & Match/)
+      for (const label of ['Export .conf', 'Copy .conf', 'Stage display config']) {
+        const button = findButton(label)
+        expect(button.disabled).toBe(true)
+        button.click()
+      }
+      expect(downloadText).not.toHaveBeenCalled()
+      expect(onStage).not.toHaveBeenCalled()
+    } finally {
+      editor.displayConfig = previous
+    }
   })
 
   it('falls back from a retired staged pair and renders invalid profile URLs as plain author names', () => {

@@ -1,8 +1,56 @@
+<script module lang="ts">
+  import { decodeKeebartFramePixels, getKeebartPresetPreviewFrames } from '@keymap-editor/keymap-core'
+  import { pairedElapsed } from './paired-preview.svelte.js'
+
+  export { oledScreen }
+
+  // Sample the bundled monochrome artwork onto the wired panel's pixel grid.
+  function paintOled(canvas: HTMLCanvasElement, { id, side }: { id: string; side: 'left' | 'right' }) {
+    const frames = getKeebartPresetPreviewFrames(id)
+    const context = canvas.getContext('2d')
+    if (!frames || !context) return
+    const { width, height } = canvas
+    const image = context.createImageData(width, height)
+    let last = -1
+    const unsubscribe = pairedElapsed.subscribe(elapsed => {
+      const index = Math.floor(elapsed / frames.frameDurationMs) % frames[side].length
+      if (last === index) return
+      last = index
+      const pixels = decodeKeebartFramePixels(frames[side][index])
+      for (let y = 0; y < height; y++) {
+        const row = Math.floor((y + 0.5) * frames.height / height) * frames.width
+        for (let x = 0; x < width; x++) {
+          const ink = pixels[row + Math.floor((x + 0.5) * frames.width / width)]
+          const i = (y * width + x) * 4
+          image.data[i] = image.data[i + 1] = image.data[i + 2] = ink ? 255 : 0
+          image.data[i + 3] = 255
+        }
+      }
+      context.putImageData(image, 0, 0)
+    })
+    return { destroy: unsubscribe }
+  }
+</script>
+
+{#snippet oledScreen(id: string, side: 'left' | 'right', compact = false)}
+  <span class="mip-preview" data-compact={compact}>
+    <span class="mip-bezel" role="img" aria-hidden={!compact}
+      aria-label={side === 'left' ? 'Left OLED preview' : 'Right OLED preview'}>
+      {#key id}
+        <canvas width="64" height="128" data-preset={id} data-side={side}
+          use:paintOled={{ id, side }} aria-hidden="true"></canvas>
+      {/key}
+    </span>
+    {#if !compact}<span>{side === 'left' ? 'Left' : 'Right'}</span>{/if}
+  </span>
+{/snippet}
+
 <script lang="ts">
   import { isPairedDisplayPresetAvailable, type PairedDisplayPreset } from '@keymap-editor/keymap-core'
   import PairedScreen from './PairedScreen.svelte'
 
-  let { themes, selectedId, inverted, rotate180, onSelect }: {
+  let { themes, selectedId, inverted, rotate180, oled = false, onSelect }: {
+    oled?: boolean
     themes: PairedDisplayPreset[]
     selectedId: string
     inverted: boolean
@@ -43,18 +91,22 @@
         </span>
         <span class="paired-screens">
           {#each sides as side}
-            <PairedScreen presetId={theme.id} {side} {inverted} {rotate180} />
+            {#if oled}
+              {@render oledScreen(theme.id, side)}
+            {:else}
+              <PairedScreen presetId={theme.id} {side} {inverted} {rotate180} />
+            {/if}
           {/each}
         </span>
         <span>{theme.tagline}</span>
         <span class="display-preset-meta">
-          {available ? 'Available' : theme.implemented ? 'Preview only · License pending' : 'Preview only · Firmware support pending'}
+          {oled ? 'Preview only' : available ? 'Available' : theme.implemented ? 'Preview only · License pending' : 'Preview only · Firmware support pending'}
         </span>
       </button>
       <div class="display-preset-badges">
         <span class="display-chip">{animationLabels[theme.animationMode]}</span>
         <span class="display-chip">{theme.license.code}</span>
-        {#if theme.displays.oled_64x128.supported}
+        {#if !oled && theme.displays.oled_64x128.supported}
           <span class="display-chip">OLED 64×128 · Future wired support</span>
         {/if}
       </div>
@@ -75,3 +127,17 @@
     </article>
   {/each}
 </div>
+
+<style>
+  .mip-preview[data-compact='false'] .mip-bezel {
+    width: 64px;
+    aspect-ratio: 1 / 2;
+  }
+
+  canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    image-rendering: pixelated;
+  }
+</style>

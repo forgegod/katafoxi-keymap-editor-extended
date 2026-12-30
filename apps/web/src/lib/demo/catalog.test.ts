@@ -3,7 +3,8 @@ import {
   comboDictionaryIndexModel,
   parseDisplaySlotsFromInfoJson,
   parseDtsKeymap,
-  shouldOfferComboDictionary
+  shouldOfferComboDictionary,
+  type LayoutKey
 } from '@keymap-editor/keymap-core'
 import catalogJson from '../../../../../packages/keymap-core/fixtures/demo/catalog.json'
 import {
@@ -13,19 +14,26 @@ import {
   readStoredDemoId,
   writeStoredDemoId
 } from './catalog'
+import { getKeyBoundingBox } from '../key-units'
 import { loadDemoFiles } from './fixture-loaders'
 
-const DISPLAY_TEMPLATES = [
-  { id: 'corne_choc_pro', keyCount: 46, layerCount: 9 },
-  { id: 'piantor_pro_bt', keyCount: 42, layerCount: 9 },
-  { id: 'sofle_choc_pro', keyCount: 60, layerCount: 4 }
-]
+function bounds(key: LayoutKey) {
+  return getKeyBoundingBox(key, { u: key.u ?? key.w ?? 1, h: key.h ?? 1 },
+    { x: key.rx, y: key.ry, a: key.r })
+}
+
+function overlaps(a: ReturnType<typeof bounds>, b: ReturnType<typeof bounds>) {
+  return a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y
+}
 
 describe('demo catalog', () => {
   it('lists demos alphabetically by name and keeps Corne as the default', () => {
     expect(DEMO_CATALOG.map(entry => entry.name)).toEqual([
+      '3w6 Pro',
       'Corne',
+      'Corne Choc Pro',
       'Corne Choc Pro BT',
+      'Corne MX Pro',
       'Glove80',
       'Kabarga',
       'Kyria',
@@ -36,12 +44,16 @@ describe('demo catalog', () => {
       'Planck',
       'PNCATEHO',
       'Sofle',
+      'Sofle Choc Pro',
       'Sofle Choc Pro BT',
       'Sweep'
     ])
     expect(DEMO_CATALOG.map(entry => entry.id)).toEqual([
+      'keebart_3w6_pro',
       'corne',
+      'corne_choc_pro_wired',
       'corne_choc_pro',
+      'corne_mx_pro',
       'glove80',
       'kabarga',
       'kyria',
@@ -52,6 +64,7 @@ describe('demo catalog', () => {
       'planck',
       'pncateho',
       'sofle',
+      'sofle_choc_pro_wired',
       'sofle_choc_pro',
       'cradio'
     ])
@@ -96,9 +109,7 @@ describe('demo catalog', () => {
   })
 
   it('keeps gap and anchor combos on layers 1 and 2 in the original demos', async () => {
-    const originalDemos = DEMO_CATALOG.filter(entry =>
-      !DISPLAY_TEMPLATES.some(template => template.id === entry.id)
-    )
+    const originalDemos = DEMO_CATALOG.filter(entry => !entry.hardware)
     for (const entry of originalDemos) {
       const { keymap } = await loadDemo(entry.id)
       const combos = keymap.combos ?? []
@@ -122,44 +133,95 @@ describe('demo catalog', () => {
     }
   })
 
-  it.each(DISPLAY_TEMPLATES)('loads only the base layout and clean bindings for $id', async ({
-    id, keyCount, layerCount
-  }) => {
-    const { info, layout, keymap } = await loadDemo(id)
-    const { keymapSource } = await loadDemoFiles(id)
-    const parsed = parseDtsKeymap(keymapSource)
-
-    expect(info).toHaveProperty(['layouts', 'default_layout', 'layout'])
-    expect(Object.keys((info as { layouts: object }).layouts)).toEqual(['default_layout'])
-    expect(keymap.layout).toBe('default_layout')
-    expect(layout).toHaveLength(keyCount)
-    expect(parsed.layers).toHaveLength(layerCount)
-    expect(parsed.layers.every(layer => layer.length === keyCount)).toBe(true)
-    expect(parsed.warnings).toEqual([])
-    expect(keymapSource).not.toMatch(/unicode/i)
+  it('pairs every bundled layout with a matching warning-free demo keymap', async () => {
+    const fixtures = import.meta.glob<{ layouts: object; x_layout_keymaps?: Record<string, string> }>(
+      '../../../../../packages/keymap-core/fixtures/demo/*/info.json', { import: 'default' }
+    )
+    expect(Object.keys(fixtures)).toHaveLength(DEMO_CATALOG.length - 1) // Lark lives in fixtures/lark.
+    for (const [path, loadInfo] of Object.entries(fixtures)) {
+      const id = path.split('/').at(-2)!
+      const info = await loadInfo()
+      for (const [index, layoutName] of Object.keys(info.layouts).entries()) {
+        if (index) expect(info.x_layout_keymaps?.[layoutName]).toBe(`${id}.${layoutName}.keymap`)
+        const { keymapSource } = await loadDemoFiles(id, layoutName)
+        const parsed = parseDtsKeymap(keymapSource)
+        expect(parsed.warnings, id).toEqual([])
+        const bundle = await loadDemo(id, layoutName)
+        expect(bundle.keymap.layout).toBe(layoutName)
+        expect(parsed.layers.map(layer => layer.length), id).toEqual(parsed.layers.map(() => bundle.layout.length))
+        if (bundle.entry.hardware) {
+          expect(keymapSource).not.toMatch(/EX[12]|extra_layer_|display sandbox|pending_coords|forgegod|unicode/i)
+        }
+      }
+    }
   })
 
   it.each([
-    { id: 'corne_choc_pro', rotation: 0, central: [6, 20], peripheral: [7, 21] },
-    { id: 'sofle_choc_pro', rotation: 180, central: [], peripheral: [] }
-  ])('loads the verified Sharp MiP slots for $id', async ({ id, rotation, central, peripheral }) => {
-    const { info } = await loadDemo(id)
-    const slot = {
-      driver: 'sharp_mip',
-      width_px: 160,
-      height_px: 68,
-      orientation: 'portrait',
-      rotation_deg: rotation,
-      y: 0.78,
-      w: 0.74,
-      h: 1.76
+    ['keebart_3w6_pro', 36, 0, 'qmk', undefined],
+    ['corne_choc_pro', 46, 40, 'zmk', 'sharp_mip'],
+    ['corne_choc_pro_wired', 46, 40, 'qmk', 'oled_64x128'],
+    ['corne_mx_pro', 46, 40, 'qmk', undefined],
+    ['piantor_pro_bt', 42, 36, 'zmk', 'sharp_mip'],
+    ['sofle_choc_pro', 60, 0, 'zmk', 'sharp_mip'],
+    ['sofle_choc_pro_wired', 60, 0, 'qmk', 'oled_64x128']
+  ] as const)('checks hardware and display placement for %s', async (id, count, small, firmware, driver) => {
+    const { entry, info, keymap, layout } = await loadDemo(id)
+    expect(JSON.stringify([catalogJson, info])).not.toMatch(/EX[12]|extra_layer_|display sandbox|pending_coords|forgegod/i)
+    expect(entry.repoUrl).toBe(firmware === 'zmk'
+      ? 'https://github.com/zmkee/keebart-zmk-config' : 'https://www.keebart.com/de/vergleich')
+    const layouts = small ? ['default_layout', 'five_col_layout'] : ['default_layout']
+    const sofle = id.startsWith('sofle')
+    const replaces = id.startsWith('corne_choc')
+    expect(entry.hardware).toMatchObject({
+      brand: 'keebart', layouts, firmware,
+      encoders: sofle || id.startsWith('corne') ? 'optional' : 'none',
+      defaultEncoders: sofle ? 'both' : 'none',
+      exclusive: replaces ? [['display', 'encoder']] : []
+    })
+    expect(entry.hardware?.display).toEqual(driver ? { driver, optional: true, defaultEnabled: true } : undefined)
+    if (replaces) {
+      expect(info).toMatchObject({ sensors: [
+        { ref: 'left_encoder', label: 'LEFT_ENCODER' },
+        { ref: 'right_encoder', label: 'RIGHT_ENCODER' }
+      ] })
     }
+    expect(Object.keys((info as { layouts: object }).layouts)).toEqual(layouts)
+    expect(keymap.layout).toBe('default_layout')
+    expect(layout).toHaveLength(count)
+    for (const name of layouts) {
+      const bundle = await loadDemo(id, name)
+      const five = name === 'five_col_layout'
+      expect(bundle.layout).toHaveLength(five ? small : count)
+      expect(bundle.keymap.layers).toHaveLength(sofle ? 4 : 3)
+      if (!sofle) expect(bundle.keymap.layer_names).toEqual(['QWERTY', 'NUMBER', 'SYMBOL'])
+      if (replaces) expect(bundle.keymap.sensorBindings?.map(row => row.length)).toEqual([2, 2, 2])
+      const slots = parseDisplaySlotsFromInfoJson(info, name)
+      if (!driver) {
+        expect(slots).toBeNull()
+        continue
+      }
+      const piantor = id === 'piantor_pro_bt'
+      const oled = driver === 'oled_64x128'
+      expect(slots).toEqual(['central', 'peripheral'].map((role, i) => ({
+        role, driver, width_px: oled ? 128 : 160, height_px: oled ? 64 : 68,
+        orientation: 'portrait', rotation_deg: sofle && !oled ? 180 : 0,
+        x: Number(((piantor ? 6.38 : 6.12) + 2 * i - Number(five)).toFixed(2)),
+        y: piantor ? 0.55 : 0.78, w: 0.74, h: 1.76,
+        replaces_positions: !replaces ? [] : five ? [5 + i, 17 + i] : [6 + i, 20 + i]
+      })))
+      for (const slot of slots!) {
+        const screen = getKeyBoundingBox(slot, { u: slot.w, h: slot.h })
+        const covered = bundle.layout.flatMap((key, index) => overlaps(bounds(key), screen) ? [index] : [])
+        expect(covered, name).toEqual(slot.replaces_positions)
+      }
+    }
+  })
 
-    expect(parseDisplaySlotsFromInfoJson(info, 'default_layout')).toEqual([
-      { ...slot, role: 'central', x: 6.12, replaces_positions: central },
-      { ...slot, role: 'peripheral', x: 8.12, replaces_positions: peripheral }
-    ])
-    expect(Object.keys((info as { x_displays: object }).x_displays)).toEqual(['default_layout'])
+  it('keeps every 3w6 key clear of its neighbours including the rotated 1.5u thumbs', async () => {
+    const { layout } = await loadDemo('keebart_3w6_pro')
+    expect(layout.filter(key => key.h === 1.5 && key.r)).toHaveLength(2)
+    const boxes = layout.map(bounds)
+    boxes.forEach((box, i) => expect(boxes.slice(i + 1).some(other => overlaps(box, other))).toBe(false))
   })
 
   it('matches the replaced Corne Choc Pro BT positions to the four inner keys', async () => {
@@ -179,13 +241,6 @@ describe('demo catalog', () => {
     expect(layout.slice(42, 44).map(key => [key.x, key.y])).toEqual([[6, 2.74], [8, 2.74]])
     expect(slots.every(slot => slot.y + slot.h < layout[42].y)).toBe(true)
     expect(keymap.sensorBindings?.map(row => row.length)).toEqual([2, 2, 2, 0])
-  })
-
-  it('keeps Piantor Pro BT display coordinates pending', async () => {
-    const { entry, info } = await loadDemo('piantor_pro_bt')
-    expect(entry.display).toBe('pending_coords')
-    expect(info).not.toHaveProperty('x_displays')
-    expect(parseDisplaySlotsFromInfoJson(info, 'default_layout')).toBeNull()
   })
 
   it('loads PNCATEHO as a 20-key chord board with expanded combos', async () => {

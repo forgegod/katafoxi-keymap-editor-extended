@@ -12,6 +12,8 @@
     presetSupportsDuration,
     type ActiveDisplayPreviews
   } from '../../display-combinations'
+  import { editor } from '../../editor.svelte.js'
+  import { oledScreen } from '../DisplayCombinations/PairedThemes.svelte'
   import { getKeyStyles } from '../../key-units'
   import PairedScreen from '../DisplayCombinations/PairedScreen.svelte'
   import { livePair } from '../DisplayCombinations/paired-preview.svelte.js'
@@ -67,7 +69,7 @@
     comboPositions = null,
     comboPeek = null,
     onComboToggle,
-    displaySlots = null,
+    displaySlots: firmwareSlots = null,
     displayPreviews = null
   }: Props = $props()
 
@@ -91,10 +93,15 @@
 
   const paired = $derived($livePair === undefined ? displayPreviews?.paired : $livePair)
 
+  const wired = $derived(editor.source === 'demo' && !editor.schemeMode && !firmwareSlots
+    ? editor.displayConfig?.preview : null)
+  const displaySlots = $derived(firmwareSlots ?? wired?.slots)
+  const oledTheme = $derived(wired?.themes.find(theme => theme.id === paired?.pairedPresetId) ?? wired?.themes[0])
+
   const BLANK: KeyBindingNode = { value: '&none', params: [] }
 
   const effectiveHidden = $derived.by((): ReadonlySet<number> | undefined => {
-    if (!hideReplaced || !displaySlots?.length) return hidden
+    if ((!hideReplaced && !wired) || !displaySlots?.length) return hidden
     const merged = new Set<number>(hidden ?? [])
     for (const slot of displaySlots) {
       if (slot.replaces_positions) {
@@ -203,10 +210,13 @@
       <div
         class="display-slot-overlay"
         data-display-slot-role={slot.role}
+        data-display-driver={slot.driver}
         data-declared-rotation={slot.rotation_deg}
         style={`position: absolute; top: ${slotStyle.top}; left: ${slotStyle.left}; width: ${slotStyle.width}; height: ${slotStyle.height};`}
       >
-        {#if paired}
+        {#if oledTheme}
+          {@render oledScreen(oledTheme.id, slot.role === 'central' ? 'left' : 'right', true)}
+        {:else if paired}
           <PairedScreen
             presetId={paired.pairedPresetId}
             side={slot.role === 'central' ? 'left' : 'right'}

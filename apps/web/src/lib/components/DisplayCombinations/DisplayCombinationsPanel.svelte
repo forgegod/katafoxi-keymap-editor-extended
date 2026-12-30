@@ -143,7 +143,8 @@
   let previewOnBoard = $state(false)
   let pairedRequested = $state(false)
   let pairedPresetId = $state('')
-  const themes = $derived(catalog ? getPairedDisplayPresets(catalog) : [])
+  const wired = $derived(source === 'demo' ? editor.displayConfig?.preview : null)
+  const themes = $derived(wired?.themes ?? (catalog ? getPairedDisplayPresets(catalog) : []))
   const selectedPair = $derived(pairedRequested ? themes.find(theme => theme.id === pairedPresetId) : undefined)
   const pairedMode = $derived(Boolean(selectedPair))
   const pairAvailable = $derived(selectedPair && isPairedDisplayPresetAvailable(selectedPair))
@@ -193,7 +194,7 @@
     }
   })
 
-  const { declared, sandbox } = $derived(resolveDisplayDialogDeclaration(isOpen ? source : null, declaredDisplay))
+  const { declared, sandbox } = $derived(resolveDisplayDialogDeclaration(isOpen && !wired ? source : null, wired ? null : declaredDisplay))
   const match = $derived(resolveDisplayMatch(catalog, declared))
   const centralStyle = $derived(
     declared?.roles?.length && !declared.roles.includes('central')
@@ -292,7 +293,7 @@
   )
 
   $effect(() => {
-    if (!isOpen || !match.eligible) return
+    if (!isOpen || (!match.eligible && !wired)) return
     livePair.set(selectedPair ? { pairedPresetId: selectedPair.id, inverted, rotate180 } : null)
   })
   $effect(() => {
@@ -374,7 +375,7 @@
     !sandbox && !previewOnly && !stageBlocker && !saving && match.eligible && previewConfig !== null && !durationInputInvalid
   )
   const confExport = $derived(
-    pairedMode ? buildDisplayConfExport(diffLines, { paired: selectedPair?.name }) :
+    wired ? null : pairedMode ? buildDisplayConfExport(diffLines, { paired: selectedPair?.name }) :
     blockedCentralSelection || durationInputInvalid || centralPreview?.error ? null : buildDisplayConfExport(diffLines, {
       peripheral: selectedPeripheral?.label,
       central: selectedCentral?.label ??
@@ -451,7 +452,11 @@
   }
 
   $effect(() => {
-    if (isOpen && !initializedForOpen && match.eligible) {
+    if (isOpen && !initializedForOpen && wired) {
+      initializedForOpen = true
+      pairedRequested = true
+      pairedPresetId = validPairId(null)
+    } else if (isOpen && !initializedForOpen && match.eligible) {
       initializedForOpen = true
       seedDefaults()
     } else if (!isOpen) {
@@ -496,7 +501,7 @@
   }
 
   function cancelDialog() {
-    if (!sandbox && !previewOnly) onCancel?.()
+    if (!wired && !sandbox && !previewOnly) onCancel?.()
     closeDialog()
   }
 
@@ -731,7 +736,9 @@
       <div class="display-header">
         <h2 id="display-combinations-title">Display combinations</h2>
         <div class="display-header-meta">
-          {#if declared}
+          {#if wired}
+            <span class="display-chip">OLED 64×128 · Wired preview</span>
+          {:else if declared}
             <span class="display-chip">
               {declared.width_px}x{declared.height_px} · {declared.driver} · {declared.orientation}
             </span>
@@ -750,7 +757,17 @@
           <p class="display-warnings">This preview sandbox shows displays only in the dialog because the layout has no verified x_displays coordinates.</p>
         {/if}
 
-        {#if !match.eligible}
+        {#if wired}
+          <p id={panelId + '-wired'}>Wired OLED boards use QMK. Copy, export and GitHub staging require ZMK Sharp MiP Kconfig.</p>
+          <div class="display-mode">
+            <strong>Paired Community Themes</strong>
+            <Button aria-label={playing ? 'Pause preview' : 'Play preview'} onclick={togglePlayback}>
+              {playing ? 'Pause' : 'Play'}
+            </Button>
+          </div>
+          <PairedThemes oled {themes} selectedId={pairedPresetId}
+            inverted={false} rotate180={false} onSelect={selectPair} />
+        {:else if !match.eligible}
           <div class="display-unavailable" role="alert" aria-label="Display presets unavailable">
             <p><strong>Display presets are unavailable for this layout.</strong></p>
             <ul>
@@ -1093,10 +1110,13 @@
           {/if}
         </div>
         <div class="display-footer-actions">
-          {#if selectedPair && declared?.source === 'x_displays'}
+          {#if selectedPair && (wired || declared?.source === 'x_displays')}
             <Button variant="outline" onclick={() => { previewOnBoard = true }}>Preview on keyboard</Button>
           {/if}
-          {#if confExport}
+          {#if wired}
+            <Button disabled aria-describedby={panelId + '-wired'}>Export .conf</Button>
+            <Button disabled aria-describedby={panelId + '-wired'}>Copy .conf</Button>
+          {:else if confExport}
             <Button variant="outline" onclick={exportConf}>Export .conf</Button>
             <Button variant="outline" onclick={copyConf}>Copy .conf</Button>
           {/if}
@@ -1104,7 +1124,7 @@
           {#if stagedResult && !unstagedChanges}
             <Button variant="outline" onclick={closeDialog}>Done</Button>
           {/if}
-          <Button variant="accent" disabled={!canStage} onclick={handleStage}>
+          <Button variant="accent" disabled={!canStage} aria-describedby={wired ? panelId + '-wired' : undefined} onclick={handleStage}>
             Stage display config
           </Button>
         </div>

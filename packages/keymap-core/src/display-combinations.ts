@@ -1,6 +1,7 @@
 import sharpMipPresets from '../data/display-presets-sharp-mip.json' with { type: 'json' }
 import sharpMipArtwork from '../data/display-preview-frames-sharp-mip.json' with { type: 'json' }
 import { InfoValidationError } from './errors.js'
+import { pickInfoLayout } from './keyboard-bundle.js'
 
 export type DisplayRole = 'central' | 'peripheral'
 
@@ -753,6 +754,24 @@ function validateCentralKconfigSymbols(styles: CentralStyle[], addons: CentralAd
   for (const { id, kconfigSymbol } of entries) {
     requireCentral(!seen.has(kconfigSymbol), `${id}.kconfigSymbol`, `duplicates Kconfig symbol "${kconfigSymbol}"`)
     seen.add(kconfigSymbol)
+  }
+}
+
+/** Preview metadata never grants firmware configuration or staging capability. */
+export function deriveDisplayPreviewFromInfo(info: unknown, catalog: DisplayCatalog, layoutName?: string) {
+  try {
+    const picked = pickInfoLayout(info, { layoutName })
+    const slots = parseDisplaySlotsFromInfoJson(info, picked.layoutName)
+    if (slots?.length !== 2 || slots[0].role === slots[1].role || !slots.every(slot =>
+      slot.driver === 'oled_64x128' && slot.width_px === 128 && slot.height_px === 64 &&
+      slot.orientation === 'portrait' && slot.rotation_deg === 0 &&
+      slot.replaces_positions?.every(position => position < picked.layout.length) !== false
+    )) return null
+
+    const themes = getPairedDisplayPresets(catalog).filter(theme => theme.displays.oled_64x128.supported)
+    return { driver: 'oled_64x128', previewOnly: true, exportable: false, slots, themes } as const
+  } catch {
+    return null
   }
 }
 

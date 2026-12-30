@@ -4,6 +4,8 @@ import {
   DEFAULT_PRESET_PREFIX,
   DEFAULT_ROTATE_180_SYMBOL,
   applyDisplayConfigPatch,
+  deriveDisplayPreviewFromInfo,
+  getSharpMipDisplayCatalog,
   emitCentralStyleKconfig,
   emitDisplayPresetKconfig,
   emitPairedDisplayPresetKconfig,
@@ -36,7 +38,7 @@ import {
 } from '@keymap-editor/keymap-core'
 import type { KeyboardSelectionSource } from './editor/types'
 
-export { MAX_DISPLAY_DURATION_MS, MIN_DISPLAY_DURATION_MS }
+export { deriveDisplayPreviewFromInfo, MAX_DISPLAY_DURATION_MS, MIN_DISPLAY_DURATION_MS }
 
 export type {
   CentralStyleOption,
@@ -360,6 +362,8 @@ export function previewCentralStyleConfig(
 }
 
 export interface DisplayConfigReport {
+  /** Local preview data is separate from the firmware declaration. */
+  preview?: ReturnType<typeof deriveDisplayPreviewFromInfo>
   supported: boolean
   driver?: string | null
   slots?: unknown
@@ -379,7 +383,12 @@ export function displayConfigFromInfo(info: unknown): DisplayConfigReport | null
   if (!info || typeof info !== 'object' || !('x_displays' in info)) return null
   try {
     const slots = parseDisplaySlotsFromInfoJson(info, pickInfoLayout(info).layoutName)
-    return slots?.length ? { supported: true, driver: slots[0].driver, slots } : null
+    if (!slots?.length) return null
+    const driver = slots[0].driver
+    if (driver === 'oled_64x128') {
+      return { supported: false, driver, slots, preview: deriveDisplayPreviewFromInfo(info, getSharpMipDisplayCatalog()) }
+    }
+    return { supported: true, driver, slots }
   } catch {
     return null
   }
