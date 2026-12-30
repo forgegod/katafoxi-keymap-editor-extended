@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildKeymapCode, parseDtsKeymap } from '@keymap-editor/keymap-core'
 import { DEMO_CATALOG, loadDemo } from './catalog'
 import {
@@ -55,6 +55,24 @@ describe('demo hardware', () => {
       ['&inc_dec_kp C_VOL_DN C_VOL_UP'],
       ['&inc_dec_kp C_VOL_DN C_VOL_UP']
     ])
+  })
+
+  it('uses defaults when storage reads throw and tolerates failed writes', async () => {
+    const bundle = await loadDemo('sofle_choc_pro')
+    const options = resolveDemoHardwareOptions(bundle, { encoders: 'left' })
+    writeDemoHardwareOptions(bundle.entry.id, options)
+    const getItem = vi.fn(() => { throw new DOMException('Storage blocked', 'SecurityError') })
+    const setItem = vi.fn(() => { throw new DOMException('Storage full', 'QuotaExceededError') })
+    vi.stubGlobal('localStorage', { getItem, setItem })
+    try {
+      expect(readDemoHardwareOptions(bundle)).toEqual(resolveDemoHardwareOptions(bundle))
+      expect(getItem).toHaveBeenCalledWith('selectedDemoVariants')
+      expect(() => writeDemoHardwareOptions(bundle.entry.id, { ...options, encoders: 'none' })).not.toThrow()
+      expect(setItem).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(readDemoHardwareOptions(bundle)).toEqual(options)
   })
 
   it('remembers each template separately and rejects corrupt, conflicting or stale options', async () => {

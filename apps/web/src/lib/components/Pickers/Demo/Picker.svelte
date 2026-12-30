@@ -63,7 +63,7 @@
   type Variant = Awaited<ReturnType<typeof loadDemoVariant>>
   let active = $state.raw<Variant>()
   const hintId = $props.id()
-  let pending: Required<DemoHardwareOptions> | undefined
+  let pending = $state.raw<'template' | Required<DemoHardwareOptions>>()
   let catalogLoaded = $state(false)
   let emitGeneration = 0
 
@@ -77,7 +77,7 @@
   )
 
   async function emitDemo(id: string, userInitiated = false, requested?: Required<DemoHardwareOptions>) {
-    pending = requested
+    pending = requested ?? 'template'
     const generation = ++emitGeneration
     error = null
     onStatus?.({ loading: true })
@@ -131,7 +131,7 @@
   })
 
   function preview<K extends keyof DemoHardwareOptions>(key: K, value: Required<DemoHardwareOptions>[K]) {
-    if (!active || isDirty) return
+    if (!active || isDirty || pending === 'template') return
     const current = pending ?? active.options
     if (current[key] === value) return
     const options = { ...current, [key]: value }
@@ -159,7 +159,7 @@
                 {#each group.choices as [label, value]}
                   <button
                     type="button"
-                    disabled={isDirty}
+                    disabled={isDirty || pending === 'template'}
                     aria-pressed={active.options[group.key] === value}
                     onclick={() => preview(group.key, value)}
                   >{label}</button>
@@ -169,12 +169,23 @@
           {/if}
         {/each}
       </div>
-      {#if active.controls.exclusive}
-        <p id={hintId}>Displays and encoders share the inner slots. Turning one on turns the other off.</p>
-      {/if}
-      {#if isDirty}
-        <p role="status">Discard changes to switch hardware options</p>
-      {/if}
+      <div role="status" aria-atomic="true">
+        {#if active.controls.exclusive}
+          <p id={hintId}>
+            Displays and encoders share the inner slots.
+            {#if active.options.displays}
+              Encoders are off while displays are on.
+            {:else if active.options.encoders !== 'none'}
+              Displays are off while encoders are on.
+            {:else}
+              Turning one on turns the other off.
+            {/if}
+          </p>
+        {/if}
+        {#if isDirty}
+          <p>Discard changes to switch hardware options</p>
+        {/if}
+      </div>
     </section>
   {/if}
   <p class="demo-hint">

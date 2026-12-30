@@ -113,6 +113,33 @@ test.describe('Demo source', () => {
     await expect(trigger).toContainText('Start · Sofle Choc Pro BT')
   })
 
+  test('switches Corne shared slots between displays and encoders in both directions', async ({ page }) => {
+    await skipCoachAndGoto(page)
+    await chooseDemo(page, 'Corne Choc Pro BT')
+    await page.getByTestId('source-menu-trigger').click()
+    const hardware = page.getByRole('region', { name: 'Hardware options' })
+    const status = hardware.getByRole('status')
+    const cards = page.locator('.encoder-bar .sensor-card')
+    const screens = page.locator('.keyboard-canvas .display-slot-overlay')
+    const keys = page.locator('.keyboard-canvas .key')
+    await expect(screens).toHaveCount(2)
+    await expect(cards).toHaveCount(0)
+
+    await hardware.getByRole('button', { name: 'Left + Right' }).click()
+    await expect(hardware.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true')
+    await expect(status).toContainText('Displays are off')
+    await expect(screens).toHaveCount(0)
+    await expect(cards).toHaveCount(2)
+    await expect(keys).toHaveCount(46)
+
+    await hardware.getByRole('button', { name: 'On', exact: true }).press('Enter')
+    await expect(hardware.getByRole('button', { name: 'None', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(status).toContainText('Encoders are off')
+    await expect(screens).toHaveCount(2)
+    await expect(cards).toHaveCount(0)
+    await expect(keys).toHaveCount(42)
+  })
+
   test('restores a five-column edit and all four inner keys with displays off', async ({ page }) => {
     await skipCoachAndGoto(page)
     await chooseDemo(page, 'Corne Choc Pro BT')
@@ -142,8 +169,21 @@ test.describe('Demo source', () => {
     await trigger.click()
     await expect(hardware.getByRole('button', { name: '5-col' })).toHaveAttribute('aria-pressed', 'true')
     await expect(hardware.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true')
-    await expect(hardware.getByText('Discard changes to switch hardware options')).toBeVisible()
+    const status = hardware.getByRole('status')
+    await expect(status).toContainText('Discard changes to switch hardware options')
     await expect(hardware.locator('button:enabled')).toHaveCount(0)
+
+    await trigger.click()
+    page.once('dialog', dialog => dialog.accept())
+    await page.getByRole('button', { name: 'Discard changes', exact: true }).click()
+    await expect.poll(() => readDraftCount(page)).toBe(0)
+    await expect(keys.getByRole('button', { name: '&kp E, layer 0', exact: true })).toBeVisible()
+    await trigger.click()
+    await expect(status).not.toContainText('Discard changes')
+    await expect(hardware.locator('button:disabled')).toHaveCount(0)
+    await expect(hardware.getByRole('button', { name: '5-col' })).toHaveAttribute('aria-pressed', 'true')
+    await hardware.getByRole('button', { name: '6-col' }).click()
+    await expect(keys).toHaveCount(46)
   })
 
   test('applies Key.css so keys are positioned absolutely', async ({ page }) => {

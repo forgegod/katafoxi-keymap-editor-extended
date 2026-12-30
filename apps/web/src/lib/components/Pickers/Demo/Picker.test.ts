@@ -1,4 +1,5 @@
 import { flushSync, mount, unmount } from 'svelte'
+import { fromStore, writable } from 'svelte/store'
 import { expect, it, vi } from 'vitest'
 import Picker from './Picker.svelte'
 
@@ -46,15 +47,19 @@ it('previews exclusive hardware in both directions and remembers the accepted bu
   try {
     await pressed('None')
     await pressed('On')
-    expect(target.textContent).toContain('share the inner slots')
+    const status = target.querySelector('[role="status"]')
+    expect(status?.textContent).toContain('share the inner slots')
     button('Left only').click()
     await pressed('Off')
     await pressed('Left only')
+    expect(status?.textContent).toContain('Displays are off')
     expect(onSelect.mock.lastCall?.[0].userInitiated).toBeUndefined()
     expect(onSelect.mock.lastCall?.[0].demo.variantKey).toBe('default_layout:left:displays-off')
     button('On').click()
     await pressed('On')
     await pressed('None')
+    expect(status?.textContent).toContain('Encoders are off')
+    expect(target.querySelector('[role="status"]')).toBe(status)
     button('5-col').click()
     await pressed('5-col')
     expect(onSelect.mock.lastCall?.[0].layout).toHaveLength(40)
@@ -86,6 +91,66 @@ it('disables every option for a dirty template and omits unsupported choices', a
       button.click()
     })
     expect(onSelect).toHaveBeenCalledTimes(1)
+  } finally {
+    await unmount(picker)
+    localStorage.clear()
+  }
+})
+
+it('ignores a hardware click while switching to another template', async () => {
+  localStorage.clear()
+  localStorage.setItem('selectedDemo', 'corne_choc_pro')
+  const target = document.createElement('div')
+  const onSelect = vi.fn()
+  const picker = mount(Picker, { target, props: { onSelect } })
+  try {
+    await vi.waitFor(() => {
+      flushSync()
+      expect(target.querySelector('.demo-hardware')).not.toBeNull()
+      expect(target.querySelector('.demo-card')).not.toBeNull()
+    })
+    const sofle = [...target.querySelectorAll<HTMLButtonElement>('.demo-card')]
+      .find(card => card.querySelector('.demo-name')?.textContent === 'Sofle Choc Pro BT')!
+    const left = [...target.querySelectorAll<HTMLButtonElement>('.demo-hardware button')]
+      .find(button => button.textContent === 'Left only')!
+    sofle.click()
+    left.click() // Same turn, before Svelte flushes disabled attributes.
+    await vi.waitFor(() => expect(onSelect).toHaveBeenCalledTimes(2))
+    expect(onSelect.mock.lastCall?.[0].demo.id).toBe('sofle_choc_pro')
+    expect(localStorage.getItem('selectedDemo')).toBe('sofle_choc_pro')
+  } finally {
+    await unmount(picker)
+    localStorage.clear()
+  }
+})
+
+it('rejects a pending hardware preview if the draft becomes dirty during loading', async () => {
+  localStorage.clear()
+  localStorage.setItem('selectedDemo', 'sofle_choc_pro')
+  const target = document.createElement('div')
+  const dirty = fromStore(writable(false))
+  const onSelect = vi.fn()
+  const onStatus = vi.fn()
+  const picker = mount(Picker, { target, props: {
+    onSelect, onStatus, get isDirty() { return dirty.current }
+  } })
+  try {
+    await vi.waitFor(() => {
+      flushSync()
+      expect(onStatus).toHaveBeenLastCalledWith({ loading: false })
+    })
+    const status = target.querySelector('[role="status"]')
+    const before = localStorage.getItem('selectedDemoVariants')
+    target.querySelector<HTMLButtonElement>('.demo-hardware button[aria-pressed="false"]')!.click()
+    expect(onStatus).toHaveBeenLastCalledWith({ loading: true })
+    dirty.current = true
+    flushSync()
+    await vi.waitFor(() => expect(onStatus).toHaveBeenLastCalledWith({ loading: false }))
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem('selectedDemoVariants')).toBe(before)
+    expect(status?.textContent).toContain('Discard changes to switch hardware options')
+    expect(target.querySelector('[role="status"]')).toBe(status)
+    expect(target.querySelector('.demo-hardware button:enabled')).toBeNull()
   } finally {
     await unmount(picker)
     localStorage.clear()
