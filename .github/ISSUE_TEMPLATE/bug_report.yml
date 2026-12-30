@@ -1,0 +1,34 @@
+name: Report a bug
+description: Tell us what went wrong in ZMKee.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the problem and any error message. Remove private details before posting.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: If possible, start with a built-in layout so we can follow along.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Review the editor details and add your browser and operating system if relevant.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional notes
+      description: Include any workarounds or screenshots with private details removed.

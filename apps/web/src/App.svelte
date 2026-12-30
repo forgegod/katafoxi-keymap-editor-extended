@@ -21,6 +21,7 @@
   import Spinner from './lib/components/Common/Spinner.svelte'
   import Keyboard from './lib/components/Keyboard/Keyboard.svelte'
   import GitHubLink from './lib/components/GitHubLink.svelte'
+  import FeedbackMenu from './lib/components/FeedbackMenu.svelte'
   import ThemeToggle from './lib/components/ThemeToggle.svelte'
   import HostLegendPicker from './lib/components/HostLegendPicker.svelte'
   import HostLegendView from './lib/components/HostLegendView.svelte'
@@ -330,6 +331,10 @@
     {/if}
     <ThemeToggle />
     <GitHubLink />
+    <FeedbackMenu
+      source={editor.source}
+      boardId={editor.source === 'demo' ? editor.draftKeymap?.keymap : undefined}
+    />
   </div>
 
   <div class="app-body">
@@ -710,7 +715,8 @@
 
   .chrome-corner {
     grid-area: corner;
-    align-self: center;
+    /* Anchor the feedback panel below the entire row when the intro wraps. */
+    align-self: stretch;
     justify-self: end;
     z-index: 6;
     display: inline-flex;
@@ -892,7 +898,7 @@
     font-size: var(--font-xs);
   }
 
-  @media (max-width: 24rem) {
+  @media (max-width: 26rem) {
     :global(.site-intro) {
       padding: 4px 8px;
       font-size: var(--font-xs);

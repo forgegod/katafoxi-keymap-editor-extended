@@ -1,0 +1,28 @@
+name: Request a feature
+description: Suggest an improvement to ZMKee.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe what gets in your way today. Leave out private details.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How could ZMKee help?
+      description: Describe the change and how you would use it.
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Relevant hardware
+      description: If this depends on a keyboard or accessory, tell us which kind.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Review the editor details and add your browser and operating system if relevant.

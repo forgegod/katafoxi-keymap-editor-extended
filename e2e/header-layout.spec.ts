@@ -7,7 +7,8 @@ const viewports = [
   { width: 768, height: 1024 },
   { width: 1024, height: 768 },
   { width: 1280, height: 720 },
-  { width: 1600, height: 1000 }
+  { width: 1600, height: 1000 },
+  { width: 2560, height: 1080 }
 ]
 
 for (const viewport of viewports) {
@@ -60,10 +61,12 @@ for (const viewport of viewports) {
 
         const intro = page.locator('.site-intro')
         const corner = page.locator('.chrome-corner')
+        const feedback = corner.getByRole('button', { name: 'Feedback', exact: true })
         const cornerControls = [
           corner.getByRole('button', { name: 'Replay the short intro tour' }),
           corner.getByRole('button', { name: /^Color theme:/ }),
-          corner.getByRole('link', { name: /on GitHub$/ })
+          corner.getByRole('link', { name: /on GitHub$/ }),
+          feedback
         ]
         for (const control of cornerControls) await expect(control).toBeVisible()
 
@@ -73,7 +76,6 @@ for (const viewport of viewports) {
           await expect.poll(() => board.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(320)
         }
         await expect.poll(() => page.locator('#app-root').evaluate(root => {
-          const tolerance = 1
           const problems: string[] = []
           const chrome = Array.from(root.querySelectorAll('.chrome-corner, .app-top'))
           const controls = chrome.flatMap(el =>
@@ -93,7 +95,7 @@ for (const viewport of viewports) {
             for (const other of controls.slice(index + 1)) {
               const overlapWidth = Math.min(rect.right, other.rect.right) - Math.max(rect.left, other.rect.left)
               const overlapHeight = Math.min(rect.bottom, other.rect.bottom) - Math.max(rect.top, other.rect.top)
-              if (overlapWidth > tolerance && overlapHeight > tolerance) {
+              if (overlapWidth > 0 && overlapHeight > 0) {
                 problems.push(`${name} overlaps ${other.name} by ${overlapWidth}×${overlapHeight}px`)
               }
             }
@@ -104,13 +106,13 @@ for (const viewport of viewports) {
           if (introEl && cornerEl) {
             const introRect = introEl.getBoundingClientRect()
             const cornerRect = cornerEl.getBoundingClientRect()
-            if (introRect.right > cornerRect.left + tolerance) {
+            if (introRect.right > cornerRect.left) {
               problems.push(`.site-intro (${introRect.right}) overlaps .chrome-corner (${cornerRect.left})`)
             }
           }
 
           const { scrollWidth } = document.documentElement
-          if (scrollWidth > innerWidth + tolerance) {
+          if (scrollWidth > innerWidth) {
             problems.push(`Document scroll width ${scrollWidth} exceeds viewport width ${innerWidth}`)
           }
           return problems
@@ -119,8 +121,9 @@ for (const viewport of viewports) {
         for (const control of cornerControls) {
           await expect.poll(() => control.evaluate(el => {
             const { x, y, width, height } = el.getBoundingClientRect()
-            return el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
-          }), { message: `${control} receives pointer events at its center` }).toBe(true)
+            return width >= 24 && height >= 24 &&
+              el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+          }), { message: `${control} is at least 24×24 and receives pointer events at its center` }).toBe(true)
         }
 
         const { top, bottom, right, viewportWidth, introTop, introBottom, rootTop } = await corner.evaluate(el => {
@@ -147,6 +150,46 @@ for (const viewport of viewports) {
         const cornerCenter = (top + bottom) / 2
         expect(Math.abs(cornerCenter - introCenter)).toBeLessThanOrEqual(2)
         await expect(intro).toBeVisible()
+
+        await expect(feedback.locator('svg')).toBeVisible()
+        await expect(feedback.getByText('Feedback')).toBeVisible({ visible: viewport.width > 640 })
+        await expect(feedback).toHaveAttribute('aria-expanded', 'false')
+        if (draft === 'clean') await feedback.press('Enter')
+        else await feedback.click()
+        await expect(feedback).toHaveAttribute('aria-expanded', 'true')
+        const panel = page.locator(`[id="${await feedback.getAttribute('aria-controls')}"]`)
+        await expect(panel).toBeVisible()
+        const bounds = await panel.evaluate(el => {
+          const { left, top, right, bottom } = el.getBoundingClientRect()
+          return { left, top, right, bottom, scrollWidth: document.documentElement.scrollWidth }
+        })
+        expect(bounds.left).toBeGreaterThanOrEqual(0)
+        expect(bounds.top).toBeGreaterThanOrEqual(introBottom)
+        expect(bounds.right).toBeLessThanOrEqual(viewport.width)
+        expect(bounds.bottom).toBeLessThanOrEqual(viewport.height)
+        expect(bounds.scrollWidth).toBeLessThanOrEqual(viewport.width)
+        for (const [name, template] of [
+          ['Report a bug ↗', 'bug_report.yml'],
+          ['Request a feature ↗', 'feature_request.yml']
+        ]) {
+          const link = panel.getByRole('link', { name })
+          await page.keyboard.press('Tab')
+          await expect(link).toBeFocused()
+          await expect(link).toBeInViewport({ ratio: 1 })
+          const box = await link.boundingBox()
+          expect(box!.width).toBeGreaterThanOrEqual(24)
+          expect(box!.height).toBeGreaterThanOrEqual(24)
+          const url = new URL((await link.getAttribute('href'))!)
+          expect(url.origin + url.pathname).toBe('https://github.com/zmkee/katafoxi-keymap-editor-extended/issues/new')
+          expect(url.href.length).toBeLessThanOrEqual(1800)
+          expect(url.searchParams.get('template')).toBe(template)
+          const environment = url.searchParams.get('environment')
+          expect(environment).toMatch(/Source: Start\nBoard: (?!custom\b)[\w-]+\nTheme: dark/)
+          expect(environment).toContain(`Viewport: ${viewport.width}x${viewport.height}`)
+        }
+        await page.keyboard.press('Escape')
+        await expect(panel).toBeHidden()
+        await expect(feedback).toBeFocused()
       })
     }
   })

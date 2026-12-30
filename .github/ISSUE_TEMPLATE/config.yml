@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: ZMKee repository
+    url: https://github.com/zmkee/katafoxi-keymap-editor-extended
+    about: Read the project overview and setup instructions.
