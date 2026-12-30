@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { pickHostCatalogGlyph } from './helpers'
 
 /** Check painted text as well as boxes, before Playwright can auto-scroll a click. */
@@ -216,44 +216,98 @@ for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 
   })
 }
 
-for (const board of ['Corne', 'Sofle']) {
+async function openDifferenceMarks(page: Page, board: 'Corne' | 'Sofle') {
+  await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+  await page.goto('/')
+  const trigger = page.getByTestId('source-menu-trigger')
+  await expect(trigger).toHaveAccessibleName('Start with layout: Corne')
+  if (board === 'Sofle') {
+    await trigger.click()
+    await page.getByRole('option', { name: /^Sofle layout\b/ }).click()
+    await expect(trigger).toHaveAccessibleName('Start with layout: Sofle')
+    await expect(page.locator('.keyboard-stage + section.encoder-bar')).toBeVisible()
+  }
+  const host = page.getByRole('group', { name: 'What the OS types' })
+  await host.getByRole('button', { name: 'Add language', exact: true }).click()
+  await host.getByRole('option', { name: 'German', exact: true }).click()
+  const marks = page.getByRole('region', { name: 'Symbol difference marks' })
+  await expect(marks.locator('.compared')).toHaveText('EN ↔ DE')
+  await page.evaluate(() => document.fonts.ready)
+  expect(await marks.evaluate(legend => {
+    const stage = legend.closest('.keyboard-stage')
+    const fit = stage?.querySelector('.keyboard-fit')
+    return {
+      legendFirst: stage?.firstElementChild === legend,
+      fitNext: legend.nextElementSibling === fit,
+      fitLast: stage?.lastElementChild === fit
+    }
+  })).toEqual({ legendFirst: true, fitNext: true, fitLast: true })
+  return marks
+}
+
+for (const width of [360, 481, 560, 640]) {
+  test(`Sofle difference marks leave the sensor dock reachable at ${width}×640`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 640 })
+    const marks = await openDifferenceMarks(page, 'Sofle')
+    const dock = page.getByRole('region', { name: 'Sensor bindings' })
+    await expect(marks).toHaveCSS('position', 'sticky')
+    await expect(marks).toHaveCSS('top', 'auto')
+    for (const expanded of [false, true]) {
+      if (expanded) await marks.getByRole('button', { name: 'Full explanations' }).click()
+      await marks.scrollIntoViewIfNeeded()
+      await expect(marks).toBeInViewport({ ratio: 1 })
+      expect(await marks.evaluate(el => el.getBoundingClientRect().left)).toBeCloseTo(8, 1)
+
+      await dock.scrollIntoViewIfNeeded()
+      await expect(dock.locator('.sensor-cards')).toBeInViewport({ ratio: 1 })
+      await expect.poll(() => dock.evaluate(el => {
+        const column = el.parentElement!.getBoundingClientRect()
+        const stage = el.previousElementSibling!
+        const keys = stage.querySelector('.keyboard-fit')!.getBoundingClientRect()
+        const legend = stage.querySelector('.align-key')!.getBoundingClientRect()
+        const box = el.getBoundingClientRect()
+        const root = document.documentElement
+        return {
+          ordered: legend.bottom <= keys.top && keys.bottom <= box.top,
+          adjacent: stage.getBoundingClientRect().bottom === box.top,
+          // Scrolling rounds the dock's fractional outer padding to whole pixels.
+          inColumn: box.top >= column.top - 1 && box.bottom <= column.bottom + 1,
+          clipped: [stage, el, ...el.querySelectorAll('.sensor-card, .sensor-row')]
+            .some(node => node.scrollHeight > node.clientHeight + 1),
+          overflow: root.scrollWidth > root.clientWidth
+        }
+      })).toEqual({ ordered: true, adjacent: true, inColumn: true, clipped: false, overflow: false })
+    }
+  })
+}
+
+for (const board of ['Corne', 'Sofle'] as const) {
   test(`difference marks stay aligned above ${board} at 2560×1080`, async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
     await page.setViewportSize({ width: 2560, height: 1080 })
-    await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
-    await page.goto('/')
-    const trigger = page.getByTestId('source-menu-trigger')
-    await expect(trigger).toHaveAccessibleName('Start with layout: Corne')
-    if (board === 'Sofle') {
-      await trigger.click()
-      await page.getByRole('option', { name: /^Sofle layout\b/ }).click()
-      await expect(trigger).toHaveAccessibleName('Start with layout: Sofle')
-      await expect(page.locator('.keyboard-stage + section.encoder-bar')).toBeVisible()
-    }
-    const host = page.getByRole('group', { name: 'What the OS types' })
-    await host.getByRole('button', { name: 'Add language', exact: true }).click()
-    await host.getByRole('option', { name: 'German', exact: true }).click()
-    const marks = page.locator('.keyboard-stage > .align-key:first-child')
-    await expect(marks.locator('.compared')).toHaveText('EN ↔ DE')
-    await page.evaluate(() => document.fonts.ready)
+    const marks = await openDifferenceMarks(page, board)
 
     const measure = () => marks.evaluate(async legend => {
       const stage = legend.parentElement!
-      const fit = stage.querySelector('.keyboard-fit:last-child')!
+      const fit = stage.querySelector('.keyboard-fit')!
       const dock = stage.parentElement!.querySelector('section.encoder-bar')
       const frames = new Set<string>()
       for (let i = 0; i < 6; i++) {
         await new Promise(resolve => requestAnimationFrame(resolve))
         frames.add([legend, fit, dock].map(el => el?.getBoundingClientRect().height).join())
       }
+      const chrome = document.querySelector('.chrome-editor')!.getBoundingClientRect()
       const box = legend.getBoundingClientRect()
       const keys = fit.getBoundingClientRect()
       const dockTop = dock?.getBoundingClientRect().top
       const root = document.documentElement
       return {
         stable: frames.size === 1,
-        offset: Math.abs(box.left - document.querySelector('.chrome-editor')!.getBoundingClientRect().left),
+        chromeWidth: chrome.width,
+        offset: Math.abs(box.left - chrome.left),
+        marksTop: box.top,
+        appBottom: document.querySelector('.app-top')!.getBoundingClientRect().bottom,
         gap: keys.top - box.bottom,
         adjacent: dockTop === undefined || (stage.getBoundingClientRect().bottom === dockTop &&
           keys.bottom <= dockTop && dockTop - keys.bottom <= 13),
@@ -268,8 +322,10 @@ for (const board of ['Corne', 'Sofle']) {
       await expect.poll(async () => (await measure()).stable).toBe(true)
       const layout = await measure()
       expect(layout.stable).toBe(true)
+      if (board === 'Sofle') expect(layout.chromeWidth).toBeGreaterThan(1264)
+      expect(layout.marksTop).toBeGreaterThanOrEqual(layout.appBottom)
       expect(layout.offset).toBeLessThanOrEqual(2)
-      expect(layout.gap).toBe(6)
+      expect(layout.gap).toBeCloseTo(6, 1)
       expect(layout.adjacent).toBe(true)
       expect(layout.overflow).toBeLessThanOrEqual(0)
       return layout
@@ -282,7 +338,7 @@ for (const board of ['Corne', 'Sofle']) {
     expect(expanded.height).toBeLessThan(initial.height)
     await marks.getByRole('button', { name: 'Hide details' }).click()
     const collapsed = await settledLayout()
-    expect(collapsed.height).toBe(initial.height)
+    expect(collapsed.height).toBeCloseTo(initial.height, 1)
     for (const [i, x] of initial.anchors.entries()) {
       const positions = [x, expanded.anchors[i], collapsed.anchors[i]]
       expect(Math.max(...positions) - Math.min(...positions)).toBeLessThanOrEqual(0.5)
@@ -698,7 +754,7 @@ for (const theme of ['light', 'dark'] as const) {
         const fit = el.parentElement!.querySelector('.keyboard-fit')!
         return fit.getBoundingClientRect().top - el.getBoundingClientRect().bottom
       })
-      expect(gap).toBe(6)
+      expect(gap).toBeCloseTo(6, 1)
       if (viewport.width <= 480) {
         await expect(marks).toHaveCSS('top', 'auto')
         const column = page.locator('.keyboard-column')

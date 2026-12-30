@@ -3,16 +3,20 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import {
   addHostLanguage,
   effectiveShownLayers,
+  getBehaviorCatalog,
+  getKeycodeCatalog,
   parseKeyBinding,
   primarySystemLayoutId,
   type ParsedKeymap
 } from '@keymap-editor/keymap-core'
 
+import * as context from '../../context'
 import { buildDraftIdentity, deleteStoredDraft } from '../../draft-storage'
 import { editor } from '../../editor.svelte.js'
 import { deriveSensorMetadata } from '../../sensor-metadata'
 import { clearHostLayoutStore } from '../../host-layout-store'
 import EditorHarness from './EditorKeyboardHarness.svelte'
+import Keyboard from './Keyboard.svelte'
 import Harness from './KeyboardHarness.svelte'
 import KeyHarness from './Keys/KeyHarness.svelte'
 
@@ -256,6 +260,61 @@ describe('Keyboard host legend redraw', () => {
     editor.symbolAlignOn = false
     flushSync()
     expect(target.querySelector(selector)).toBeNull()
+  })
+
+  it('keeps onBoardWidth stable as the legend resizes under --chrome-width', async () => {
+    vi.spyOn(context, 'getDefinitionsContext').mockReturnValue({
+      current: { keycodes: getKeycodeCatalog(), behaviours: getBehaviorCatalog() }
+    })
+    let notifyMarksResize: () => void
+    vi.stubGlobal('ResizeObserver', class extends ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super(callback)
+        this.observe = element => {
+          if (element.matches('.align-key')) notifyMarksResize = () => callback([], this)
+        }
+      }
+    })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    editor.hostLegend = addHostLanguage(editor.hostLegend, 'de')
+    editor.symbolAlignOn = true
+    const onBoardWidth = vi.fn<(width: number) => void>()
+    const keyboard = mount(Keyboard, {
+      target,
+      props: {
+        layout: [{ x: 0, y: 0 }, { x: 1, y: 0 }],
+        keymap: twinAKeymap,
+        onUpdate: vi.fn(),
+        onBoardWidth
+      }
+    })
+    onTestFinished(() => unmount(keyboard))
+    flushSync()
+
+    const stage = target.querySelector<HTMLElement>('.keyboard-stage')!
+    const marks = stage.querySelector<HTMLElement>('.align-key')!
+    const fit = stage.querySelector<HTMLElement>('.keyboard-fit')!
+    stage.style.setProperty('--chrome-width', 'max(1264px, var(--board-width, 100%))')
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 2560, 900))
+    vi.spyOn(stage.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 2560, 900))
+    vi.spyOn(marks, 'getBoundingClientRect').mockImplementation(() =>
+      new DOMRect(0, 0, 1500, marks.classList.contains('expanded') ? 96 : 28))
+
+    async function measure() {
+      notifyMarksResize()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      flushSync()
+      return parseFloat(fit.style.height)
+    }
+    const compactHeight = await measure()
+    const width = onBoardWidth.mock.lastCall![0]
+    expect(width).toBeGreaterThan(1264)
+    clickButton(marks, '.mark-details')
+    expect(await measure()).toBeCloseTo(compactHeight - 68, 1)
+    expect(onBoardWidth).toHaveBeenLastCalledWith(width)
+    clickButton(marks, '.mark-details')
+    expect(await measure()).toBeCloseTo(compactHeight, 1)
+    expect(onBoardWidth).toHaveBeenLastCalledWith(width)
   })
 
   it('does not bump hostLayoutRevision when the pointer only hovers a key', async () => {

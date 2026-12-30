@@ -598,17 +598,19 @@
     flex: none;
   }
 
-  @media (max-width: 30rem) {
-    /* The column scrolls the wide stage here. Let the sticky legend follow that scrollport. */
-    .keyboard-stage:has(> :global(.align-key)) {
-      overflow: visible;
-      flex-shrink: 0;
-    }
-  }
-
   @media (max-width: 40rem) {
     .keyboard-stage {
       padding-inline: 8px;
+    }
+
+    /* Keep the sticky inset relative to the column across the 30rem stage-width breakpoint. */
+    .keyboard-column:has(.keyboard-stage > :global(.align-key)) {
+      overflow: auto;
+    }
+
+    .keyboard-stage:has(> :global(.align-key)) {
+      overflow: visible;
+      flex-shrink: 0;
     }
 
     .keyboard-root.with-combos {
