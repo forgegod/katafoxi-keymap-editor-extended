@@ -45,6 +45,7 @@
   import Modal from '../Common/Modal.svelte'
   import SharpMipScreen from './SharpMipScreen.svelte'
   import LiveSimulator from './LiveSimulator.svelte'
+  import PairedScreen from './PairedScreen.svelte'
   import PairedThemes from './PairedThemes.svelte'
   import { customFrames, customSelection, displayPlaying, liveDisplayPreview, type DisplaySelection } from './paired-preview.svelte.js'
   import SharpMipPreview from './SharpMipPreview.svelte'
@@ -220,6 +221,7 @@
   let rgb = $state(false)
   let timeout = $state<number | undefined>(2000)
   const rgbOption = $derived(catalog?.centralAddons?.find(addon => addon.id === 'rgb_control_overlay'))
+  const configuredOptions = $derived(catalog && parseDisplayPanelOptions(catalog, currentKconfigLines))
   const timeoutInvalid = $derived(rgb && (!timeout || !Number.isInteger(timeout) || timeout < 500 || timeout > 10000))
   const canInvert = $derived(pairedMode || Boolean(centralStyle?.supportsInvert || selectedPeripheral?.supportsInvert || selectedCentral?.supportsInvert))
   const playing = $derived($displayPlaying)
@@ -281,7 +283,7 @@
   const plan = $derived.by(() => {
     if (!catalog || !match.eligible || !selection || needsReplacement || timeoutInvalid ||
         (pairedMode && !pairAvailable)) return null
-    const wasEnabled = rgbOption && baseKconfigState.active.has(rgbOption.kconfigSymbol)
+    const wasEnabled = configuredOptions?.rgbControlOverlay
     const shared = {
       previousLines: currentKconfigLines,
       rgbControlOverlay: rgb || wasEnabled ? rgb : undefined,
@@ -291,11 +293,17 @@
       if (selection.kind === 'paired') {
         return stageDisplayCombination(catalog, { ...shared, pairedPresetId: selection.presetId, inverted, rotate180 })
       }
+      const noSelection = !selectedCentral && !selectedPeripheral && !centralStyleSelection.explicit
+      if (noSelection && invertedChange === undefined && rotationChange === undefined &&
+          rgb === Boolean(wasEnabled) && (!rgb || timeout === (configuredOptions?.rgbControlOverlayTimeoutMs ?? 2000))) return null
+
+      // The patch builder needs a style or preset even for a shared-only edit.
+      const style = noSelection && centralStyle ? { ...centralStyleSelection, explicit: true } : centralStyleSelection
       return stageDisplayCombination(catalog, {
         ...shared,
         centralPresetId: selectedCentral?.id ?? null,
         peripheralPresetId: selectedPeripheral?.id ?? null,
-        centralStyle: centralStyleSelection.explicit ? centralStyleSelection : undefined,
+        centralStyle: style.explicit ? style : undefined,
         inverted: canInvert ? invertedChange : undefined,
         rotate180: rotationChange,
         durationMs: supportsDuration ? parsedDurationMs : undefined
@@ -347,7 +355,7 @@
     pairId = themes.find(theme => theme.id === activeId)?.id
     replaced = Boolean(staged)
     const effectiveLines = staged ? [...currentKconfigLines, ...staged.lines] : currentKconfigLines
-    const shared = catalog && parseDisplayPanelOptions(catalog, effectiveLines)
+    const shared = staged && catalog ? parseDisplayPanelOptions(catalog, effectiveLines) : configuredOptions
     rgb = shared?.rgbControlOverlay ?? false
     timeout = shared?.rgbControlOverlayTimeoutMs ?? 2000
     touchedInverted = false
@@ -359,7 +367,6 @@
     const seeded = seedCentralStyleSelection(catalog, seededKconfigState.active, effectiveLines, staged?.centralStyle)
     centralStyleSelection = {
       ...seeded,
-      explicit: seeded.explicit || (Boolean(resolveCentralStyle(catalog, seeded)) && artwork.length === 0),
       addonIds: seeded.addonIds.filter(id => id !== 'rgb_control_overlay')
     }
     function initial(role: 'central' | 'peripheral', id: string | null) {
@@ -684,7 +691,9 @@
           <span class="display-chip">OLED 64×128 · Wired preview</span>
         {:else if declared}
           <span class="display-chip display-hardware">{declared.width_px}x{declared.height_px} · {declared.driver} · {declared.orientation}</span>
-          <span class="display-chip">{hasRotationBaseline ? previewRotation : declared.rotation_deg}°</span>
+          {#if (match.eligible && hasRotationBaseline) || declared.rotation_deg !== undefined}
+            <span class="display-chip">{match.eligible && hasRotationBaseline ? previewRotation : declared.rotation_deg}°</span>
+          {/if}
           {#if source === 'github' && !previewOnly}
             <span>Configured · {unsupported.length ? 'Unavailable' : themes.find(t => t.id === configuredPair)?.name ?? 'Custom Split'}</span>
           {/if}
@@ -706,12 +715,17 @@
             {:else}
               {@render playback()}
               <div class="display-stage-pair">
-                {#each ['central', 'peripheral'] as role}
-                  <SharpMipPreview role={role === 'central' ? 'central' : 'peripheral'}
-                    preset={(role === 'central' ? selectedCentral : selectedPeripheral) ?? null}
-                    orientation="portrait" {inverted} rotationDeg={visualPreviewRotation}
-                    firmwareRotationDeg={previewRotation} {hasRotationBaseline} durationMs={previewDurationMs} {playing} />
-                {/each}
+                {#if selectedPair}
+                  <PairedScreen presetId={selectedPair.id} side="left" {inverted} rotate180={visualPreviewRotation === 180} />
+                  <PairedScreen presetId={selectedPair.id} side="right" {inverted} rotate180={visualPreviewRotation === 180} />
+                {:else}
+                  {#each ['central', 'peripheral'] as role}
+                    <SharpMipPreview role={role === 'central' ? 'central' : 'peripheral'}
+                      preset={(role === 'central' ? selectedCentral : selectedPeripheral) ?? null}
+                      orientation="portrait" {inverted} rotationDeg={visualPreviewRotation}
+                      firmwareRotationDeg={previewRotation} {hasRotationBaseline} durationMs={previewDurationMs} {playing} />
+                  {/each}
+                {/if}
               </div>
             {/if}
             {@render sharedControls()}

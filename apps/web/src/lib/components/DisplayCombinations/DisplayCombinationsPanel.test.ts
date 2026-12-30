@@ -782,7 +782,7 @@ describe('DisplayCombinationsPanel', () => {
       target,
       props: {
         catalog: makeCatalog(),
-        declared: makeDeclared({ driver: 'ssd1306' }),
+        declared: makeDeclared({ driver: 'ssd1306', rotation_deg: undefined }),
         open: true
       }
     })
@@ -791,6 +791,7 @@ describe('DisplayCombinationsPanel', () => {
     expect(
       modalRoot.querySelector('[aria-label="Display presets unavailable"]')?.textContent
     ).toContain('Display driver mismatch')
+    expect(modalRoot.querySelector('.display-header')?.textContent).not.toContain('°')
     expect(findButton('Stage display config').disabled).toBe(true)
   })
 
@@ -825,6 +826,56 @@ describe('DisplayCombinationsPanel', () => {
     expect(modalRoot.querySelector('[aria-label="Display presets unavailable"]')).not.toBeNull()
     expect(modalRoot.textContent).not.toMatch(/preview sandbox|Export \.conf|Copy \.conf/)
     expect(findButton('Stage display config').disabled).toBe(true)
+  })
+
+  it('keeps an empty central-only configuration idle until a shared setting changes', () => {
+    const onStage = vi.fn()
+    view = mount(DisplayCombinationsPanel, {
+      target, props: {
+        catalog: getSharpMipDisplayCatalog(), source: 'github', open: true, onStage,
+        declared: makeDeclared({ width_px: 160, height_px: 68, roles: ['central'] })
+      }
+    })
+    flushSync()
+    const stage = findButton('Stage display config')
+    expect(stage.disabled).toBe(true)
+    expect(modalRoot.querySelector('.display-footer [role=alert]')).toBeNull()
+    expect(centralDiff()).toBe('')
+    toggleRotation()
+    expect(stage.disabled).toBe(false)
+    expect(rotationDiff()).toEqual(['+ CONFIG_SHARP_MIP_ROTATE_180=y'])
+    toggleRotation()
+    expect(stage.disabled).toBe(true)
+    centralInput('RGB Control Overlay').click()
+    flushSync()
+    stage.click()
+    expect(onStage.mock.calls[0][0]).toMatchObject({
+      options: { rgbControlOverlay: true }, peripheralPresetId: null
+    })
+  })
+
+  it('accepts a timeout-only edit when the central RGB overlay is already enabled', () => {
+    const onStage = vi.fn()
+    view = mount(DisplayCombinationsPanel, {
+      target, props: {
+        catalog: getSharpMipDisplayCatalog(), source: 'github', open: true, onStage,
+        declared: makeDeclared({ width_px: 160, height_px: 68, roles: ['central'] }),
+        currentKconfigLines: [
+          'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY=y',
+          'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS=900'
+        ]
+      }
+    })
+    flushSync()
+    const stage = findButton('Stage display config')
+    expect(stage.disabled).toBe(true)
+    const timeout = centralInput('Timeout (ms)')
+    timeout.value = '1000'
+    timeout.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+    expect(stage.disabled).toBe(false)
+    stage.click()
+    expect(onStage.mock.calls[0][0].options.rgbControlOverlayTimeoutMs).toBe(1000)
   })
 
   it('simulates a central-only layout without staging sample peripheral artwork', () => {
@@ -1049,6 +1100,10 @@ describe('DisplayCombinationsPanel', () => {
     for (const [theme, reason] of [[pending, 'Firmware support'], [uncleared, 'License clearance']] as const) {
       clickPreset(theme.name)
       expect(modalRoot.textContent).toContain(reason + ' is pending')
+      const screens = modalRoot.querySelectorAll<HTMLCanvasElement>('.display-stage-pair canvas')
+      expect([...screens].map(screen => [screen.dataset.side, screen.dataset.preset])).toEqual([
+        ['left', theme.id], ['right', theme.id]
+      ])
       expect(modalRoot.querySelector('.display-diff-pre')).toBeNull()
       expect(modalRoot.textContent).not.toMatch(/Copy \.conf|Export \.conf/)
       expect(findButton('Stage display config').disabled).toBe(true)

@@ -95,6 +95,8 @@ for (const scheme of ['light', 'dark']) {
       await expect(footer).toBeInViewport({ ratio: 1 })
       await expect(footer.getByRole('link')).toHaveCount(0)
       await expect(stage).toBeDisabled()
+      await expect(stage).not.toHaveCSS('cursor', 'pointer')
+      await expect(panel.locator('.display-central-addons .display-preset-meta').first()).toHaveCSS('overflow-wrap', 'anywhere')
       for (const name of ['Export .conf', 'Copy .conf']) {
         await expect(footer.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
       }
@@ -536,6 +538,38 @@ async function openPairedGithub(page: Page, driver = 'sharp_mip') {
   return { github, launcher, panel, stage }
 }
 
+for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 }]) {
+  test(`Expanded .conf review stays above the actions at ${viewport.width}×${viewport.height}`, async ({ page }) => {
+    await page.addInitScript(scheme => localStorage.setItem('color-scheme-preference', scheme),
+      viewport.width === 360 ? 'dark' : 'light')
+    const { panel, stage } = await openPairedGithub(page)
+    await page.setViewportSize(viewport)
+    await expandShared(panel)
+    await panel.getByLabel('RGB Control Overlay').check()
+    await panel.getByRole('button', { name: /Worldwave Crab Nebula/ }).click()
+    await panel.locator('.display-diff-box summary').click()
+    const diff = panel.locator('.display-diff-pre')
+    await expect(diff).toContainText('CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY_TIMEOUT_MS')
+    await expect(diff).toHaveCSS('overflow-y', 'auto')
+    await expect(diff).toHaveCSS('overflow-wrap', 'anywhere')
+    await expect(diff.locator('.is-add').first()).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    const contrast = await measureContrast(panel, ['.display-diff-line.is-add', '.display-diff-line.is-remove'], [])
+    expect(Math.min(...contrast.text)).toBeGreaterThanOrEqual(4.5)
+    expect(await panel.locator('.display-footer, .display-diff-box, .display-diff-pre').evaluateAll(nodes =>
+      nodes.every(el => el.scrollWidth <= el.clientWidth))).toBe(true)
+    expect(await diff.evaluate(el => {
+      el.scrollTop = el.scrollHeight
+      return el.scrollTop > 0 && el.lastElementChild!.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom
+    })).toBe(true)
+    const actions = panel.locator('.display-footer-actions')
+    const bounds = await diff.boundingBox()
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual((await actions.boundingBox())!.y)
+    await expect(actions).toBeInViewport({ ratio: 1 })
+    await stage.click()
+    await expect(panel.getByRole('status', { name: 'Display config staged' })).toBeVisible()
+  })
+}
+
 test('Display options and review reflow at the CSS viewport of 200% desktop zoom', async ({ page }) => {
   const { panel, stage } = await openPairedGithub(page)
   await page.setViewportSize({ width: 640, height: 360 })
@@ -557,6 +591,7 @@ test('Display options and review reflow at the CSS viewport of 200% desktop zoom
 
 test('GitHub OLED declarations cannot stage Sharp MiP configuration', async ({ page }) => {
   const { panel, stage } = await openPairedGithub(page, 'oled_64x128')
+  await expect(panel.locator('.display-unavailable ul')).toHaveCSS('padding-left', '18px')
   await expect(panel.getByText(/Unsupported display driver "oled_64x128"/)).toBeVisible()
   await expect(stage).toBeDisabled()
   await expect(panel.getByRole('button', { name: /Copy \.conf|Export \.conf/ })).toHaveCount(0)
