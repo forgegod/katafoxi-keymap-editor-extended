@@ -66,7 +66,7 @@ type KeyboardSelectionBase = {
 
 export type DemoKeyboardSelection = KeyboardSelectionBase & {
   source: 'demo'
-  demo?: { id: string; name: string }
+  demo?: { id: string; name: string; variantKey?: string }
   /** Demo-only host layouts to open when the legend is still English-only. */
   demoHost?: DemoHostLayoutSeed[]
 }

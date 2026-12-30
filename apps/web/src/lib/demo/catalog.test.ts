@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { EditorState } from '../editor.svelte.js'
+import { buildDraftIdentity, deleteStoredDraft, saveStoredDraft } from '../draft-storage'
 import {
   comboDictionaryIndexModel,
   parseDisplaySlotsFromInfoJson,
@@ -11,6 +13,7 @@ import {
   DEMO_CATALOG,
   defaultDemoId,
   loadDemo,
+  loadDemoVariant,
   readStoredDemoId,
   writeStoredDemoId
 } from './catalog'
@@ -83,6 +86,32 @@ describe('demo catalog', () => {
     await expect(loadDemoFiles('sofle_choc_pro', 'five_col_layout')).rejects.toThrow(
       'No demo keymap for sofle_choc_pro layout five_col_layout'
     )
+  })
+
+  it('uses the curated companion without changing cached defaults or display geometry', async () => {
+    const id = 'corne_choc_pro'
+    const base = await loadDemo(id)
+    const snapshot = structuredClone(base)
+    const { bundle, variantKey } = await loadDemoVariant(id, { layoutName: 'five_col_layout' })
+    const companion = await loadDemo(id, 'five_col_layout')
+    expect(bundle.layout).toHaveLength(40)
+    expect(bundle.keymap.layers).toEqual(companion.keymap.layers)
+    expect(bundle.keymap.sensorBindings).toBeUndefined()
+    expect(variantKey).toBe('five_col_layout:none:displays-on')
+    expect(Object.keys((bundle.info as { layouts: object }).layouts)).toEqual(['five_col_layout'])
+    bundle.keymap.layers[0].pop()
+    expect(await loadDemo(id)).toBe(base)
+    expect(base).toEqual(snapshot)
+    expect((await loadDemoVariant(id, {})).bundle.layout).toHaveLength(46)
+  })
+
+  it('falls back for unavailable columns and leaves fixed templates unqualified', async () => {
+    const sofle = await loadDemoVariant('sofle_choc_pro', { layoutName: 'five_col_layout' })
+    expect(sofle.bundle.keymap.layout).toBe('default_layout')
+    expect(sofle.variantKey).toBe('default_layout:both:displays-on')
+    const fixed = await loadDemoVariant('kyria', { encoders: 'none' })
+    expect(fixed.variantKey).toBeUndefined()
+    expect(fixed.bundle.keymap).toEqual((await loadDemo('kyria')).keymap)
   })
 
   it('loads Lark only with its default layout', async () => {
@@ -369,4 +398,36 @@ describe('demo catalog', () => {
     localStorage.setItem('selectedDemo', 'nope')
     expect(readStoredDemoId()).toBe('corne')
   })
+})
+
+it('isolates configurable drafts from legacy nine-layer, four-sensor rows and other builds', async () => {
+  const id = 'corne_choc_pro'
+  const { bundle, variantKey } = await loadDemoVariant(id, {})
+  const legacy = buildDraftIdentity({ source: 'demo', keyboard: bundle.keymap.keyboard })!
+  const old = {
+    ...bundle.keymap,
+    layers: Array(9).fill(bundle.keymap.layers[0]),
+    sensorBindings: Array(9).fill(Array(4).fill({ value: '&trans', params: [] }))
+  }
+  await saveStoredDraft(legacy, old)
+  const editor = new EditorState()
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  try {
+    const demo = { id, name: bundle.entry.name, variantKey }
+    await editor.selectKeyboard({ source: 'demo', ...bundle, demo })
+    const identity = editor.currentDraftIdentity()
+    expect(identity?.keyboard).toContain(variantKey)
+    expect(editor.draftKeymap?.layers).toHaveLength(3)
+    expect(editor.draftKeymap?.sensorBindings).toBeUndefined()
+    expect(editor.saveNotice).toBeNull()
+    const left = await loadDemoVariant(id, { encoders: 'left' })
+    await editor.selectKeyboard({ source: 'demo', ...left.bundle, demo: { ...demo, variantKey: left.variantKey } })
+    expect(editor.currentDraftIdentity()).not.toEqual(identity)
+    expect(editor.draftKeymap?.sensorBindings?.[0]).toHaveLength(1)
+    expect(confirm).not.toHaveBeenCalled()
+  } finally {
+    confirm.mockRestore()
+    editor.resetForTests()
+    await deleteStoredDraft(legacy)
+  }
 })

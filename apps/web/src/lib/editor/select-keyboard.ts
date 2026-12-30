@@ -27,6 +27,7 @@ import { formatKeymapSaveWarningNotices } from '../keymap-save-warnings.js'
 import { adoptHoldTaps, adoptSensorBindings, cloneLayout, cloneParsedKeymap } from './keymap-clone'
 import type { EditorState } from './state.svelte'
 import type { GithubKeyboardSelection, KeyboardSelection } from './types'
+import { demoDraftKeyboards } from './persist-draft'
 import { initialLayerSnapshot } from './layer-operation-state'
 
 /** Capture values as well as object identity before yielding to storage. */
@@ -159,12 +160,17 @@ export async function selectKeyboard(this: EditorState, event: KeyboardSelection
   if (event.source === 'filesystem') { await this.selectFilesystemKeyboard(event); return }
   const transition = ++this._transitionGeneration
   const githubMeta = event.source === 'github' ? event.github : undefined
+  // Use the existing keyboard field for variant-specific IndexedDB rows.
+  // Unqualified legacy rows may contain obsolete layer and sensor counts.
+  const variantKeyboard = event.source === 'demo' && event.demo?.variantKey
+    ? `${event.keymap?.keyboard ?? event.demo.id}:${event.demo.variantKey}`
+    : undefined
   const upcomingIdentity = buildDraftIdentity({
     source: event.source,
     repo: githubMeta?.repository,
     branch: githubMeta?.branch,
     keymapPath: githubMeta?.keymapPath,
-    keyboard: event.keymap?.keyboard ?? null
+    keyboard: variantKeyboard ?? event.keymap?.keyboard ?? null
   })
   const upcomingKey = upcomingIdentity
     ? draftIdentityKey(upcomingIdentity)
@@ -264,6 +270,8 @@ export async function selectKeyboard(this: EditorState, event: KeyboardSelection
   this.hasPendingFirmwareRecovery = !!preparedDraft?.stored
   if (preparedDraft && upcomingKey) this._githubDraftRows.set(upcomingKey, preparedDraft.stored)
   this.hasStaleGithubBaseline = false
+  if (variantKeyboard) demoDraftKeyboards.set(this, variantKeyboard)
+  else demoDraftKeyboards.delete(this)
   this.source = event.source
   this.loadDisplayConfig(event.source === 'github' ? event.displayConfig : displayConfigFromInfo(event.info))
   this.usbSelection = event.source === 'usb' ? event : null

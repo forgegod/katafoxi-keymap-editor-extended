@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import {
     DEMO_CATALOG,
     loadDemo,
+    loadDemoVariant,
     readStoredDemoId,
     writeStoredDemoId,
     type DemoCatalogEntry
   } from '../../../demo/catalog'
+  import { writeDemoHardwareOptions, type DemoHardwareOptions } from '../../../demo/hardware-variants'
   import { INFO_JSON_LAYOUT_TOOL_LINK } from '../../../keymap-save-warnings'
   import type { LayoutKey } from '@keymap-editor/keymap-core'
   import type { DemoKeyboardSelection } from '../../../editor/types'
@@ -14,7 +16,8 @@
   import './Picker.css'
 
   interface Props {
-    onSelect: (event: DemoKeyboardSelection) => void
+    onSelect: (event: DemoKeyboardSelection) => boolean | void | Promise<boolean | void>
+    isDirty?: boolean
     /** Ask the source menu to switch to Clipboard. */
     onConnectClipboard?: () => void
     /** Ask the source menu to switch to GitHub. */
@@ -28,6 +31,7 @@
 
   let {
     onSelect,
+    isDirty = false,
     onConnectClipboard,
     onConnectGithub,
     showGithubCta = true,
@@ -45,7 +49,21 @@
 
   let selectedId = $state(readStoredDemoId())
   let error = $state<string | null>(null)
-  let loadedId = $state<string | null>(null)
+  const groups = [
+    { control: 'encoders', label: 'Encoders', key: 'encoders', choices: [
+      ['None', 'none'], ['Left only', 'left'], ['Left + Right', 'both']
+    ] },
+    { control: 'columns', label: 'Columns', key: 'layoutName', choices: [
+      ['6-col', 'default_layout'], ['5-col', 'five_col_layout']
+    ] },
+    { control: 'displays', label: 'Displays', key: 'displays', choices: [
+      ['On', true], ['Off', false]
+    ] }
+  ] as const
+  type Variant = Awaited<ReturnType<typeof loadDemoVariant>>
+  let active = $state.raw<Variant>()
+  const hintId = $props.id()
+  let pending: Required<DemoHardwareOptions> | undefined
   let catalogLoaded = $state(false)
   let emitGeneration = 0
 
@@ -58,33 +76,38 @@
     DEMO_CATALOG.find(entry => entry.id === selectedId) ?? DEMO_CATALOG[0]
   )
 
-  async function emitDemo(id: string, userInitiated = false) {
+  async function emitDemo(id: string, userInitiated = false, requested?: Required<DemoHardwareOptions>) {
+    pending = requested
     const generation = ++emitGeneration
     error = null
     onStatus?.({ loading: true })
     try {
-      const bundle = await loadDemo(id)
-      if (generation !== emitGeneration) return
-      const already = loadedId === id
-      selectedId = id
-      loadedId = id
-      writeStoredDemoId(id)
-      if (already && !userInitiated) return
-      onSelect({
+      const next = await loadDemoVariant(id, requested)
+      if (generation !== emitGeneration || (requested && isDirty)) return
+      const { bundle, variantKey } = next
+      const accepted = await onSelect({
         source: 'demo',
         info: bundle.info,
         layout: bundle.layout,
         keymap: bundle.keymap,
-        demo: { id: bundle.entry.id, name: bundle.entry.name },
+        demo: { id, name: bundle.entry.name, variantKey },
         demoHost: bundle.hostSeeds,
         ...(userInitiated ? { userInitiated: true } : {})
       })
+      if (generation !== emitGeneration || accepted === false) return
+      selectedId = id
+      active = next
+      writeStoredDemoId(id)
+      if (variantKey) writeDemoHardwareOptions(id, next.options)
     } catch (err) {
       if (generation !== emitGeneration) return
       error = err instanceof Error ? err.message : 'Failed to load demo'
       console.error(err)
     } finally {
-      if (generation === emitGeneration) onStatus?.({ loading: false })
+      if (generation === emitGeneration) {
+        pending = undefined
+        onStatus?.({ loading: false })
+      }
     }
   }
 
@@ -107,16 +130,53 @@
     }
   })
 
-  function choose(id: string) {
-    void emitDemo(id, true)
+  function preview<K extends keyof DemoHardwareOptions>(key: K, value: Required<DemoHardwareOptions>[K]) {
+    if (!active || isDirty) return
+    const current = pending ?? active.options
+    if (current[key] === value) return
+    const options = { ...current, [key]: value }
+    if (active.controls.exclusive) {
+      if (key === 'displays' && value) options.encoders = 'none'
+      if (key === 'encoders' && value !== 'none') options.displays = false
+    }
+    void emitDemo(selectedId, false, options)
   }
 
-  $effect(() => {
-    emitDemo(selectedId)
-  })
+  onMount(() => { void emitDemo(selectedId) })
 </script>
 
 <div class="demo-picker">
+  {#if active?.variantKey}
+    <section class="demo-hardware" aria-label="Hardware options">
+      <strong>Hardware options</strong>
+      <div class="hardware-groups">
+        {#each groups as group}
+          {#if active.controls[group.control]}
+            <div class="hardware-group" role="group" aria-label={group.label}
+              aria-describedby={active.controls.exclusive && group.control !== 'columns' ? hintId : undefined}>
+              <span>{group.label}</span>
+              <div class="hardware-segments">
+                {#each group.choices as [label, value]}
+                  <button
+                    type="button"
+                    disabled={isDirty}
+                    aria-pressed={active.options[group.key] === value}
+                    onclick={() => preview(group.key, value)}
+                  >{label}</button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+        {/each}
+      </div>
+      {#if active.controls.exclusive}
+        <p id={hintId}>Displays and encoders share the inner slots. Turning one on turns the other off.</p>
+      {/if}
+      {#if isDirty}
+        <p role="status">Discard changes to switch hardware options</p>
+      {/if}
+    </section>
+  {/if}
   <p class="demo-hint">
     Start with a sample keyboard or create a new ZMK layout. Edits stay in this
     browser until you connect your own config.
@@ -131,7 +191,7 @@
           class:selected={card.entry.id === selectedId}
           role="option"
           aria-selected={card.entry.id === selectedId}
-          onclick={() => choose(card.entry.id)}
+          onclick={() => void emitDemo(card.entry.id, true)}
         >
           <LayoutThumb
             layout={card.layout}

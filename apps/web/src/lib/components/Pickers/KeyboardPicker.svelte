@@ -217,7 +217,6 @@
 
     if (source === 'demo') {
       const demo = 'demo' in event ? event.demo : undefined
-      if (demo?.name) demoName = demo.name
       return {
         source: 'demo',
         info: event.info,
@@ -297,6 +296,7 @@
     if (request !== sourceRequest) return false
     if (source !== selection.source) return false
     if (accepted !== false && (selection.source !== 'usb' || editor.usbSelection === selection)) {
+      if (selection.source === 'demo' && selection.demo) demoName = selection.demo.name
       localStorage.setItem(
         'selectedSource',
         selection.source === 'demo' ? 'start' : selection.source
@@ -397,7 +397,8 @@
         <DemoPicker
           open={menuOpen}
           onStatus={status => (demoLoading = status.loading)}
-          onSelect={async event => { await handleKeyboardSelected(event) }}
+          isDirty={editor.source === 'demo' && editor.isDirty}
+          onSelect={handleKeyboardSelected}
           onConnectClipboard={connectClipboard}
           onConnectGithub={config.enableGitHub ? connectGithub : undefined}
           showGithubCta={config.enableGitHub}

@@ -193,3 +193,67 @@
     grid-template-columns: 1fr;
   }
 }
+
+.demo-hardware {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: var(--font-sm, 0.85rem);
+}
+
+.demo-hardware p {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.demo-hardware .hardware-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.demo-hardware .hardware-group {
+  display: grid;
+  gap: 3px;
+  font-weight: 600;
+}
+
+.demo-hardware .hardware-segments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.demo-hardware button {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 4px 7px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.demo-hardware button[aria-pressed="true"] {
+  color: var(--surface);
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  text-decoration: underline 2px;
+  text-underline-offset: 3px;
+}
+
+.demo-hardware button:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+.demo-hardware button:disabled {
+  border-style: dashed;
+  cursor: not-allowed;
+}

@@ -8,6 +8,13 @@ import {
   type ParsedKeymap
 } from '@keymap-editor/keymap-core'
 import catalogJson from '../../../../../packages/keymap-core/fixtures/demo/catalog.json'
+import {
+  applyDemoHardwareOptions,
+  demoHardwareControls,
+  readDemoHardwareOptions,
+  resolveDemoHardwareOptions,
+  type DemoHardwareOptions
+} from './hardware-variants'
 import { loadDemoFiles } from './fixture-loaders'
 import { demoHostSeeds, type DemoHostLayoutSeed } from './host-seeds.js'
 
@@ -68,9 +75,13 @@ export function writeStoredDemoId(id: string) {
   }
 }
 
-/** Load a bundled demo keyboard (layout + parsed keymap). */
-export function loadDemo(id: string, layoutName?: string): Promise<DemoBundle> {
-  if (layoutName !== undefined) return loadDemoUncached(id, layoutName)
+/** Raw fixtures stay available for thumbnails and callers requesting a specific layout. */
+export function loadDemo(id: string, request?: string | Pick<DemoHardwareOptions, 'layoutName'>): Promise<DemoBundle> {
+  if (typeof request === 'string') return loadDemoUncached(id, request)
+  if (request?.layoutName === 'five_col_layout') {
+    return loadDemo(id).then(base => demoHardwareControls(base).columns
+      ? loadDemoUncached(id, request.layoutName) : base)
+  }
   const cached = DEMO_CACHE.get(id)
   if (cached) return cached
   const pending = loadDemoUncached(id)
@@ -79,6 +90,18 @@ export function loadDemo(id: string, layoutName?: string): Promise<DemoBundle> {
     DEMO_CACHE.delete(id)
   })
   return pending
+}
+
+export async function loadDemoVariant(id: string, requested?: DemoHardwareOptions) {
+  const base = await loadDemo(id)
+  const controls = demoHardwareControls(base)
+  const options = requested ? resolveDemoHardwareOptions(base, requested) : readDemoHardwareOptions(base)
+  const { layoutName, encoders, displays } = options
+  const bundle = await loadDemo(id, { layoutName })
+  const variantKey = controls.columns || controls.encoders || controls.displays
+    ? `${layoutName}:${encoders}:displays-${displays ? 'on' : 'off'}`
+    : undefined
+  return { bundle: applyDemoHardwareOptions(bundle, options), controls, options, variantKey }
 }
 
 async function loadDemoUncached(id: string, requestedLayout?: string): Promise<DemoBundle> {

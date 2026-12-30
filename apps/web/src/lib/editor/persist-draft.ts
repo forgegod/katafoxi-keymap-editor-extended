@@ -48,6 +48,10 @@ function draftMatchesLayout(
   }
 }
 
+// Keep the accepted variant on the editor session, outside the firmware model.
+// Local storage may change independently (another tab or a pending selection).
+export const demoDraftKeyboards = new WeakMap<EditorState, string>()
+
 /** Identity for the currently loaded editor document (strict restore key). */
 export function currentDraftIdentity(this: EditorState): DraftIdentity | null {
   return buildDraftIdentity({
@@ -57,6 +61,7 @@ export function currentDraftIdentity(this: EditorState): DraftIdentity | null {
     branch: this.githubMeta?.branch,
     keymapPath: this.githubMeta?.keymapPath,
     keyboard:
+      (this.source === 'demo' ? demoDraftKeyboards.get(this) : undefined) ??
       this.draftKeymap?.keyboard ?? this.baselineKeymap?.keyboard ?? null
   })
 }
