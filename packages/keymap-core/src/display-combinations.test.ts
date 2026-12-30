@@ -127,6 +127,35 @@ describe('Sharp MiP paired catalog', () => {
       .toThrow(/duplicates ID/)
   })
 
+  it('reserves future paired selectors across independent and shared symbols even in legacy catalogs', () => {
+    const future = `${enablePair}_FUTURE`
+    for (const pairedPresets of [undefined, sharpMipPresets.pairedPresets]) {
+      const input = { ...structuredClone(sharpMipPresets), pairedPresets }
+      const entries = [
+        input.presets[0]!, input.centralStyles[0]!, input.centralStyles[1]!.options[0]!,
+        input.centralAddons[0]!, input.centralAddons[2]!.subOptions[0]!
+      ]
+      for (const entry of entries) {
+        const original = entry.kconfigSymbol
+        entry.kconfigSymbol = future
+        expect(() => validateDisplayCatalog(input)).toThrow(/KEEBART_PRESET_FUTURE/)
+        entry.kconfigSymbol = original
+      }
+      for (const key of ['invert', 'rotate180', 'durationMs']) {
+        const kconfig = { ...input.kconfig, [key]: future }
+        expect(() => validateDisplayCatalog({ ...input, kconfig })).toThrow(/KEEBART_PRESET_FUTURE/)
+      }
+    }
+  })
+
+  it('rejects source metadata for unsupported OLED displays', () => {
+    const pair = structuredClone(sharpMipPresets.pairedPresets.find(p => p.id === 'forest_friends')!)
+    const { sourceFork, pinnedRef } = pair
+    Object.assign(pair.displays.oled_64x128, { sourceFork, pinnedRef })
+    expect(() => validateDisplayCatalog({ ...sharpMipPresets, pairedPresets: [pair] }))
+      .toThrow(/oled_64x128 must only list metadata for supported displays/)
+  })
+
   it.each([
     ['id', 'bad-id'], ['description', ''], ['name', ' '], ['tagline', 'https://example.org'],
     ['author.github', 'javascript:alert(1)'], ['author.name', null], ['sourceFork', 'https://github.com/x/y'],
@@ -277,6 +306,25 @@ describe('display configuration mode changes', () => {
     expect(() => applyDisplayConfigPatch(pairedCatalog, source, paired)).toThrow(/unknown/i)
     expect(applyDisplayConfigPatch(pairedCatalog, '', paired))
       .toBe(`${enablePair}=y\n${enablePair}_VIM=y\nCONFIG_SHARP_MIP_WIDGET_INVERTED=y\n`)
+  })
+
+  it('rejects active unknown selectors on return to independent mode but respects explicit unsets', () => {
+    const source = `${enablePair}=y\n${enablePair}_FUTURE=y # newer firmware\n`
+    const patch = { confPath, centralStyleId: 'compact' }
+    expect(() => applyDisplayConfigPatch(pairedCatalog, source, patch)).toThrow(/unknown paired display selector/i)
+    const disabled = source + `# ${enablePair}_FUTURE is not set\n`
+    expect(applyDisplayConfigPatch(pairedCatalog, disabled, patch))
+      .toContain(`# ${enablePair}=y\n${enablePair}_FUTURE=y # newer firmware\n# ${enablePair}_FUTURE is not set\n`)
+  })
+
+  it('disables the paired switch with a legacy catalog and refuses selectors it cannot identify', () => {
+    const legacy = validateDisplayCatalog({ ...sharpMipPresets, pairedPresets: undefined })
+    const patch = { confPath, presetId: 'static_mountain' }
+    const source = unrelated + `${enablePair}=y\r\n`
+    expect(applyDisplayConfigPatch(legacy, source, patch))
+      .toBe(unrelated + `# ${enablePair}=y\r\nCONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y\r\n`)
+    expect(() => applyDisplayConfigPatch(legacy, source + `${enablePair}_VIM=y`, patch))
+      .toThrow(/unknown paired display selector/i)
   })
 
   it('uses the standard panel and duration symbols when the catalog omits overrides', () => {

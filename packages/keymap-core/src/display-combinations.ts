@@ -555,6 +555,7 @@ function readCentralEntries<T extends { id: string }>(
 }
 
 const PAIRED_ENABLE_SYMBOL = 'CONFIG_SHARP_MIP_KEEBART_PRESET'
+const PAIRED_SELECTOR_PREFIX = `${PAIRED_ENABLE_SYMBOL}_`
 
 function readPairedSource({ sourceFork, pinnedRef }: Record<string, unknown>, path: string) {
   requireCentral(typeof sourceFork === 'string' && /^[\w-]+\/[\w.-]+$/.test(sourceFork), `${path}.sourceFork`, 'must be owner/repository')
@@ -573,7 +574,7 @@ function readPairedDisplays(value: unknown, path: string): PairedPresetDisplays 
   const oledBoards = readCentralIds(oled.boards, `${path}.oled_64x128.boards`)
   requireCentral(sharpBoards.length > 0, `${path}.sharp_mip_68x160.boards`, 'must list supported boards')
   requireCentral((oledBoards.length > 0) === oled.supported, `${path}.oled_64x128.boards`, 'must match OLED support')
-  requireCentral(oled.supported || oled.entry === null,
+  requireCentral(oled.supported || (oled.entry === null && oled.sourceFork === undefined && oled.pinnedRef === undefined),
     `${path}.oled_64x128`, 'must only list metadata for supported displays')
   return {
     sharp_mip_68x160: {
@@ -592,7 +593,7 @@ function readPairedDisplays(value: unknown, path: string): PairedPresetDisplays 
 function readPairedPreset(raw: Record<string, unknown>, path: string): PairedDisplayPreset {
   const { id, author, animationMode, implemented, license } = raw
   requireCentral(typeof id === 'string' && /^[a-z0-9][a-z0-9_]*$/.test(id), `${path}.id`, 'must be a lowercase Kconfig ID')
-  const kconfigSymbol = `${PAIRED_ENABLE_SYMBOL}_${id.toUpperCase()}`
+  const kconfigSymbol = `${PAIRED_SELECTOR_PREFIX}${id.toUpperCase()}`
   requireCentral(raw.kconfigEnableSymbol === PAIRED_ENABLE_SYMBOL, `${path}.kconfigEnableSymbol`, 'must enable paired presets')
   requireCentral(raw.kconfigSymbol === kconfigSymbol, `${path}.kconfigSymbol`, 'must match the paired ID')
   requireCentral(animationMode === 'events' || animationMode === 'balanced' || animationMode === 'always',
@@ -1240,14 +1241,15 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
   }
   if (input.pairedPresets !== undefined) {
     catalog.pairedPresets = readCentralEntries(input.pairedPresets, 'pairedPresets', readPairedPreset)
-    const reserved = new Set([
-      ...independentDisplaySymbols(catalog),
-      catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL,
-      catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL
-    ])
-    for (const symbol of getManagedPairedDisplayKconfigSymbols(catalog)) {
-      requireCentral(!reserved.has(symbol), 'pairedPresets', `duplicates Kconfig symbol "${symbol}"`)
-    }
+  }
+  // Even older catalogs must leave room for paired choices from newer firmware.
+  for (const symbol of [
+    ...independentDisplaySymbols(catalog),
+    catalog.kconfig.invertedSymbol ?? DEFAULT_INVERTED_SYMBOL,
+    catalog.kconfig.rotate180Symbol ?? DEFAULT_ROTATE_180_SYMBOL
+  ]) {
+    requireCentral(symbol !== PAIRED_ENABLE_SYMBOL && !symbol.startsWith(PAIRED_SELECTOR_PREFIX),
+      'Display catalog', `duplicates Kconfig symbol "${symbol}" reserved for paired presets`)
   }
   return catalog
 }
@@ -1442,7 +1444,7 @@ type PanelOptions = Pick<DisplayConfigPatch, 'inverted' | 'rotate180'>
 function hasUnknownPairedChoice(catalog: DisplayCatalog, values: Map<string, boolean>): boolean {
   const known = new Set(getManagedPairedDisplayKconfigSymbols(catalog))
   for (const [symbol, enabled] of values) {
-    if (enabled && symbol.startsWith(`${PAIRED_ENABLE_SYMBOL}_`) && !known.has(symbol)) return true
+    if (enabled && symbol.startsWith(PAIRED_SELECTOR_PREFIX) && !known.has(symbol)) return true
   }
   return false
 }
@@ -1578,13 +1580,14 @@ export function applyDisplayConfigPatch(
   conf: string,
   patch: DisplayConfigPatch
 ): string {
+  if (hasUnknownPairedChoice(catalog, readBoolKconfigSymbols(conf))) {
+    throw new Error('Cannot replace an unknown paired display selector.')
+  }
   const managed = new Set(getManagedPairedDisplayKconfigSymbols(catalog))
+  managed.add(PAIRED_ENABLE_SYMBOL)
   const lines: string[] = []
   if (patch.pairedPresetId !== undefined) {
     lines.push(...emitPairedDisplayPresetKconfig(catalog, patch.pairedPresetId, patch))
-    if (hasUnknownPairedChoice(catalog, readBoolKconfigSymbols(conf))) {
-      throw new Error('Cannot replace an unknown paired display selector.')
-    }
     for (const symbol of independentDisplaySymbols(catalog)) managed.add(symbol)
   } else {
     // Independent edits only replace the roles explicitly selected by the caller.
