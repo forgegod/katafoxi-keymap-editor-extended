@@ -372,7 +372,7 @@
     supportsDuration && durationMsText.trim().length > 0 && parsedDurationMs === undefined
   )
   const canStage = $derived(
-    !sandbox && !previewOnly && !stageBlocker && !saving && match.eligible && previewConfig !== null && !durationInputInvalid
+    !wired && !sandbox && !previewOnly && !stageBlocker && !saving && match.eligible && previewConfig !== null && !durationInputInvalid
   )
   const confExport = $derived(
     wired ? null : pairedMode ? buildDisplayConfExport(diffLines, { paired: selectedPair?.name }) :
@@ -549,7 +549,7 @@
   }
 
   function handleStage() {
-    if (!canStage || !previewConfig) return
+    if (wired || !canStage || !previewConfig) return
     try {
       onStage?.(previewConfig)
       stagedResult = previewConfig
@@ -560,12 +560,12 @@
   }
 
   function exportConf() {
-    if (confExport) downloadText(confExport, downloadFileName(exportName, 'display.conf', 'sharp_mip'))
+    if (!wired && confExport) downloadText(confExport, downloadFileName(exportName, 'display.conf', 'sharp_mip'))
   }
 
   async function copyConf() {
     const snippet = confExport
-    if (!snippet) return
+    if (wired || !snippet) return
     const request = ++copyRequest
     copyFeedback = null
     let error = false

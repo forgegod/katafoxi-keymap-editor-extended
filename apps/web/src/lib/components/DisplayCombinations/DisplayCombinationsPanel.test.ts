@@ -1735,6 +1735,49 @@ describe('KeyboardLayout optional displaySlots', () => {
     target.remove()
   })
 
+  it('handles wired replacements locally only for demo slots outside Scheme', () => {
+    const layout = [0, 1, 2].map(x => ({ row: 0, col: x, x, y: 0 }))
+    const slots = ['central', 'peripheral'].map((role, i) => ({
+      role, driver: 'oled_64x128', width_px: 128, height_px: 64, orientation: 'portrait',
+      rotation_deg: 0, x: i * 2, y: 0, w: 1, h: 2, replaces_positions: [i * 2]
+    }))
+    const { source, schemeMode, displayConfig } = editor
+    try {
+      editor.displayConfig = displayConfigFromInfo({
+        layouts: { default: { layout } }, x_displays: { default: slots }
+      })
+      editor.source = 'github'
+      editor.schemeMode = false
+      const props = {
+        layout, bindings: layout.map(() => ({ value: '&none', params: [] })), onUpdate: vi.fn(),
+        hideReplaced: false
+      }
+      view = mount(KeyboardLayout, { target, props })
+      function check(keys: number, screens: number) {
+        flushSync()
+        expect(target.querySelectorAll('.key')).toHaveLength(keys)
+        expect(target.querySelectorAll('.display-slot-overlay')).toHaveLength(screens)
+      }
+      check(3, 0)
+      // The parent only pre-hides firmware slots, so local OLED replacements still apply.
+      editor.source = 'demo'
+      check(1, 2)
+      editor.schemeMode = true
+      check(3, 0)
+      editor.schemeMode = false
+
+      // An explicit slot list overrides the demo and leaves hiding to the caller.
+      unmount(view)
+      view = mount(KeyboardLayout, { target, props: { ...props, displaySlots: [{
+        ...slots[0], role: 'central', driver: 'sharp_mip', orientation: 'portrait', width_px: 160, height_px: 68
+      }] } })
+      check(3, 1)
+      expect(target.querySelector('[data-display-driver="sharp_mip"]')).not.toBeNull()
+    } finally {
+      Object.assign(editor, { source, schemeMode, displayConfig })
+    }
+  })
+
   it('hides replaced positions and renders compact SharpMipPreview overlays in key units', () => {
     const slots: DisplaySlot[] = [
       {

@@ -113,13 +113,19 @@ test('Piantor Pro BT fits two Sharp MiP screens between all 42 keys', async ({ p
 for (const [board, scheme, count] of [['Corne', 'light', 42], ['Sofle', 'dark', 60]] as const) {
   test(`Wired ${board} Choc Pro previews OLED themes without ZMK output`, async ({ page }) => {
     await page.addInitScript(value => localStorage.setItem('color-scheme-preference', value), scheme)
-    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.emulateMedia({ reducedMotion: board === 'Corne' ? 'no-preference' : 'reduce' })
     await skipCoachAndOpenEditor(page)
     await openSource(page, 'Start')
     await page.getByRole('option', { name: new RegExp(`^${board} Choc Pro layout`) }).click()
     const screens = page.locator('.keyboard-canvas [data-display-driver="oled_64x128"] canvas[width="64"][height="128"]')
     await expect(screens).toHaveCount(2)
     await expect(page.locator('.keyboard-canvas .key')).toHaveCount(count)
+    const boardPixels = () => screens.evaluateAll(canvases =>
+      canvases.map(canvas => (canvas as HTMLCanvasElement).toDataURL()))
+    const initialPixels = await boardPixels()
+    // Horizon advances every 1200 ms. Even without reduced motion the idle board must stay still.
+    await page.waitForTimeout(1500)
+    expect(await boardPixels()).toEqual(initialPixels)
     await page.getByRole('button', { name: 'Displays' }).click()
     const panel = page.getByRole('dialog', { name: 'Display combinations' })
     await expect(panel.getByText('OLED 64×128 · Wired preview')).toBeVisible()
@@ -137,14 +143,25 @@ for (const [board, scheme, count] of [['Corne', 'light', 42], ['Sofle', 'dark', 
     for (const screen of await screens.all()) {
       await expect(screen).toHaveAttribute('data-preset', 'famyliar')
       await expect(screen).toBeInViewport()
+      expect(await screen.evaluate(canvas => {
+        const box = canvas.getBoundingClientRect()
+        const slot = canvas.closest('.display-slot-overlay')!.getBoundingClientRect()
+        return box.width > 0 && box.height > 0 &&
+          box.left >= slot.left && box.top >= slot.top && box.right <= slot.right && box.bottom <= slot.bottom
+      })).toBe(true)
       expect(await screen.evaluate((canvas: HTMLCanvasElement) => {
         const pixels = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data
         return new Set(pixels.filter((_, i) => i % 4 === 0)).size
       })).toBe(2)
     }
+    if (board === 'Sofle') await page.getByRole('button', { name: 'Play preview' }).click()
+    await expect(page.getByRole('button', { name: 'Pause preview' })).toBeVisible()
+    const playingPixels = await boardPixels()
+    await expect.poll(boardPixels).not.toEqual(playingPixels)
     await page.getByRole('button', { name: 'Return to themes' }).click()
     await panel.getByRole('button', { name: 'Cancel' }).click()
     await expect(screens.first()).toHaveAttribute('data-preset', 'keebart_horizon')
+    expect(await boardPixels()).toEqual(initialPixels)
   })
 }
 
@@ -436,7 +453,10 @@ async function openPairedGithub(page: Page, driver = 'sharp_mip') {
       return applyDisplayConfigPatch(catalog, previous, displayConfig)
     }, initialConf)
     return route.fulfill({ json: {
-      info: { x_displays: { default: slots }, layouts: { default: { layout: [{ x: 0, y: 0, row: 0, col: 0 }] } } },
+      info: {
+        layouts: { default: { layout: [{ x: 0, y: 0, row: 0, col: 0 }] } },
+        ...(oled ? { x_displays: { default: slots } } : {})
+      },
       keymap: { keyboard: 'test', layer_names: ['base'], layers: [[{ value: '&kp', params: [{ value: 'A', params: [] }] }]] },
       headSha: HEAD_SHA, keymapPath, ownershipMode: 'scoped', jsonChoiceRequired: false,
       displayConfig: {

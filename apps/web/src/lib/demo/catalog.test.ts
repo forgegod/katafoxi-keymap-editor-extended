@@ -75,6 +75,23 @@ describe('demo catalog', () => {
     ])
   })
 
+  it('rejects unknown demos and layouts without companion keymaps', async () => {
+    await expect(loadDemoFiles('missing')).rejects.toThrow('Demo files missing for: missing')
+    await expect(loadDemoFiles('corne_choc_pro', 'unknown')).rejects.toThrow(
+      'No demo keymap for corne_choc_pro layout unknown'
+    )
+    await expect(loadDemoFiles('sofle_choc_pro', 'five_col_layout')).rejects.toThrow(
+      'No demo keymap for sofle_choc_pro layout five_col_layout'
+    )
+  })
+
+  it('loads Lark only with its default layout', async () => {
+    expect(await loadDemoFiles('lark', 'LAYOUT')).toEqual(await loadDemoFiles('lark'))
+    await expect(loadDemoFiles('lark', 'five_col_layout')).rejects.toThrow(
+      'No demo keymap for lark layout five_col_layout'
+    )
+  })
+
   it('loads each demo with matching layout and keymap sizes', async () => {
     for (const entry of DEMO_CATALOG) {
       const bundle = await loadDemo(entry.id)

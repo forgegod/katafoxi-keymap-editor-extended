@@ -101,6 +101,7 @@
   const BLANK: KeyBindingNode = { value: '&none', params: [] }
 
   const effectiveHidden = $derived.by((): ReadonlySet<number> | undefined => {
+    // The parent pre-hides firmware positions only. Wired slots are resolved here.
     if ((!hideReplaced && !wired) || !displaySlots?.length) return hidden
     const merged = new Set<number>(hidden ?? [])
     for (const slot of displaySlots) {
@@ -215,7 +216,7 @@
         style={`position: absolute; top: ${slotStyle.top}; left: ${slotStyle.left}; width: ${slotStyle.width}; height: ${slotStyle.height};`}
       >
         {#if oledTheme}
-          {@render oledScreen(oledTheme.id, slot.role === 'central' ? 'left' : 'right', true)}
+          {@render oledScreen(oledTheme.id, slot.role === 'central' ? 'left' : 'right', $livePair ? 'preview' : 'idle')}
         {:else if paired}
           <PairedScreen
             presetId={paired.pairedPresetId}

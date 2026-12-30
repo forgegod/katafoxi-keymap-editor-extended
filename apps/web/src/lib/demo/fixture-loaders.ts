@@ -18,7 +18,9 @@ export async function loadDemoFiles(id: string, layoutName?: string): Promise<{ 
       import('../../../../../packages/keymap-core/fixtures/lark/info.json'),
       import('../../../../../packages/keymap-core/fixtures/lark/lark.keymap?raw')
     ])
-    if (layoutName !== undefined) pickInfoLayout(info, { layoutName })
+    if (layoutName !== undefined && layoutName !== pickInfoLayout(info).layoutName) {
+      throw new Error(`No demo keymap for ${id} layout ${layoutName}`)
+    }
     return { info, keymapSource }
   }
 

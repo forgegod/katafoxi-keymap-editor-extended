@@ -5,14 +5,18 @@
   export { oledScreen }
 
   // Sample the bundled monochrome artwork onto the wired panel's pixel grid.
-  function paintOled(canvas: HTMLCanvasElement, { id, side }: { id: string; side: 'left' | 'right' }) {
+  function paintOled(canvas: HTMLCanvasElement, { id, side, live }: {
+    id: string
+    side: 'left' | 'right'
+    live: boolean
+  }) {
     const frames = getKeebartPresetPreviewFrames(id)
     const context = canvas.getContext('2d')
     if (!frames || !context) return
     const { width, height } = canvas
     const image = context.createImageData(width, height)
     let last = -1
-    const unsubscribe = pairedElapsed.subscribe(elapsed => {
+    const draw = (elapsed: number) => {
       const index = Math.floor(elapsed / frames.frameDurationMs) % frames[side].length
       if (last === index) return
       last = index
@@ -27,18 +31,21 @@
         }
       }
       context.putImageData(image, 0, 0)
-    })
-    return { destroy: unsubscribe }
+    }
+    // Idle boards never start the shared animation timer or inherit its last frame.
+    if (!live) return draw(0)
+    return { destroy: pairedElapsed.subscribe(draw) }
   }
 </script>
 
-{#snippet oledScreen(id: string, side: 'left' | 'right', compact = false)}
+{#snippet oledScreen(id: string, side: 'left' | 'right', mode: 'gallery' | 'idle' | 'preview' = 'gallery')}
+  {@const compact = mode !== 'gallery'}
   <span class="mip-preview" data-compact={compact}>
     <span class="mip-bezel" role="img" aria-hidden={!compact}
       aria-label={side === 'left' ? 'Left OLED preview' : 'Right OLED preview'}>
-      {#key id}
+      {#key `${id}-${mode}`}
         <canvas width="64" height="128" data-preset={id} data-side={side}
-          use:paintOled={{ id, side }} aria-hidden="true"></canvas>
+          use:paintOled={{ id, side, live: mode !== 'idle' }} aria-hidden="true"></canvas>
       {/key}
     </span>
     {#if !compact}<span>{side === 'left' ? 'Left' : 'Right'}</span>{/if}
@@ -134,7 +141,15 @@
     aspect-ratio: 1 / 2;
   }
 
+  .mip-preview[data-compact='true'] .mip-bezel {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+  }
+
   canvas {
+    display: block;
     width: 100%;
     height: 100%;
     object-fit: contain;
