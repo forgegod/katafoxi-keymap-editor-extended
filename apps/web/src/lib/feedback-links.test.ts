@@ -55,6 +55,13 @@ describe('GitHub feedback forms', () => {
 })
 
 describe('feedback privacy', () => {
+  it('omits the source line and hides the board when no source is loaded', () => {
+    const url = new URL(buildFeedbackIssueUrl('bug', { ...context, source: null }))
+    expect(url.searchParams.get('environment')).toBe(
+      'ZMKee: v2.2.0+123 · abc1234\nBoard: custom\nTheme: dark\nViewport: 360x640'
+    )
+  })
+
   it.each([
     ['clipboard', 'Clipboard'],
     ['usb', 'USB'],

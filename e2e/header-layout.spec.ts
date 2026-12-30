@@ -1,4 +1,12 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
+
+async function expectPointerTarget(control: Locator) {
+  await expect.poll(() => control.evaluate(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return width >= 24 && height >= 24 &&
+      el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+  }), { message: `${control} is at least 24×24 and receives pointer events at its center` }).toBe(true)
+}
 
 const viewports = [
   { width: 360, height: 640 },
@@ -118,13 +126,7 @@ for (const viewport of viewports) {
           return problems
         })).toEqual([])
 
-        for (const control of cornerControls) {
-          await expect.poll(() => control.evaluate(el => {
-            const { x, y, width, height } = el.getBoundingClientRect()
-            return width >= 24 && height >= 24 &&
-              el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
-          }), { message: `${control} is at least 24×24 and receives pointer events at its center` }).toBe(true)
-        }
+        for (const control of cornerControls) await expectPointerTarget(control)
 
         const { top, bottom, right, viewportWidth, introTop, introBottom, rootTop } = await corner.evaluate(el => {
           const rect = el.getBoundingClientRect()
@@ -176,9 +178,7 @@ for (const viewport of viewports) {
           await page.keyboard.press('Tab')
           await expect(link).toBeFocused()
           await expect(link).toBeInViewport({ ratio: 1 })
-          const box = await link.boundingBox()
-          expect(box!.width).toBeGreaterThanOrEqual(24)
-          expect(box!.height).toBeGreaterThanOrEqual(24)
+          await expectPointerTarget(link)
           const url = new URL((await link.getAttribute('href'))!)
           expect(url.origin + url.pathname).toBe('https://github.com/zmkee/katafoxi-keymap-editor-extended/issues/new')
           expect(url.href.length).toBeLessThanOrEqual(1800)

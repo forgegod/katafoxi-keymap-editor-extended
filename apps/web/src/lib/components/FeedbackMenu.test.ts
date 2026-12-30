@@ -55,7 +55,23 @@ describe('Feedback disclosure', () => {
     expect(hasEscapeOverlay()).toBe(false)
   })
 
-  it('dismisses only on an outside press', () => {
+  it('stays open between links and closes when focus tabs outside', () => {
+    const next = document.createElement('button')
+    target.append(next)
+    flushSync(() => trigger.click())
+    const [bug, feature] = panel.querySelectorAll('a')
+    const moveFocus = (from: HTMLElement, to: HTMLElement) => {
+      flushSync(() => from.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: to })))
+    }
+    moveFocus(bug, feature)
+    expect(panel.hidden).toBe(false)
+    moveFocus(feature, next)
+    expect(panel.hidden).toBe(true)
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(hasEscapeOverlay()).toBe(false)
+  })
+
+  it('dismisses on outside presses and ignores inside presses', () => {
     flushSync(() => trigger.click())
     flushSync(() => panel.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
     expect(panel.hidden).toBe(false)

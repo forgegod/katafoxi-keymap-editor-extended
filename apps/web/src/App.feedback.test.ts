@@ -1,5 +1,6 @@
 import { flushSync, mount, unmount } from 'svelte'
 import { expect, it, vi } from 'vitest'
+import { parseDtsKeymap, parseKeymap } from '@keymap-editor/keymap-core'
 import App from './App.svelte'
 import { defaultDemoId } from './lib/demo/catalog'
 import { editor } from './lib/editor.svelte.js'
@@ -35,6 +36,31 @@ it('offers feedback in the corner with the loaded demo, current theme and privat
     flushSync(() => trigger.click())
     expect(environment()).toContain('Source: GitHub\nBoard: custom\nTheme: light')
     expect(environment()).not.toMatch(/private|personal-branch/)
+    flushSync(() => trigger.click())
+
+    const entryName = 'personal.keymap'
+    const path = `/home/private-user/config/${entryName}`
+    const source = `/* ${path} */\n/ { keymap { compatible = "zmk,keymap"; base { bindings = <&kp A>; }; }; };`
+    await editor.selectKeyboard({
+      source: 'filesystem',
+      filesystem: {
+        documentId: `fs:1:${crypto.randomUUID()}`,
+        baseline: {
+          route: { kind: 'directory', entryName },
+          source,
+          bytes: Array.from(new TextEncoder().encode(source)),
+          keymap: parseKeymap(parseDtsKeymap(source, { keyboard: path, keymap: defaultDemoId() })),
+          layout: [{ x: 0, y: 0, row: 0, col: 0 }]
+        }
+      }
+    })
+    flushSync(() => trigger.click())
+    const links = corner.querySelectorAll<HTMLAnchorElement>('a[href*="/issues/new"]')
+    expect(links).toHaveLength(2)
+    for (const link of links) {
+      expect(new URL(link.href).searchParams.get('environment')).toContain('Source: Filesystem\nBoard: custom')
+      expect(decodeURIComponent(link.href)).not.toMatch(/private-user|personal\.keymap/)
+    }
   } finally {
     await unmount(view)
     init.mockRestore()
