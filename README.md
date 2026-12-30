@@ -1,141 +1,89 @@
-# <img alt="Keymap Editor Icon" height="24px" src="./apps/web/public/editor-icon.png" /> ZMK Keymap Editor Extended
+# <img alt="ZMKee logo" height="32" src="./apps/web/public/editor-icon.png" /> ZMK Keymap Editor Extended (ZMKee)
 
-**A browser editor for ZMK keymaps that also shows what the selected host OS layout will type.**
+**A browser editor for ZMK keymaps that shows both what your firmware sends and the national characters your operating system actually types.**
 
-## Use the live editor
+**[Open the live editor](https://zmkee.forgegod.workers.dev/)** · [Static GitHub Pages build](https://zmkee.github.io/katafoxi-keymap-editor-extended/) · [Technical Reference](docs/technical-reference.md)
 
-**[Open zmkee.forgegod.workers.dev](https://zmkee.forgegod.workers.dev/)**
+![Composed English and Russian legends on the Lark demo board](docs/screenshots/demo-lark.png)
 
-This is this fork's live, same-origin SPA and API deployment. It supports:
+## Why ZMKee?
 
-- **Demo** keyboards with no account;
-- **Clipboard** import and export of a `.keymap` with optional layout JSON;
-- **GitHub** loading and commits through the [zmkee GitHub App](https://github.com/apps/zmkee) after OAuth login and App installation on the target repository; and
-- capability-gated browser **Filesystem** access for one existing raw `.keymap`.
+ZMK decides which keycode or behavior a key sends, while your host OS layout decides which character appears on screen. ZMKee keeps both visible together so you can edit firmware bindings and multilingual legends side by side without mentally translating between them.
 
-The hosted service runs the Svelte editor and Hono API on Cloudflare. GitHub OAuth tokens remain on the server; the browser receives only an HttpOnly session cookie. The [health endpoint](https://zmkee.forgegod.workers.dev/health) is public, but repository loading and commits require sign-in and authorization.
+## Main features
 
-There is also a static [GitHub Pages testing build](https://forgegod.github.io/katafoxi-keymap-editor-extended/). It is useful for Demo, Clipboard, and supported browser Filesystem workflows, but it cannot provide GitHub login, repository commits, or the development-only Local adapter.
+### Composed firmware & OS legends
+- View up to two host languages on every keycap across four modifier levels (`tap`, `Shift`, `AltGr`, `Shift+AltGr`), alongside the underlying ZMK binding.
+- Click any key to open **KeyEditor** and switch between **Firmware (`.keymap`)** and **OS Characters**. Edit glyphs with the inline symbol catalog or copy levels between languages with **Adapt**.
+- Highlight layout mismatches with **Differences** marks and compare multiple language stacks.
+- Import existing Linux `.xkb`, Windows `.klc`, and macOS `.keylayout` files, and export customized OS layouts ready for installation.
 
-## What this editor is for
+![Unified KeyEditor showing OS Characters and inline symbol catalog](docs/screenshots/key-editor-os.png)
 
-ZMK tells the keyboard what keycodes or behaviors to send. The host OS layout determines the resulting characters. This editor keeps those two concerns visible together:
+### Visual ZMK editing
+- **Layers & conditional layers:** Add, rename, duplicate, reorder, and delete layers, toggle per-layer color washes, and define conditional layer rules.
+- **Visual Combos:** Author key chords directly on the keyboard with timeouts, prior-idle settings, layer filters, and an interactive chord dictionary.
+- **Matrix Scheme & Encoders:** Inspect full row/column matrix wiring with **Scheme** and edit per-layer rotary encoder `sensor-bindings` directly below the board.
+- **Behaviors & Macros:** Configure hold-taps, Homerow/Autoshift presets, `&rgblayer` presets, and visual macro/behavior definitions while preserving untouched DTS source.
 
-1. Edit the ZMK binding that the firmware sends.
-2. See composed keycap legends for the selected host-language layouts and modifier levels.
-3. Click a key to open **KeyEditor**. Switch from **Firmware** to **OS Characters**, select a level and choose a symbol in the inline picker.
-4. Export, copy, save, or commit the firmware through the chosen source boundary.
+![Visual Combos editor and chord dictionary](docs/screenshots/combos.png)
 
-For example, one keycap can show firmware output and composed English/Russian glyphs such as `qQ` and `йЙ`, rather than making a user mentally translate one from the other.
+![Matrix Scheme wiring view and rotary encoder sensor bindings](docs/screenshots/scheme-lily58.png)
 
-![Demo board with composed English and Russian legends](docs/screenshots/demo-lark.png)
+### Built-in Unicode picker (`&uc`)
+- Pick from a searchable grid of curated `urob/zmk-unicode` aliases or enter code points directly for Normal and Shift outputs.
+- Switch host Unicode input modes (`UC_SET_*`) and see automatic compatibility checks against your active English base layout.
 
-## Fork lineage and credits
+![Built-in Unicode picker with curated aliases](docs/screenshots/unicode-picker.png)
 
-This project respectfully builds on two open-source projects:
+### Sharp MiP display combinations
+- Preview reflective central status screens, peripheral artwork, and display add-ons directly in the browser.
+- Generate and copy ready-to-use Kconfig snippets or stage display settings for GitHub commits.
 
-- [nickcoutsos/keymap-editor](https://github.com/nickcoutsos/keymap-editor) — the original ZMK keymap editor and the source of the upstream project.
-- [katafoxi/keymap-editor-extended](https://github.com/katafoxi/keymap-editor-extended) — the intermediate extended fork that introduced the host-layout direction and its separate deployment at [zmk-keymap-editor.com](https://zmk-keymap-editor.com/).
+![Sharp MiP Display Combinations with live previews and Kconfig output](docs/screenshots/display-combinations.png)
 
-This repository, [forgegod/katafoxi-keymap-editor-extended](https://github.com/forgegod/katafoxi-keymap-editor-extended), diverged from that line and contains its own implementation, tests, deployment adapter, and documentation. The live implementation for this repository is **[zmkee.forgegod.workers.dev](https://zmkee.forgegod.workers.dev/)**. Upstream and intermediate deployments are separate services and do not necessarily contain this fork's changes.
+### Flexible sources & accessibility
+- **Start (Demo):** Explore bundled keyboards immediately (Corne, Corne Choc Pro BT, Sofle, Lily58, Glove80, Kyria, Lark, Sweep, Planck, PNCATEHO, and more) with an interactive tour.
+- **GitHub:** Sign in through the [zmkee GitHub App](https://github.com/apps/zmkee) to load your `zmk-config` and commit keymap, host-layout, and display updates directly.
+- **Clipboard & Browser Filesystem:** Paste `.keymap` text (with optional layout JSON) or open and save a local `.keymap` directly from supported browsers.
+- **USB Studio:** Connect a compatible unlocked ZMK Studio keyboard over Web Serial to inspect and adjust supported live settings.
+- **Light & Dark themes:** Built to WCAG 2.2 AA contrast and keyboard-navigation standards across desktop and mobile viewports.
 
-The code is MIT licensed. ZMK keycode data is derived from ZMK documentation, also MIT licensed.
+## Quick start (local)
 
-## What this fork adds and extends
-
-The list below describes implemented behavior in this checkout. It does not claim every feature of either upstream project, every ZMK behavior, or every operating-system layout format.
-
-### Host layouts and composed legends
-
-- Composed keycap faces with four modifier-level slots per displayed language and up to two languages on a keycap.
-- System and user host-layout profiles, persistent language selection, up to eight named, OS-tagged assemblies per keyboard, and language-stack/difference views.
-- **OS Characters** follows the keycode you choose in **Firmware**. Use **Adapt** to copy one level or all non-empty levels between languages.
-- **Apply** saves OS edits to a custom profile, creating a copy if you started from a system layout. Every key sending the same keycode shares the change. OS edits leave `.keymap` and ZMK undo history unchanged.
-- Import Linux xkb, Windows `.klc` and macOS `.keylayout` profiles. Download custom layouts from the Host lane for manual installation.
-- GitHub commits can co-commit a compatible, owned host-layout snapshot and generated host deliverables with the firmware. The server rejects invalid, unsupported, ambiguous, or unowned host output instead of publishing browser state it cannot prove.
-- Clear source boundaries: browser Filesystem saves never write host snapshots or installation files; browser-only host work stays browser-local until a compatible GitHub commit.
-
-### Firmware editing beyond a basic key grid
-
-- Staged key editor for ZMK bindings, keys, modifiers, layer references, mouse/device commands, output selection, and supported stock behaviors.
-- Source-preserving import/edit/export: known edits splice into existing DTS where proven safe, while external and opaque bindings/arguments are retained rather than silently normalized.
-- Layers: add, rename, delete, duplicate, reorder, keyboard-accessible move controls, drag/drop parity, and undo/redo-aware reference remapping where the source model proves it is safe.
-- Visual **combos**, including bindings, positions, timeouts, layer filters, slow release, prior idle time, and chord-oriented board/dictionary views.
-- Conditional-layer rules and per-layer encoder `sensor-bindings` with directional editing.
-- Hold-tap timing, Homerow/Autoshift presets, the fixed `&rgblayer` recipe, and compact firmware legends.
-- Bounded visual authoring for supported macros and custom behavior definitions on Demo and verified Clipboard sources, including source preview and confirmation before rewriting. Unsupported or unproven definitions remain read-only and source-preserved.
-- `&uc` Unicode picker with curated aliases and input-mode choices; existing aliases and opaque bindings survive round trips. Firmware module/configuration and host input setup remain the user's responsibility.
-- Recognition of current ZMK behaviors such as `&sys_reset` and `&studio_unlock`, while retaining legacy imported `&reset` without converting it.
-
-![Matrix Scheme view](docs/screenshots/scheme-lily58.png)
-
-### Safer source, draft, and persistence workflows
-
-| Source | What it does | Important boundary |
-| --- | --- | --- |
-| **Demo** | Loads bundled sample keyboards and supports in-browser exploration. | No firmware publication. |
-| **Clipboard** | Imports `.keymap` text, optionally with layout JSON; **Copy .keymap** writes the generated source to the system clipboard. | Manual transfer back to a firmware repository. |
-| **Filesystem** | Opens one existing raw `.keymap`, or discovers direct entries in a chosen folder. | Every Save requires fresh same-file picker proof and writes firmware only — no sidecars, layouts, host files, or multi-file save. |
-| **GitHub** | Loads an authorized `zmk-config`, lets the user choose an eligible keymap file, and commits against a pinned base SHA. | Stale heads reject the commit instead of overwriting newer remote work. |
-| **Local** | Development adapter for a configured sibling `zmk-config`. | Not the browser Filesystem source and not the product's long-term persistence path. |
-
-Additional workflow improvements:
-
-- Browser draft/cache recovery, native leave-page protection for unpublished firmware or protected GitHub recovery, and explicit discard/reconcile paths.
-- Exact GitHub repository/branch/keymap-file identity, remembered selections, explicit missing/ambiguous file states, and path-specific layout errors.
-- Optional offline layout discovery for Clipboard/GitHub: import a reviewed catalog, inspect provenance and a preview, then explicitly adopt session-only geometry or download validated JSON. The editor does not fetch arbitrary includes or guess hardware from a filename.
-- Editable rectangular fallback when a usable physical layout is absent; it reflects binding count, not real keyboard geometry.
-- Source-preserving firmware commits and guarded host-snapshot co-commit rules shared by the API and browser.
-
-![Clipboard with inferred rectangular geometry](docs/screenshots/clipboard-inferred.png)
-
-### Product and runtime work in this repository
-
-- Svelte 5 + Vite SPA, thin Hono API, and shared TypeScript domain package (`packages/keymap-core`) for parsing, serialization, layout composition, and host-format generation.
-- Cloudflare Worker/container adapter that hosts the same SPA/API deployment without relying on a local computer at runtime.
-- Demo catalog with Corne, Glove80, Kabarga, Kyria, Lark, Lily58, nice!60, Planck, PNCATEHO, Sofle, Sweep, and other fixture-backed layouts.
-- Light and dark themes, an editor tour, Scheme coordinates, keyboard/source status chrome, and explicit ZMK-versus-Host lanes.
-- Unit, component, API, Cloudflare, record-validation, and Playwright browser coverage for the implemented boundaries.
-
-## Deliberate limits
-
-- This is not a firmware compiler, flasher, general DTS/C-preprocessor editor, or OS-layout installer.
-- Macro and behavior authoring intentionally supports a bounded, validated subset. It does not turn opaque source, remote repositories, or arbitrary ZMK definitions into safe editable syntax.
-- Host-layout imports and exports cover [documented subsets](docs/TARGET_SYSTEM.md#macos-keylayout) of xkb, KLC and macOS XML. Stateful macOS dead keys are unsupported.
-- Physical geometry is accepted only from supplied metadata or an explicit reviewed catalog choice. A fallback rectangle is not a hardware claim.
-- Browser storage and recovery are not publication. Review generated firmware diffs and build/flash through your normal ZMK workflow.
-
-## Run locally
-
-Use Node 24.21.0 (pinned in `.nvmrc`) and pnpm 9.15.0.
+Use Node 24 (`>=22.19.0`, pinned in `.nvmrc`) and pnpm `9.15.0`:
 
 ```bash
 pnpm install
 pnpm dev
 ```
 
-The local SPA runs at `http://127.0.0.1:5173`; the API runs at `http://127.0.0.1:8080`.
+Open `http://127.0.0.1:5173`. See [running-locally.md](running-locally.md) for environment flags, GitHub App setup, and test commands.
 
-For environment setup, the development Local adapter, GitHub App configuration, and source-specific workflows, see [running-locally.md](running-locally.md). For managed deployment, see [Cloudflare Containers](docs/deploy-cloudflare.md); for a VPS deployment, see [VPS deployment](docs/deploy-vps.md).
+## Documentation
 
-## Development checks
-
-```bash
-pnpm test            # Workspace unit and component tests
-pnpm lint            # TypeScript and Svelte checks
-pnpm build           # keymap-core, SPA, and Hono API
-pnpm test:e2e        # Playwright browser smoke tests
-pnpm test:e2e:prod   # Production SPA/API smoke tests
-pnpm test:e2e:pages  # Static Pages workflow smoke tests
-```
-
-## Documentation map
-
-| Document | Purpose |
+| Document | Contents |
 | --- | --- |
-| [running-locally.md](running-locally.md) | Local setup, source workflows, and tests |
-| [docs/architecture.md](docs/architecture.md) | Current runtime, persistence, and security boundaries |
-| [docs/TARGET_SYSTEM.md](docs/TARGET_SYSTEM.md) | Product vision and editor contracts |
+| [docs/technical-reference.md](docs/technical-reference.md) | Source and persistence boundaries, host-snapshot co-commits, deliberate limits, stack overview, and verification commands |
+| [running-locally.md](running-locally.md) | Local development setup, `.env` configuration, and test suites |
+| [docs/architecture.md](docs/architecture.md) | Runtime boundaries, persistence model, and security guarantees |
+| [docs/TARGET_SYSTEM.md](docs/TARGET_SYSTEM.md) | Product specification and editor contracts |
+| [docs/unicode-picker.md](docs/unicode-picker.md) | `&uc` Unicode picker rules and English-layout compatibility checks |
+| [docs/display-ecosystems.md](docs/display-ecosystems.md) | Display capability registry, previews, and hardware profiles |
+| [docs/symbol-differences.md](docs/symbol-differences.md) | Host-layout difference visualization rules |
+| [docs/ui-design-language.md](docs/ui-design-language.md) | Design tokens, WCAG 2.2 AA standards, and visual gates |
 | [docs/adr/README.md](docs/adr/README.md) | Architecture decision records |
-| [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md) | Cloudflare deployment and operational constraints |
-| [AGENTS.md](AGENTS.md) | Repository ownership and contribution contracts |
+| [docs/deploy-cloudflare.md](docs/deploy-cloudflare.md) | Cloudflare Workers & Containers deployment guide |
+| [docs/deploy-vps.md](docs/deploy-vps.md) | Self-hosted VPS deployment guide |
+| [AGENTS.md](AGENTS.md) | Repository ownership and contributor contracts |
+
+## Fork lineage & license
+
+This project builds on two open-source ZMK editors:
+
+- [nickcoutsos/keymap-editor](https://github.com/nickcoutsos/keymap-editor) — the original ZMK keymap editor.
+- [katafoxi/keymap-editor-extended](https://github.com/katafoxi/keymap-editor-extended) — the extended fork that introduced host-layout legends and its separate deployment at [zmk-keymap-editor.com](https://zmk-keymap-editor.com/).
+
+This repository ([zmkee/katafoxi-keymap-editor-extended](https://github.com/zmkee/katafoxi-keymap-editor-extended)) is maintained under the [zmkee](https://github.com/zmkee) organization and deployed at **[zmkee.forgegod.workers.dev](https://zmkee.forgegod.workers.dev/)**.
+
+Licensed under the MIT License. ZMK keycode data is derived from ZMK documentation (MIT).
