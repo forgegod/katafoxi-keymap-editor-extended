@@ -11,6 +11,7 @@ import {
   getSharedDisplayKconfigSymbols,
   parseDisplayPanelOptions,
   planDisplayConfigPatch,
+  SHARP_MIP_BONGO_CAT_PRESET_ID,
   SHARP_MIP_BONGO_CAT_SYMBOL,
   type DisplayConfigPatch,
   type DisplayRuntimeCapabilities,
@@ -795,8 +796,10 @@ export function stageDisplayCombination(
     ...(stagedCentralStyle ? { centralStyle: stagedCentralStyle } : {})
   }
   const plan = planDisplayConfigPatch(catalog, previousLines.join('\n'), stagedDisplayPatch('', staged))
-  // Core also clears a stale Bongo Cat setting when the selected style requires it.
   if (plan.patch.bongoCat !== undefined) options.bongoCat = plan.patch.bongoCat
+  if (plan.patch.bongoCat === false && staged.centralPresetId === SHARP_MIP_BONGO_CAT_PRESET_ID) {
+    staged.centralPresetId = null
+  }
   if (plan.patch.rgbControlOverlay !== undefined) options.rgbControlOverlay = plan.patch.rgbControlOverlay
   if (plan.patch.rgbControlOverlayTimeoutMs !== undefined) {
     options.rgbControlOverlayTimeoutMs = plan.patch.rgbControlOverlayTimeoutMs

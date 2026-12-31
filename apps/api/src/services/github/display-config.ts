@@ -921,7 +921,9 @@ export function applyKconfigDisplayPatch(
   const catalog = {
     ...bundled,
     capability: {
-      ...bundled.capability, runtimeCycleSubsets: false, runtimeCycleOrder: false, ...runtimeCapabilities
+      ...bundled.capability,
+      runtimeCycleSubsets: runtimeCapabilities.runtimeCycleSubsets === true,
+      runtimeCycleOrder: runtimeCapabilities.runtimeCycleOrder === true
     }
   }
   if ('confPath' in updates || updates.pairedPresetId !== undefined) {

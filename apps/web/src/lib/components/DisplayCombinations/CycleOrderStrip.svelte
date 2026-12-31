@@ -16,6 +16,7 @@
     onMove(id, delta)
     await tick()
     const index = ids.indexOf(id)
+    if (index < 0) return
     announcement = random ? `Moved ${nameOf(id)} ${delta < 0 ? 'earlier' : 'later'}.`
       : `${nameOf(id)} moved to position ${index + 1} of ${ids.length}.`
     const buttons = list.children[index]?.querySelectorAll('button')

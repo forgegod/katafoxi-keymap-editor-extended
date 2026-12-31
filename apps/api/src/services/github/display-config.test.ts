@@ -925,6 +925,19 @@ describe('runtime display patch schema', () => {
     expect(applyKconfigDisplayPatch('', { ...patch, durationMs: undefined }).content).not.toMatch(/_INCLUDE_|_ORDER/)
   })
 
+  it('copies only the two runtime flags from the capability input', () => {
+    const apply = vi.spyOn(core, 'applyDisplayConfigPatch')
+    try {
+      const capabilities = { runtimeCycleSubsets: true, runtimeCycleOrder: true, driver: 'unexpected', supported: true }
+      applyKconfigDisplayPatch('', patch, [], capabilities)
+      expect(apply.mock.calls[0][0].capability).toEqual({
+        ...core.getSharpMipDisplayCatalog().capability, runtimeCycleSubsets: true, runtimeCycleOrder: true
+      })
+    } finally {
+      apply.mockRestore()
+    }
+  })
+
   it.each([
     { centralRuntimeSwitch: 'yes' },
     { runtimeArtPersist: 1 },

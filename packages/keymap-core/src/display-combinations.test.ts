@@ -1516,6 +1516,62 @@ describe('Sharp MiP runtime cycles', () => {
     ])
   })
 
+  it('keeps included styles and artwork enabled when a board or companion already sets them to y', () => {
+    const compact = 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_COMPACT'
+    const balloon = 'CONFIG_SHARP_MIP_RUNTIME_ART_INCLUDE_BALLOON'
+    const board = `${compact}=y\n${balloon}=y`
+    const patch = {
+      confPath, centralStyleId: 'strata', centralRuntimeSwitch: true,
+      centralRuntimeCycleIds: ['strata', 'compact'], presetId: 'static_mountain', runtimeArtSwitch: true,
+      runtimeArtCycleIds: ['static_mountain', 'static_balloon']
+    }
+    const source = `${compact}=y # keep central\n${balloon}=y # keep artwork\n`
+    const content = applyDisplayConfigPatch(catalog, source, patch, [board])
+    expect(content.startsWith(source)).toBe(true)
+    const inherited = applyDisplayConfigPatch(catalog, '', patch, [board])
+    expect(inherited).not.toContain(compact)
+    expect(inherited).not.toContain(balloon)
+    const restored = applyDisplayConfigPatch(catalog, `# ${compact} is not set\n${balloon}=n\n`, patch, [board])
+    expect(restored).toContain(`${compact}=y`)
+    expect(restored).toContain(`${balloon}=y`)
+    const effective = [board, inherited].join('\n')
+    expect(readDisplayRuntimeCycle(catalog, 'central', effective, 'strata').ids).toEqual(['strata', 'compact'])
+    expect(readDisplayRuntimeCycle(catalog, 'peripheral', effective, 'static_mountain').ids)
+      .toEqual(['static_mountain', 'static_balloon'])
+  })
+
+  it('omits modern artwork subset assignments on a legacy firmware when switching to a matched set', () => {
+    const legacy = { ...catalog, capability: { ...catalog.capability, runtimeCycleSubsets: false } }
+    const board = [
+      'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_DEFAULT=y',
+      'CONFIG_SHARP_MIP_RUNTIME_ART_INCLUDE_BALLOON=y',
+      'CONFIG_SHARP_MIP_RUNTIME_ART_INCLUDE_MOUNTAIN=y',
+      'CONFIG_SHARP_MIP_RUNTIME_ART_ANIM=y'
+    ].join('\n')
+    const content = applyDisplayConfigPatch(legacy, '', { confPath, pairedPresetId: 'famyliar' }, [board])
+    expect(content).not.toContain('_INCLUDE_')
+    expect(content).toContain('CONFIG_SHARP_MIP_RUNTIME_ART_ANIM=n')
+  })
+
+  it('clears inherited and requested Bongo Cat when the active cycle excludes Keebart Mod', () => {
+    const cat = 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT'
+    const patch = {
+      confPath, centralRuntimeSwitch: true, centralRuntimeCycleIds: ['strata', 'compact'], centralStyleId: 'strata'
+    }
+    for (const input of [patch, { ...patch, bongoCat: true }, { ...patch, presetId: 'central_bongo_cat' }]) {
+      const updated = applyDisplayConfigPatch(catalog, `${cat}=y\n`, input, [`${cat}=y`])
+      expect(updated).toContain(`${cat}=n`)
+      expect(updated).not.toContain(`${cat}=y`)
+    }
+    const existing = [
+      'CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=y',
+      'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y',
+      'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_DEFAULT=n',
+      `${cat}=y`
+    ].join('\n')
+    expect(applyDisplayConfigPatch(catalog, existing, { confPath, presetId: 'static_balloon' })).toContain(`${cat}=n`)
+  })
+
   it('clears both independent cycles for Matched sets and leaves old forks on the fixed cycle', () => {
     const patch = {
       confPath, centralStyleId: 'compact', centralRuntimeSwitch: true,

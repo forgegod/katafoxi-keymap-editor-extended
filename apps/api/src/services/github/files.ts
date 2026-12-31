@@ -680,7 +680,10 @@ export async function commitChanges(
           slot.orientation !== catalog.capability.orientation || !catalog.capability.rotation_supported.includes(slot.rotation_deg)))) {
       throw new RepositorySelectionError('Display configuration does not match the declared slots')
     }
-    const result = applyKconfigDisplayPatch(confText, patch, await readBoardDefconfigs(), displayConfig)
+    const { runtimeCycleSubsets, runtimeCycleOrder } = displayConfig
+    const result = applyKconfigDisplayPatch(confText, patch, await readBoardDefconfigs(), {
+      runtimeCycleSubsets, runtimeCycleOrder
+    })
     if (result.changed) {
       const { mode } = inventory.entries.get(displayConfig.confPath)!
       tree.push({ path: displayConfig.confPath, mode, type: 'blob', content: result.content })

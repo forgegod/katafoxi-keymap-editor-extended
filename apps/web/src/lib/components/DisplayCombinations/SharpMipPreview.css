@@ -3,14 +3,16 @@
   --mip-bg: #eef2e9;
   --mip-fg: #18201b;
   --mip-grid: rgba(24, 32, 27, 0.08);
-  --mip-bezel: #22262c;
-  --mip-bezel-edge: #3a404a;
-
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+:is(.mip-preview, .addon-strip) {
+  --mip-bezel: #22262c;
+  --mip-bezel-edge: #3a404a;
 }
 
 .mip-preview[data-inverted='true'] {

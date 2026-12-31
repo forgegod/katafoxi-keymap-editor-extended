@@ -867,3 +867,130 @@ test('KeyEditor offers display switch bindings on declared Sharp MiP layouts', a
   await expect(panel.locator('.showroom-warning')).toContainText('&sharp_mip_central_style_next')
   await expect(panel).not.toContainText('#include <behaviors/')
 })
+
+test('Moving across slot one on either shelf preserves membership, focus and staged order', async ({ page }) => {
+  const { panel, github, stage } = await openPairedGithub(page, 'sharp_mip', true, [
+    'CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT=y',
+    'CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON=y'
+  ].join('\n'))
+  await panel.getByLabel('Cycle Left screens by key').check()
+  await panel.getByLabel('Cycle Right artwork by key').check()
+  const diff = panel.locator('.display-diff-pre')
+
+  for (const shelf of [
+    { id: 'left', name: 'Left screen', start: 'Compact', second: 'WPM Gauge', count: 6,
+      include: 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_COMPACT',
+      order: 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_ORDER="wpm_gauge,compact,battery_minimal,bold_type,default,strata"' },
+    { id: 'right', name: 'Right artwork', start: 'Balloon', second: 'Mountain', count: 3,
+      include: 'CONFIG_SHARP_MIP_RUNTIME_ART_INCLUDE_BALLOON',
+      order: 'CONFIG_SHARP_MIP_RUNTIME_ART_ORDER="mountain,balloon,urchin_loop"' }
+  ]) {
+    await jump(panel, shelf.name)
+    const strip = panel.locator('#shelf-' + shelf.id).getByRole('group', { name: shelf.name + ' press order' })
+    const later = strip.getByRole('button', { name: `Move ${shelf.start} later in ${shelf.name} cycle` })
+    const earlier = strip.getByRole('button', { name: `Move ${shelf.start} earlier in ${shelf.name} cycle` })
+    const items = strip.getByRole('listitem')
+    await expect(items.first()).toContainText('1. ' + shelf.start)
+
+    await later.press('Enter')
+    await expect(items).toHaveCount(shelf.count)
+    await expect(items.first()).toContainText('1. ' + shelf.second)
+    await expect(items.nth(1)).toContainText('2. ' + shelf.start)
+    await expect(later).toBeFocused()
+    await expect(strip.locator('[aria-live="polite"]')).toHaveText(`${shelf.start} moved to position 2 of ${shelf.count}.`)
+    await expect(diff).not.toContainText(shelf.include + '=n')
+    await expect(diff).toContainText('+ ' + shelf.order)
+    await stage.click()
+
+    await earlier.press('Enter')
+    await expect(items).toHaveCount(shelf.count)
+    await expect(items.first()).toContainText('1. ' + shelf.start)
+    await expect(later).toBeFocused()
+    await expect(strip.locator('[aria-live="polite"]')).toHaveText(`${shelf.start} moved to position 1 of ${shelf.count}.`)
+    await expect(diff).not.toContainText(shelf.include + '=n')
+  }
+
+  await stage.click()
+  await panel.getByRole('button', { name: 'Done' }).click()
+  await page.getByRole('button', { name: 'Commit', exact: true }).click()
+  await expect.poll(() => github.commits.length).toBe(1)
+  expect((github.commits[0] as { displayConfig: unknown }).displayConfig).toMatchObject({
+    centralRuntimeCycleIds: ['compact', 'wpm_gauge', 'battery_minimal', 'bold_type', 'default', 'strata'],
+    runtimeArtCycleIds: ['static_balloon', 'static_mountain', 'anim_urchin_loop']
+  })
+})
+
+test('Startup badges follow persistence and the excluded Keebart Mod group clears Cat', async ({ page }) => {
+  const { panel } = await openPairedGithub(page, 'sharp_mip', true, [
+    'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT=y',
+    'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y',
+    'CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y'
+  ].join('\n'))
+  const tune = panel.locator('#tune-dock')
+  await tune.getByLabel('Cycle Left screens by key').check()
+  await tune.getByLabel('Cycle Right artwork by key').check()
+  for (const control of await tune.getByLabel('Remember after reboot').all()) await control.uncheck()
+  const left = panel.locator('#shelf-left')
+  const right = panel.locator('#shelf-right')
+  const group = left.getByRole('group', { name: 'Keebart Mod group' })
+  const cat = group.getByRole('button', { name: 'Bongo Cat', exact: true })
+  const chart = group.getByRole('button', { name: 'Keebart Mod', exact: true })
+  await expect(left.locator('.card-head .start-badge')).toHaveText('1st · Boot')
+  await expect(group.locator('.group-cycle .start-badge')).toHaveText('★ 1st · Boot')
+  await expect(right.locator('.card-head .start-badge')).toHaveText('1st · Boot')
+  await expect(right.locator('.cycle-toggle.start-badge')).toHaveText('★ 1st · Boot')
+  await expect(chart.locator('.mip-bezel')).toHaveCSS('opacity', '0.42')
+  await expect(cat.locator('.mip-bezel')).toHaveCSS('opacity', '1')
+
+  await left.getByRole('button', { name: 'Compact', exact: true }).click()
+  const membership = group.getByRole('checkbox', { name: 'Include Keebart Mod group in Left key cycle' })
+  await expect(membership).toBeChecked()
+  await right.getByRole('button', { name: 'Balloon', exact: true }).click()
+  await expect(right.getByRole('checkbox', { name: 'Include Mountain in Right key cycle' })).toBeChecked()
+  await membership.uncheck()
+  await expect(cat).toBeDisabled()
+  await expect(group.getByRole('button', { name: 'Cat', exact: true })).toBeDisabled()
+  await expect(panel.locator('.display-diff-pre')).toContainText('+ CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=n')
+  await membership.check()
+  await expect(cat).toBeEnabled()
+  await expect(cat.locator('.mip-bezel')).toHaveCSS('opacity', '0.42')
+  await expect(chart.locator('.mip-bezel')).toHaveCSS('opacity', '1')
+})
+
+test('Enabling Right cycling keeps a typed or staged Urchin duration', async ({ page }) => {
+  const { panel, stage, launcher } = await openPairedGithub(page, 'sharp_mip', true)
+  await panel.getByRole('button', { name: 'Urchin Loop', exact: true }).click()
+  const duration = panel.getByLabel('Total duration (ms)')
+  const cycle = panel.getByLabel('Cycle Right artwork by key')
+  await duration.fill('4800')
+  await cycle.check()
+  await expect(duration).toHaveValue('4800')
+  await expect(panel.locator('.display-diff-pre')).toContainText('CONFIG_SHARP_MIP_ART_DURATION_MS=4800')
+  await cycle.uncheck()
+  await stage.click()
+  await panel.getByRole('button', { name: 'Done' }).click()
+  await launcher.click()
+  await cycle.check()
+  await expect(duration).toHaveValue('4800')
+})
+
+test('Tune frames the strip canvases and shows its shadow only when the dock can scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  const { panel } = await openShowroom(page)
+  const tune = panel.locator('#tune-dock')
+  const strips = tune.locator('.strip-card .addon-strip')
+  const bezel = tune.locator('.rgb-feature-card .mip-bezel')
+  const surface = await bezel.evaluate(el => getComputedStyle(el).backgroundColor)
+  const edge = await bezel.evaluate(el => getComputedStyle(el).borderTopColor)
+  await expect(strips).toHaveCount(3)
+  for (const strip of await strips.all()) {
+    await expect(strip).toHaveCSS('background-color', surface)
+    await expect(strip).toHaveCSS('border-top-color', edge)
+    await expect(strip).toHaveCSS('border-top-width', '1px')
+  }
+  expect(await tune.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  await expect(tune).not.toHaveCSS('box-shadow', 'none')
+  await panel.getByRole('button', { name: 'Famyliar', exact: true }).click()
+  expect(await tune.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+  await expect(tune).toHaveCSS('box-shadow', 'none')
+})

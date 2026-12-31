@@ -185,7 +185,7 @@
   let centralStyleSelection = $state(DEFAULT_CENTRAL_STYLE_SELECTION)
   let centralPresetId = $state<string | null>(null)
   let peripheralPresetId = $state<string | null>(null)
-  let durationMsText = $state(String(DEFAULT_DISPLAY_DURATION_MS))
+  let durationMsText = $state('')
   const centralStyle = $derived(declared?.roles?.length && !declared.roles.includes('central')
     ? undefined : resolveCentralStyle(catalog, centralStyleSelection))
   const selectedCentral = $derived(available.find(p => p.id === centralPresetId))
@@ -234,6 +234,10 @@
     subsets ? left : { ticks: allStyles, order: customOrder ? left.order : allStyles },
     leftStart ? [leftStart] : []
   ))
+  const catExcluded = $derived(leftCycle && !leftOrder.includes('default'))
+  $effect(() => {
+    if (catExcluded && centralPresetId === SHARP_MIP_BONGO_CAT_PRESET_ID) centralPresetId = null
+  })
   const rightOrder = $derived(effectiveDisplayCycle(
     subsets ? right : { ticks: allArtwork.filter(id => id !== URCHIN || rightAnim),
       order: customOrder ? right.order : allArtwork },
@@ -510,9 +514,8 @@
     rightTouched = stagedRuntime?.runtimeArtSwitch !== undefined
     const leftIds = stagedRuntime?.centralRuntimeCycleIds ?? leftSeed.ids
     const rightIds = stagedRuntime?.runtimeArtCycleIds ?? rightSeed.ids
-    left = { ticks: leftIds.filter(id => id !== seeded.styleId), order: [...new Set([...leftIds, ...allStyles])] }
-    right = { ticks: rightIds.filter(id => id !== defaultPeripheral || defaultPeripheral === RANDOM_ART),
-      order: [...new Set([...rightIds, ...allArtwork])] }
+    left = { ticks: leftIds, order: [...new Set([...leftIds, ...allStyles])] }
+    right = { ticks: rightIds, order: [...new Set([...rightIds, ...allArtwork])] }
     centralPresetId = defaultCentral === SHARP_MIP_BONGO_CAT_PRESET_ID && seeded.styleId !== 'default' && !leftCycle
       ? null : defaultCentral
     peripheralPresetId = defaultPeripheral
@@ -521,11 +524,12 @@
     bootSeed = 0
     const presetWithDuration =
       available.find(p => p.id === defaultPeripheral && p.defaultDurationMs !== undefined) ??
-      available.find(p => p.id === defaultCentral && p.defaultDurationMs !== undefined)
+      available.find(p => p.id === defaultCentral && p.defaultDurationMs !== undefined) ??
+      (rightCycle && rightIds.includes(URCHIN) ? artwork.find(p => p.id === URCHIN) : undefined)
     durationMsText = String(
       seededKconfigState.durationVal ??
         presetWithDuration?.defaultDurationMs ??
-        (staged ? '' : DEFAULT_DISPLAY_DURATION_MS)
+        (!staged && presetSupportsDuration(artwork.find(p => p.id === defaultPeripheral)) ? DEFAULT_DISPLAY_DURATION_MS : '')
     )
   }
 
@@ -604,7 +608,9 @@
         if (rightAnim !== false && !right.ticks.includes(URCHIN)) right.ticks = [...right.ticks, URCHIN]
         rightAnim ??= true
         maintainMinimum(right, rightStarts, [])
-        if (rightOrder.includes(URCHIN) && !baseKconfigState.durationVal) durationMsText = '9600'
+        if (rightOrder.includes(URCHIN) && !durationMsText.trim()) {
+          durationMsText = String(artwork.find(p => p.id === URCHIN)?.defaultDurationMs ?? DEFAULT_DISPLAY_DURATION_MS)
+        }
       }
     }
   }
@@ -630,13 +636,24 @@
     let index = 0
     cycle.order = cycle.order.map(entry => active.has(entry) ? next[index++] : entry)
     if (side === 'left') {
-      if (next[0] !== leftStart) chooseCentralStyle(next[0], next[0] === 'default' && Boolean(centralPresetId))
+      if (next[0] !== leftStart) {
+        keepDisplacedStart(cycle, previous[0])
+        chooseCentralStyle(next[0], next[0] === 'default' && Boolean(centralPresetId))
+      }
       shownLeft = undefined
     } else {
       const start = artwork.find(preset => preset.id === next[0])
-      if (peripheralPresetId !== RANDOM_ART && start && start.id !== peripheralPresetId) selectPreset(start)
+      if (peripheralPresetId !== RANDOM_ART && start && start.id !== peripheralPresetId) {
+        keepDisplacedStart(cycle, previous[0])
+        selectPreset(start)
+      }
       shownRight = undefined
     }
+  }
+
+  function keepDisplacedStart(cycle: DisplayCycleSelection, previous: string) {
+    // A card can temporarily preview a new Start. Moving it in the strip makes it a cycle member.
+    if (!cycle.ticks.includes(previous)) cycle.ticks = [...cycle.ticks, previous]
   }
 
   function openDialog() {
@@ -668,7 +685,7 @@
   }
 
   function chooseCentralStyle(styleId: string, bongo = false) {
-    if (!catalog) return
+    if (!catalog || bongo && catExcluded) return
     const previous = leftStart
     selectCombination()
     const next = selectCentralStyle(catalog, centralStyleSelection, styleId)
@@ -813,6 +830,7 @@
                 leftCycle={leftCycle && !pairedMode} rightCycle={rightCycle && !pairedMode} {leftPersist} {rightPersist}
                 {subsets} {customOrder} {leftOrder} {rightOrder} {configFor} onLeft={chooseCentralStyle} onRight={selectPreset}
                 onPair={selectCombination} onVariant={bongo => {
+                  if (bongo && catExcluded) return
                   centralPresetId = bongo ? SHARP_MIP_BONGO_CAT_PRESET_ID : null
                   shownLeft = undefined
                 }}

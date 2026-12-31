@@ -435,11 +435,11 @@
 .tune-dock {
   display: grid;
   align-content: start;
-  gap: 5px;
   scroll-padding: 7px;
   overscroll-behavior: contain;
-  box-shadow: inset 0 -7px 8px -9px var(--text-muted);
 }
+.tune-dock.has-overflow { box-shadow: inset 0 -7px 8px -9px var(--text-muted); }
+.tune-content { display: grid; gap: 5px; min-width: 0; }
 .tune-heading, .shelf-head, .group-head, .runtime-head, .group-cycle { justify-content: space-between; }
 .display-combinations-panel .tune-card {
   position: relative;

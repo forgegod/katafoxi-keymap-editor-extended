@@ -27,11 +27,27 @@ import {
   selectCentralStyle,
   setCentralOption,
   stageDisplayCombination,
+  stagedDisplayPatch,
   toggleCentralAddon,
   type DeclaredDisplayState,
   type DisplayCatalog,
   type DisplaySlot
 } from './display-combinations'
+
+it('serializes the cleared Bongo Cat variant when the staged cycle excludes Keebart Mod', () => {
+  const catalog = getSharpMipDisplayCatalog()
+  const staged = stageDisplayCombination(catalog, {
+    centralStyle: selectCentralStyle(catalog, DEFAULT_CENTRAL_STYLE_SELECTION, 'compact'),
+    centralPresetId: 'central_bongo_cat',
+    centralRuntimeSwitch: true,
+    centralRuntimeCycleIds: ['compact', 'strata']
+  })
+  expect(staged.centralPresetId).toBeNull()
+  expect(stagedDisplayPatch('config/device.conf', staged)).toEqual({
+    confPath: 'config/device.conf', bongoCat: false, centralStyleId: 'compact',
+    centralRuntimeSwitch: true, centralRuntimeCycleIds: ['compact', 'strata']
+  })
+})
 
 describe('central status settings', () => {
   const initial = DEFAULT_CENTRAL_STYLE_SELECTION

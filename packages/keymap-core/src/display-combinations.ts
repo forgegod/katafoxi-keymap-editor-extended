@@ -1911,7 +1911,10 @@ function planRuntimeCycle(
     ? entries.some(entry => entry.id !== URCHIN && !ids.includes(entry.id)) : !ids.includes(start))) {
     throw new Error('The key cycle must include its startup screens.')
   }
-  const assignFlag = (symbol: string, value: boolean) => lines.push(symbol + (value ? '=y' : '=n'))
+  const assignFlag = (symbol: string, value: boolean) => {
+    managed.add(symbol)
+    lines.push(symbol + (value ? '=y' : '=n'))
+  }
   if (requested !== undefined) assignFlag(symbols.enabled, enabled)
   if (enabled && (persist !== undefined || (requested && !inherited.enabled))) {
     assignFlag(symbols.persist, persist ?? inherited.persist ?? true)
@@ -1929,13 +1932,18 @@ function planRuntimeCycle(
     if (!enabled) managed.add(ART_ANIM)
   }
   if (subsets && (ids !== undefined || !enabled)) {
+    const effectiveFlags = readBoolKconfigSymbols(conf)
+    const boardFlags = boardDefaults.map(readBoolKconfigSymbols)
     for (const entry of entries) {
       const symbol = entry.runtimeIncludeSymbol!
       if (symbol === ART_ANIM) continue
-      managed.add(symbol)
-      if (!enabled || !ids) continue
-      if (!ids.includes(entry.id)) assignFlag(symbol, false)
-      else if (boardDefaults.some(board => readBoolKconfigSymbols(board).get(symbol) === false)) assignFlag(symbol, true)
+      if (!enabled || !ids) {
+        managed.add(symbol)
+      } else if (!ids.includes(entry.id)) {
+        assignFlag(symbol, false)
+      } else if (effectiveFlags.get(symbol) === false || boardFlags.some(values => values.get(symbol) === false)) {
+        assignFlag(symbol, true)
+      }
     }
   }
   if (customOrder && (ids !== undefined || !enabled)) {
@@ -2003,13 +2011,22 @@ export function planDisplayConfigPatch(
     if (pairedActive) lines.push(PAIRED_ENABLE_SYMBOL + '=n')
     else managed.delete(PAIRED_ENABLE_SYMBOL)
     const roles = new Set<DisplayRole>()
+    const style = catalog.centralStyles?.find(entry => entry.id === patch.centralStyleId)
+    const startStyle = style ?? catalog.centralStyles?.find(entry =>
+      effective.some(values => values.get(entry.kconfigSymbol)))
+    const leftCycle = planRuntimeCycle(catalog, 'central', patch, effectiveConf, boardDefaults,
+      startStyle?.id ?? (patch.centralRuntimeCycleIds === undefined ? 'default' : undefined), managed, lines)
+    const catWasEnabled = effective.some(values => values.get(SHARP_MIP_BONGO_CAT_SYMBOL))
+    if (leftCycle.enabled && !leftCycle.ids.includes('default')) {
+      const catSelected = patch.bongoCat || [patch.presetId, patch.centralPresetId].includes(SHARP_MIP_BONGO_CAT_PRESET_ID)
+      if (catWasEnabled || catSelected) patch.bongoCat = false
+      if (patch.presetId === SHARP_MIP_BONGO_CAT_PRESET_ID) delete patch.presetId
+      if (patch.centralPresetId === SHARP_MIP_BONGO_CAT_PRESET_ID) delete patch.centralPresetId
+    }
     const ids = [patch.presetId, patch.centralPresetId]
     if (patch.bongoCat && !ids.includes(SHARP_MIP_BONGO_CAT_PRESET_ID)) ids.push(SHARP_MIP_BONGO_CAT_PRESET_ID)
-    const style = catalog.centralStyles?.find(entry => entry.id === patch.centralStyleId)
     const selectedPreset = catalog.presets.find(entry => entry.id === patch.presetId)
     const artwork = selectedPreset?.role === 'peripheral' ? selectedPreset : undefined
-    const leftCycle = planRuntimeCycle(catalog, 'central', patch, effectiveConf, boardDefaults,
-      style?.id, managed, lines)
     const rightCycle = planRuntimeCycle(catalog, 'peripheral', patch, effectiveConf, boardDefaults,
       artwork?.id, managed, lines)
     const runtimeDuration = rightCycle.artAnim && (!selectedPreset || !presetAcceptsDuration(selectedPreset))
@@ -2074,17 +2091,18 @@ export function planDisplayConfigPatch(
       values.get(SHARP_MIP_BONGO_CAT_SYMBOL) && !(patch.centralRuntimeSwitch ?? values.get(SHARP_MIP_CENTRAL_RUNTIME_SWITCH)) &&
       (style ? style.id !== 'default' : catalog.centralStyles?.some(entry =>
         entry.id !== 'default' && values.get(entry.kconfigSymbol))))
-
     if (staleCat) patch.bongoCat = false
     if (patch.bongoCat === false) lines.push(SHARP_MIP_BONGO_CAT_SYMBOL + '=n')
     lines.push(...emitRgbOverlay(catalog, patch))
   }
   // Commenting a positive assignment alone can expose a board default.
   const assigned = new Set(lines.map(line => line.slice(0, line.indexOf('='))))
+  const subsetSymbols = new Set([...(catalog.centralStyles ?? []), ...catalog.presets]
+    .map(entry => entry.runtimeIncludeSymbol).filter(symbol => symbol !== undefined && symbol !== ART_ANIM))
   for (const board of boardDefaults) {
     for (const [symbol, enabled] of readBoolKconfigSymbols(board)) {
       if (!enabled || !managed.has(symbol) || assigned.has(symbol)) continue
-      if (symbol.includes('_RUNTIME_INCLUDE_') && !catalog.capability.runtimeCycleSubsets) continue
+      if (subsetSymbols.has(symbol) && !catalog.capability.runtimeCycleSubsets) continue
       if (!patch.pairedPresetId && symbol.startsWith(PAIRED_SELECTOR_PREFIX)) continue
       lines.push(symbol + '=n')
     }

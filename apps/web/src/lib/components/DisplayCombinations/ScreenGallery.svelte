@@ -45,6 +45,7 @@
   const visibleStyles = $derived([...styleOrder.flatMap(id => styles.filter(style => style.id === id)),
     ...styles.filter(style => !styleOrder.includes(style.id))])
   const randomRight = $derived(rightId === RANDOM_ART)
+  const catUnavailable = $derived(leftCycle && !leftOrder.includes('default'))
   const leftName = (id: string) => id === 'default' && catVariant ? 'Bongo Cat' : styles.find(s => s.id === id)?.label ?? id
   const rightName = (id: string) => artwork.find(p => p.id === id)?.label.split(' (')[0] ?? id
   const isRandomMember = (id: string) => randomRight && (id === BALLOON || id === MOUNTAIN)
@@ -55,7 +56,9 @@
   {@const name = bongo ? 'Bongo Cat' : style.label}
   {@const frame = hasCustomSimulatorStyle(id) ? screenThumbnail({ ...configFor(id), bongoCat: bongo }, layers).left : undefined}
   <ScreenChoice {name} description={screenDescriptions[bongo ? SHARP_MIP_BONGO_CAT_PRESET_ID : id] ?? 'Preview unavailable'}
-    side="left" frames={[frame]} {inverted} cycling={leftCycle} grouped={id === 'default'}
+    side="left" frames={[frame]} {inverted} cycling={leftCycle} grouped={id === 'default'} persist={leftPersist}
+    inactiveVariant={id === 'default' && !pairId && (leftId === id || leftCycle) && catVariant !== bongo}
+    disabled={bongo && catUnavailable}
     selected={!pairId && leftId === id && (id !== 'default' || catVariant === bongo)}
     checked={leftOrder.includes(id)} step={id === 'default' && catVariant !== bongo ? undefined : leftOrder.indexOf(id) + 1}
     cycleLabel={'Include ' + name + ' in Left key cycle'}
@@ -70,7 +73,7 @@
   {@const frames = (random ? [BALLOON, MOUNTAIN] : [id])
     .map(peripheralPreset => screenDescriptions[peripheralPreset] ? screenThumbnail({ peripheralPreset }, layers).right : undefined)}
   <ScreenChoice {name} description={screenDescriptions[id] ?? 'Preview unavailable'} side="right" {frames} {inverted}
-    selected={!pairId && rightId === id} cycling={rightCycle} {random}
+    selected={!pairId && rightId === id} cycling={rightCycle} persist={rightPersist} {random}
     checked={rightOrder.includes(id)} required={isRandomMember(id)}
     step={randomRight ? undefined : rightOrder.indexOf(id) + 1}
     cycleLabel={'Include ' + name + ' in Right key cycle'}
@@ -97,7 +100,7 @@
             </div>
             {#if leftCycle}
               <div class="group-cycle">
-                {#if leftId === 'default'}<span class="start-badge">★ 1st · Start</span>
+                {#if leftId === 'default'}<span class="start-badge">★ {leftPersist ? '1st · Start' : '1st · Boot'}</span>
                 {:else if subsets}
                   <label class="cycle-toggle">
                     <input type="checkbox" checked={leftOrder.includes('default')}
@@ -111,7 +114,7 @@
                 {/if}
                 <div class="variant-toggle" role="group" aria-label="Keebart Mod variant">
                   <button type="button" aria-pressed={!catVariant} onclick={() => onVariant(false)}>Chart</button>
-                  <button type="button" aria-pressed={catVariant} onclick={() => onVariant(true)}>Cat</button>
+                  <button type="button" aria-pressed={catVariant} disabled={catUnavailable} onclick={() => onVariant(true)}>Cat</button>
                 </div>
               </div>
             {/if}
