@@ -685,7 +685,7 @@
   }
 
   function chooseCentralStyle(styleId: string, bongo = false) {
-    if (!catalog || bongo && catExcluded) return
+    if (!catalog) return
     const previous = leftStart
     selectCombination()
     const next = selectCentralStyle(catalog, centralStyleSelection, styleId)
