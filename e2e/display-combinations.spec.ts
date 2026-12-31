@@ -62,8 +62,28 @@ for (const scheme of ['light', 'dark']) {
           return Math.min(card.bottom, workspace.bottom) - Math.max(card.top, workspace.top)
         })
         expect(visibleChoice).toBeGreaterThanOrEqual(24)
+        for (const [tabName, selector] of [
+          ['Left screen', '#shelf-left canvas'],
+          ['Right artwork', '#shelf-right canvas'],
+          ['Matched sets', '#shelf-sets canvas']
+        ] as const) {
+          await jump(panel, tabName)
+          const canvases = await panel.locator(selector).evaluateAll(nodes =>
+            nodes.map(node => {
+              const rect = node.getBoundingClientRect()
+              return { width: rect.width, height: rect.height, rendering: getComputedStyle(node).imageRendering }
+            })
+          )
+          expect(canvases.length).toBeGreaterThan(0)
+          for (const canvas of canvases) {
+            expect(Math.abs(canvas.width - 68)).toBeLessThanOrEqual(0.5)
+            expect(Math.abs(canvas.height - 160)).toBeLessThanOrEqual(0.5)
+            expect(canvas.rendering).toBe('pixelated')
+          }
+        }
+        await jump(panel, 'Left screen')
       } else {
-        const lookCanvases = await panel.locator('#shelf-left canvas, #shelf-right canvas').evaluateAll(nodes =>
+        const lookCanvases = await panel.locator('#shelf-left canvas, #shelf-right canvas, #shelf-sets canvas').evaluateAll(nodes =>
           nodes.map(node => {
             const rect = node.getBoundingClientRect()
             return { width: rect.width, height: rect.height, rendering: getComputedStyle(node).imageRendering }
@@ -134,6 +154,18 @@ for (const scheme of ['light', 'dark']) {
           expect(Math.abs(card[key] - columns[0][key])).toBeLessThanOrEqual(2)
         }
       }
+      const runtimeChecks = await tune.locator('.runtime-item .check-label').evaluateAll(labels => labels.map(label => {
+        const bounds = label.getBoundingClientRect()
+        const input = label.querySelector('input')!.getBoundingClientRect()
+        return {
+          height: bounds.height,
+          difference: Math.abs((input.y + input.height / 2) - (bounds.y + bounds.height / 2)),
+          inputWidth: input.width,
+          labelWidth: bounds.width
+        }
+      }))
+      expect(runtimeChecks.length).toBeGreaterThanOrEqual(2)
+      expect(runtimeChecks.every(item => item.difference <= 2 && item.height <= 30 && item.labelWidth > item.inputWidth + 40)).toBe(true)
       const rgbPreview = await tune.locator('.rgb-tune-preview').evaluate(root => {
         const bezel = root.querySelector('.mip-bezel')!
         const canvas = root.querySelector('canvas')!
@@ -141,6 +173,7 @@ for (const scheme of ['light', 'dark']) {
         const canvasRect = canvas.getBoundingClientRect()
         return {
           bezelOverflow: getComputedStyle(bezel).overflow,
+          bezelWidth: bezelRect.width,
           bezelHeight: bezelRect.height,
           canvasWidth: canvasRect.width,
           canvasHeight: canvasRect.height,
@@ -148,7 +181,8 @@ for (const scheme of ['light', 'dark']) {
         }
       })
       expect(rgbPreview.bezelOverflow).toBe('hidden')
-      expect(rgbPreview.bezelHeight).toBeLessThanOrEqual(104)
+      expect(rgbPreview.bezelWidth).toBeLessThanOrEqual(76.5)
+      expect(rgbPreview.bezelHeight).toBeLessThanOrEqual(104.5)
       expect(Math.abs(rgbPreview.canvasWidth - 68)).toBeLessThanOrEqual(0.5)
       expect(Math.abs(rgbPreview.canvasHeight - 160)).toBeLessThanOrEqual(0.5)
       expect(rgbPreview.rendering).toBe('pixelated')
@@ -1041,24 +1075,29 @@ test('Enabling Right cycling keeps a typed or staged Urchin duration', async ({ 
 })
 
 test('Tune frames the strip canvases and shows its shadow only when the dock can scroll', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 720 })
-  const { panel } = await openShowroom(page)
-  const tune = panel.locator('#tune-dock')
-  const strips = tune.locator('.strip-card .addon-strip')
-  const bezel = tune.locator('.rgb-feature-card .mip-bezel')
-  const surface = await bezel.evaluate(el => getComputedStyle(el).backgroundColor)
-  const edge = await bezel.evaluate(el => getComputedStyle(el).borderTopColor)
-  await expect(strips).toHaveCount(3)
-  for (const strip of await strips.all()) {
-    await expect(strip).toHaveCSS('background-color', surface)
-    await expect(strip).toHaveCSS('border-top-color', edge)
-    await expect(strip).toHaveCSS('border-top-width', '1px')
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 960, height: 720 }]) {
+    await page.setViewportSize(viewport)
+    const { panel } = await openShowroom(page)
+    const tune = panel.locator('#tune-dock')
+    const strips = tune.locator('.strip-card .addon-strip')
+    const bezel = tune.locator('.rgb-feature-card .mip-bezel')
+    const surface = await bezel.evaluate(el => getComputedStyle(el).backgroundColor)
+    const edge = await bezel.evaluate(el => getComputedStyle(el).borderTopColor)
+    await expect(strips).toHaveCount(3)
+    for (const strip of await strips.all()) {
+      await expect(strip).toHaveCSS('background-color', surface)
+      await expect(strip).toHaveCSS('border-top-color', edge)
+      await expect(strip).toHaveCSS('border-top-width', '1px')
+    }
+    expect(await tune.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+    await expect(tune).not.toHaveCSS('box-shadow', 'none')
+    await panel.getByRole('button', { name: 'Famyliar', exact: true }).click()
+    expect(await tune.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+    await expect(tune).toHaveCSS('box-shadow', 'none')
+    await tune.locator('.rgb-feature-card .tune-card-hit').click({ position: { x: 25, y: 25 } })
+    expect(await tune.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+    await panel.getByRole('button', { name: 'Cancel' }).click()
   }
-  expect(await tune.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
-  await expect(tune).not.toHaveCSS('box-shadow', 'none')
-  await panel.getByRole('button', { name: 'Famyliar', exact: true }).click()
-  expect(await tune.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
-  await expect(tune).toHaveCSS('box-shadow', 'none')
 })
 
 test('Bongo Cat exits a Matched set and rejoins the Left cycle as Start', async ({ page }) => {
