@@ -35,7 +35,7 @@ function pixels(canvas: Locator) {
 }
 
 for (const scheme of ['light', 'dark']) {
-  for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 960, height: 720 }, { width: 360, height: 640 }]) {
     test(`Showroom geometry at ${viewport.width}×${viewport.height} in ${scheme}`, async ({ page }) => {
       await page.setViewportSize(viewport)
       await page.addInitScript(value => localStorage.setItem('color-scheme-preference', value), scheme)
@@ -45,6 +45,37 @@ for (const scheme of ['light', 'dark']) {
       const tune = panel.locator('#tune-dock')
       const tabs = panel.getByRole('navigation', { name: 'Lookbook sections' })
       await expect(stage.locator('canvas[width="68"][height="160"]')).toHaveCount(2)
+      const stageCanvases = await stage.locator('canvas').evaluateAll(nodes => nodes.map(node => {
+        const rect = node.getBoundingClientRect()
+        return { width: rect.width, height: rect.height, rendering: getComputedStyle(node).imageRendering }
+      }))
+      expect(stageCanvases).toHaveLength(2)
+      for (const canvas of stageCanvases) {
+        expect(Math.abs(canvas.width - 68)).toBeLessThanOrEqual(0.5)
+        expect(Math.abs(canvas.height - 160)).toBeLessThanOrEqual(0.5)
+        expect(canvas.rendering).toBe('pixelated')
+      }
+      if (mobile) {
+        const visibleChoice = await panel.evaluate(() => {
+          const workspace = document.querySelector('.display-workspace')!.getBoundingClientRect()
+          const card = document.querySelector('#shelf-left .look-card')!.getBoundingClientRect()
+          return Math.min(card.bottom, workspace.bottom) - Math.max(card.top, workspace.top)
+        })
+        expect(visibleChoice).toBeGreaterThanOrEqual(24)
+      } else {
+        const lookCanvases = await panel.locator('#shelf-left canvas, #shelf-right canvas').evaluateAll(nodes =>
+          nodes.map(node => {
+            const rect = node.getBoundingClientRect()
+            return { width: rect.width, height: rect.height, rendering: getComputedStyle(node).imageRendering }
+          })
+        )
+        expect(lookCanvases.length).toBeGreaterThan(0)
+        for (const canvas of lookCanvases) {
+          expect(Math.abs(canvas.width - 68)).toBeLessThanOrEqual(0.5)
+          expect(Math.abs(canvas.height - 160)).toBeLessThanOrEqual(0.5)
+          expect(canvas.rendering).toBe('pixelated')
+        }
+      }
       await expect(panel.locator('.stage-toolbar button')).toHaveCount(3)
       await expect(stage.getByLabel('RGB Control Overlay')).toHaveCount(0)
       await expect(stage.getByRole('button', { name: 'Test RGB' })).toHaveCount(0)
@@ -102,6 +133,41 @@ for (const scheme of ['light', 'dark']) {
         for (const key of ['checkbox', 'title', 'bezel'] as const) {
           expect(Math.abs(card[key] - columns[0][key])).toBeLessThanOrEqual(2)
         }
+      }
+      const rgbPreview = await tune.locator('.rgb-tune-preview').evaluate(root => {
+        const bezel = root.querySelector('.mip-bezel')!
+        const canvas = root.querySelector('canvas')!
+        const bezelRect = bezel.getBoundingClientRect()
+        const canvasRect = canvas.getBoundingClientRect()
+        return {
+          bezelOverflow: getComputedStyle(bezel).overflow,
+          bezelHeight: bezelRect.height,
+          canvasWidth: canvasRect.width,
+          canvasHeight: canvasRect.height,
+          rendering: getComputedStyle(canvas).imageRendering
+        }
+      })
+      expect(rgbPreview.bezelOverflow).toBe('hidden')
+      expect(rgbPreview.bezelHeight).toBeLessThanOrEqual(104)
+      expect(Math.abs(rgbPreview.canvasWidth - 68)).toBeLessThanOrEqual(0.5)
+      expect(Math.abs(rgbPreview.canvasHeight - 160)).toBeLessThanOrEqual(0.5)
+      expect(rgbPreview.rendering).toBe('pixelated')
+      const stripCanvases = await tune.locator('.strip-card .addon-strip canvas').evaluateAll(nodes =>
+        nodes.map(node => {
+          const rect = node.getBoundingClientRect()
+          return {
+            width: rect.width,
+            height: rect.height,
+            attrHeight: Number(node.getAttribute('height')),
+            rendering: getComputedStyle(node).imageRendering
+          }
+        })
+      )
+      expect(stripCanvases).toHaveLength(3)
+      for (const strip of stripCanvases) {
+        expect(Math.abs(strip.width - 68)).toBeLessThanOrEqual(0.5)
+        expect(Math.abs(strip.height - strip.attrHeight)).toBeLessThanOrEqual(0.5)
+        expect(strip.rendering).toBe('pixelated')
       }
       const timeout = tune.getByRole('spinbutton', { name: 'Timeout (ms)' })
       await tune.getByText('Timeout (ms)', { exact: true }).click()
