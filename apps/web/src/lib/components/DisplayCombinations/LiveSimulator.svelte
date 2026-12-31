@@ -1,3 +1,18 @@
+<script module lang="ts">
+  import type { SimulatorState } from '../../keebart-wasm-simulator'
+
+  export interface LiveStageState {
+    input: SimulatorState
+    left?: Uint8Array
+    right?: Uint8Array
+    rgb?: RgbOverlayState
+    status?: string
+    type: (event: Event & { currentTarget: HTMLInputElement }) => void
+    pressKey: (key: string) => void
+    testOverlay: () => void
+  }
+</script>
+
 <script lang="ts">
   import { tick, untrack, type Snippet } from 'svelte'
   import { getSharpMipDisplayCatalog, SHARP_MIP_FRAME_BYTES, type PairedDisplayPreset } from '@keymap-editor/keymap-core'
@@ -9,6 +24,7 @@
     type CustomSimulatorConfig, type RgbOverlayState
   } from '../../sharp-mip-simulator'
   import Button from '../Common/Button.svelte'
+  import { initialShowroomInput, type DisplayBoardFrames } from './paired-preview.svelte.js'
   import SharpMipScreen from './SharpMipScreen.svelte'
 
   type Combination = { kind: 'paired'; theme: PairedDisplayPreset }
@@ -16,8 +32,10 @@
 
   let {
     playback, combination, layers, inverted, rotate180, playing, reducedMotion = false,
-    rgbOverlayEnabled = false, rgbOverlayTimeoutMs = 2000
+    rgbOverlayEnabled = false, rgbOverlayTimeoutMs = 2000, showroom, onBoardFrames
   }: {
+    showroom?: Snippet<[LiveStageState]>
+    onBoardFrames?: (frames?: DisplayBoardFrames) => void
     playback?: Snippet
     combination: Combination
     layers: string[]
@@ -52,7 +70,7 @@
   })
 
   let expanded = $state(true)
-  let input = $state(initialState())
+  let input = $state(untrack(() => showroom ? initialShowroomInput() : initialState()))
   const press = typingMeter()
   let render = $state.raw<Awaited<ReturnType<typeof loadPackedSimulator>>>()
   let frames = $state.raw<ReturnType<typeof renderCustomDisplayFrames>>()
@@ -126,6 +144,10 @@
     return () => clearTimeout(timer)
   })
 
+  $effect(() => {
+    onBoardFrames?.({ custom: custom ? frames : undefined, rgb: rgb ? left : undefined })
+  })
+
   function testOverlay() {
     const step = sample++ % 4
     rgb = {
@@ -150,6 +172,15 @@
   }
 </script>
 
+{#if showroom}
+  {@render showroom({
+    input, left, right: frames?.right, rgb, type, testOverlay,
+    status: !frames && theme ? (render === null
+      ? 'Live simulator unavailable. Showing recorded frames.'
+      : 'Loading live simulator…') : undefined,
+    pressKey: key => press(key, performance.now(), input)
+  })}
+{:else}
 <div class="simulation">
   <div class="simulator-heading">
     <Button aria-expanded={expanded} aria-controls={id} aria-label="Live simulator"
@@ -267,6 +298,8 @@
     {/if}
   </div>
 </div>
+
+{/if}
 
 <style>
   .simulation {

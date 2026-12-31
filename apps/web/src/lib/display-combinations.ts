@@ -1,5 +1,9 @@
 import {
   DEFAULT_DURATION_MS_SYMBOL,
+  displayRuntimeEntries,
+  readDisplayRuntimeCapabilities,
+  readDisplayRuntimeCycle,
+  rotateDisplayCycle,
   DEFAULT_INVERTED_SYMBOL,
   DEFAULT_PRESET_PREFIX,
   DEFAULT_ROTATE_180_SYMBOL,
@@ -9,6 +13,8 @@ import {
   planDisplayConfigPatch,
   SHARP_MIP_BONGO_CAT_SYMBOL,
   type DisplayConfigPatch,
+  type DisplayRuntimeCapabilities,
+  type DisplayRuntimeOptions,
   type PanelOptions,
   type ParsedKeymap,
   deriveDisplayPreviewFromInfo,
@@ -113,7 +119,7 @@ export interface DisplayKconfigDiffLine {
   text: string
 }
 
-export interface DisplaySelectionInput extends PanelOptions {
+export interface DisplaySelectionInput extends PanelOptions, DisplayRuntimeOptions {
   keymap?: ParsedKeymap
   bongoCat?: boolean
   pairedPresetId?: string
@@ -203,15 +209,23 @@ export function seedCentralStyleSelection(
   stagedCentral?: StagedCentralStyleConfig | null
 ): CentralStyleSelection {
   if (!catalog) return DEFAULT_CENTRAL_STYLE_SELECTION
+  const activeStyles = (style: CentralStyle) => {
+    const cycle = readDisplayRuntimeCycle(catalog, 'central', kconfigLines, style.id)
+    return cycle.enabled
+      ? (catalog.centralStyles ?? []).filter(entry => entry.id === style.id || cycle.ids.includes(entry.id))
+      : [style]
+  }
+  const addonsFor = (styles: CentralStyle[]) =>
+    [...new Set(styles.flatMap(style => availableCentralAddons(catalog, style)))]
   if (stagedCentral) {
     const style = catalog.centralStyles?.find(
       entry => entry.id === stagedCentral.styleId && isCentralStyleAvailable(entry)
     )
     if (style) {
-      const addons = availableCentralAddons(catalog, style)
-        .filter(addon => stagedCentral.addonIds.includes(addon.id))
+      const styles = activeStyles(style)
+      const addons = addonsFor(styles).filter(addon => stagedCentral.addonIds.includes(addon.id))
       const optionValues: Record<string, CentralOptionValue> = {}
-      for (const option of style.options) {
+      for (const option of styles.flatMap(entry => entry.options)) {
         const val = stagedCentral.styleOptions?.[option.id]
         if (val !== undefined) optionValues[option.kconfigSymbol] = val
       }
@@ -235,11 +249,11 @@ export function seedCentralStyleSelection(
     catalog.centralStyles?.find(entry => entry.id === 'default' && isCentralStyleAvailable(entry))
   if (!style) return DEFAULT_CENTRAL_STYLE_SELECTION
 
-  const addons = availableCentralAddons(catalog, style)
-    .filter(addon => activeSymbols.has(addon.kconfigSymbol))
+  const styles = activeStyles(style)
+  const addons = addonsFor(styles).filter(addon => activeSymbols.has(addon.kconfigSymbol))
   const assignments = readKconfigAssignments(kconfigLines)
   const optionValues: Record<string, CentralOptionValue> = {}
-  for (const option of [...style.options, ...addons.flatMap(addon => addon.subOptions)]) {
+  for (const option of [...styles.flatMap(entry => entry.options), ...addons.flatMap(addon => addon.subOptions)]) {
     const raw = assignments.get(option.kconfigSymbol)
     if (raw === undefined) continue
     const parsed = parseKconfigOptionValue(raw, option)
@@ -340,7 +354,7 @@ export function previewCentralStyleConfig(
   return stageDisplayCombination(catalog, { ...options, centralStyle: selection, previousLines })
 }
 
-export interface DisplayConfigReport {
+export interface DisplayConfigReport extends DisplayRuntimeCapabilities {
   /** Local preview data is separate from the firmware declaration. */
   preview?: ReturnType<typeof deriveDisplayPreviewFromInfo>
   supported: boolean
@@ -367,7 +381,7 @@ export function displayConfigFromInfo(info: unknown): DisplayConfigReport | null
     if (driver === 'oled_64x128') {
       return { supported: false, driver, slots, preview: deriveDisplayPreviewFromInfo(info, getSharpMipDisplayCatalog()) }
     }
-    return { supported: true, driver, slots }
+    return { supported: true, driver, slots, ...readDisplayRuntimeCapabilities(info) }
   } catch {
     return null
   }
@@ -390,7 +404,8 @@ export function deriveDisplayStateFromReport(
     // The explicit shield identifies the catalog hardware, never its position.
     const { driver, width_px, height_px, orientation, split } = cap
     return {
-      declared: { driver, width_px, height_px, orientation, split, source: 'explicit_metadata' },
+      declared: { driver, width_px, height_px, orientation, split, source: 'explicit_metadata',
+        ...readDisplayRuntimeCapabilities({ capability: report }) },
       slots: null, currentKconfigLines
     }
   }
@@ -400,7 +415,10 @@ export function deriveDisplayStateFromReport(
     const unsupported = slots?.find(slot => !cap.rotation_supported.includes(slot.rotation_deg))
     if (unsupported) return { ...empty, unavailableReason: `Unsupported display rotation of ${unsupported.rotation_deg}°.` }
     const declared = deriveDeclaredDisplayStateFromSlots(slots, { split: cap.split })
-    if (declared?.driver === cap.driver) return { declared, slots, currentKconfigLines }
+    if (declared?.driver === cap.driver) return {
+      declared: { ...declared, ...readDisplayRuntimeCapabilities({ capability: report }) },
+      slots, currentKconfigLines
+    }
     return { ...empty, unavailableReason: 'The declared display slots have incompatible hardware settings.' }
   } catch {
     return { ...empty, unavailableReason: 'The declared display slots are invalid.' }
@@ -409,7 +427,7 @@ export function deriveDisplayStateFromReport(
 
 export interface StagedDisplayConfig {
   pairedPresetId?: string
-  options: EmitDisplayPresetKconfigOptions & { bongoCat?: boolean }
+  options: EmitDisplayPresetKconfigOptions & DisplayRuntimeOptions & { bongoCat?: boolean }
   centralPresetId: string | null
   peripheralPresetId: string | null
   centralStyle?: StagedCentralStyleConfig
@@ -704,7 +722,12 @@ export function stageDisplayCombination(
     if (!resolvedCentralStyle) {
       throw new Error('The selected central style is unavailable.')
     }
-    const addons = availableCentralAddons(catalog, resolvedCentralStyle)
+    const cycleStyles = selection.centralRuntimeSwitch
+      ? displayRuntimeEntries(catalog, 'central').filter(entry =>
+        !selection.centralRuntimeCycleIds || selection.centralRuntimeCycleIds.includes(entry.id)) as CentralStyle[]
+      : []
+    const activeStyles = [...cycleStyles, resolvedCentralStyle]
+    const addons = [...new Set(activeStyles.flatMap(style => availableCentralAddons(catalog, style)))]
       .filter(addon => explicitCentralStyle.addonIds.includes(addon.id))
     if (explicitCentralStyle.addonIds.some(id => !addons.some(addon => addon.id === id))) {
       throw new Error('A selected central add-on is unavailable or incompatible.')
@@ -715,7 +738,7 @@ export function stageDisplayCombination(
         return value === undefined ? [] : [[option.id, value]]
       }))
     }
-    const resolvedCentralStyleOptions = pickOverrides(resolvedCentralStyle.options)
+    const resolvedCentralStyleOptions = pickOverrides(activeStyles.flatMap(style => style.options))
     const resolvedCentralAddonOptions = pickOverrides(addons.flatMap(addon => addon.subOptions))
     stagedCentralStyle = {
       styleId: resolvedCentralStyle.id,
@@ -734,7 +757,9 @@ export function stageDisplayCombination(
   const anySupportsInvert = paired || bongoCat !== undefined ||
     selectedPresets.some(p => p.supportsInvert) || Boolean(resolvedCentralStyle?.supportsInvert)
   const inverted = anySupportsInvert && Boolean(selection.inverted)
-  const anySupportsDuration = selectedPresets.some(p => presetSupportsDuration(p))
+  const anySupportsDuration = selectedPresets.some(p => presetSupportsDuration(p)) ||
+    Boolean(selection.runtimeArtSwitch &&
+      (selection.runtimeArtAnim || selection.runtimeArtCycleIds?.includes('anim_urchin_loop')))
   const validDuration =
     anySupportsDuration &&
     typeof selection.durationMs === 'number' &&
@@ -748,7 +773,12 @@ export function stageDisplayCombination(
   const currentPanel = parseDisplayPanelOptions(catalog, previousLines)
   const rgbControlOverlay = selection.rgbControlOverlay ??
     (currentPanel.rgbControlOverlay ? explicitCentralStyle?.rgbControlOverlay : undefined)
+  const { centralRuntimeSwitch, centralRuntimePersist, centralRuntimeCycleIds,
+    runtimeArtSwitch, runtimeArtPersist, runtimeArtAnim, runtimeArtCycleIds } = selection
+  const runtime = { centralRuntimeSwitch, centralRuntimePersist, centralRuntimeCycleIds,
+    runtimeArtSwitch, runtimeArtPersist, runtimeArtAnim, runtimeArtCycleIds }
   const options: StagedDisplayConfig['options'] = {
+    ...Object.fromEntries(Object.entries(runtime).filter(([, value]) => value !== undefined)),
     ...(anySupportsInvert && selection.inverted !== undefined ? { inverted } : {}),
     ...(supportsRotate180 && selection.rotate180 !== undefined ? { rotate180 } : {}),
     ...(validDuration !== null ? { durationMs: validDuration } : {}),
@@ -921,6 +951,17 @@ export function resolveActiveDisplayPreviews(
     peripheralPreset: resolveRole('peripheral', staged?.peripheralPresetId),
     durationMs: effectiveState.durationVal
   }
+}
+
+export interface DisplayCycleSelection {
+  ticks: string[]
+  order: string[]
+}
+
+export function effectiveDisplayCycle(cycle: DisplayCycleSelection, starts: string[], random = false) {
+  const members = new Set([...cycle.ticks, ...starts])
+  const ordered = cycle.order.filter(id => members.has(id))
+  return rotateDisplayCycle(ordered, random ? undefined : starts[0])
 }
 
 export function getReducedMotionPreference(): boolean {

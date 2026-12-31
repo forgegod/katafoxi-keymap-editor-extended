@@ -905,3 +905,37 @@ describe('applyKconfigDisplayPatch', () => {
     ).toBe(false)
   })
 })
+
+describe('runtime display patch schema', () => {
+  const patch = {
+    confPath: 'config/keyboard.conf',
+    centralStyleId: 'compact', centralRuntimeSwitch: true, centralRuntimePersist: false,
+    centralRuntimeCycleIds: ['compact', 'default', 'strata'],
+    presetId: 'static_mountain', runtimeArtSwitch: true, runtimeArtPersist: true, runtimeArtAnim: true,
+    runtimeArtCycleIds: ['static_mountain', 'static_balloon', 'anim_urchin_loop'], durationMs: 4800
+  }
+
+  it('round-trips capability-gated arrays and persistence through the GitHub writer', () => {
+    expect(validateDisplayPatch(patch)).toEqual(patch)
+    const result = applyKconfigDisplayPatch('# keep\r\n', patch, [], {
+      runtimeCycleSubsets: true, runtimeCycleOrder: true
+    })
+    expect(result.content).toContain('CONFIG_SHARP_MIP_RUNTIME_ART_ORDER="mountain,balloon,urchin_loop"\r\n')
+    expect(result.content).toContain('CONFIG_SHARP_MIP_CENTRAL_RUNTIME_PERSIST=n\r\n')
+    expect(applyKconfigDisplayPatch('', { ...patch, durationMs: undefined }).content).not.toMatch(/_INCLUDE_|_ORDER/)
+  })
+
+  it.each([
+    { centralRuntimeSwitch: 'yes' },
+    { runtimeArtPersist: 1 },
+    { centralRuntimeCycleIds: ['compact'] },
+    { centralRuntimeCycleIds: ['compact', 'compact'] },
+    { centralRuntimeCycleIds: ['compact', 'static_balloon'] },
+    { runtimeArtCycleIds: ['static_mountain', 'random_boot_balloon_mountain'] },
+    { runtimeArtCycleIds: 'static_mountain,static_balloon' },
+    { runtimeArtCycleIds: ['static_mountain', 2] },
+    { pairedPresetId: 'famyliar' }
+  ])('rejects invalid cycle settings %j', invalid => {
+    expect(() => validateDisplayPatch({ ...patch, ...invalid })).toThrow(RepositorySelectionError)
+  })
+})

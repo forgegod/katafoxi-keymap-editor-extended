@@ -408,14 +408,18 @@
   )
   const behaviourCode = $derived(String(behaviourValue ?? ''))
   const preset = $derived(holdTapPresetFor(behaviourCode))
+  const showDisplayBehaviors = $derived(editor.source !== 'usb' &&
+    editor.displayConfig?.supported === true && editor.displayConfig.driver === 'sharp_mip')
+  const displayBehaviors = new Set(['&sharp_mip_central_style_next', '&sharp_mip_art_next'])
   const behaviourChoices = $derived(
     orderedBehaviours.filter(
       choice =>
-        !isBehaviorHiddenFromPicker(choice.code) &&
+        (!isBehaviorHiddenFromPicker(choice.code) || showDisplayBehaviors && displayBehaviors.has(String(choice.code))) &&
         !(encoderEdit && choice.code === '&none') &&
         !holdTapPresetFor(String(choice.code)) &&
         !isRgbLayerRecipeCode(choice.code)
-    )
+    ).map(choice => displayBehaviors.has(String(choice.code))
+      ? { ...choice, description: behaviorFirmwareNote(choice.code) ?? choice.description } : choice)
   )
   const customHoldTap = $derived(
     (holdTaps ?? []).some(node => node.code === behaviourCode && !node.override) ||

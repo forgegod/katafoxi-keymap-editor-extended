@@ -2,6 +2,16 @@
 
 Phase 1 design for ZMKee. The current catalog targets Sharp MiP `160×68` mounted in portrait, with ZMK `v0.3` and LVGL 8. The next waves keep that workflow and add explicitly declared displays through shared catalog lookup, preview, and configuration contracts. Keyboard fixtures supply geometry. [Target system](TARGET_SYSTEM.md)
 
+## Sharp MiP showroom
+
+The **Display combinations** dialog shows two live 68×160 displays. The **Left screen** shelf groups the Keebart Mod chart and Bongo Cat as variants of the same firmware style. **Right artwork** groups Balloon / Mountain random startup with the two individual scenes. **Matched sets** change both halves together. The shelves use stationary frames so you can compare them while the live preview responds to typing, layer changes, and display key presses.
+
+In **Tune**, the **RGB Control Overlay** card aligns with Modifiers, HID locks, and Computer info (USB). Enable it to reveal **Timeout (ms)** and use **Test RGB** below the live Left screen. The overlay needs firmware underglow support. Matched sets with the overlay require the updated Sharp MiP shield.
+
+Use **Key switching** to enable Left or Right cycling. Choose a Start screen, tick at least one other eligible screen, and use the arrows in **Press order** to set the sequence. Random startup on the Right requires Balloon and Mountain and starts at either. **Remember after reboot** and Right Urchin Loop start enabled on first use and respect existing firmware choices. KeyEditor offers the switch bindings for declared Sharp MiP layouts and identifies the firmware includes they need.
+
+For connected GitHub repositories, subset and order controls follow the two capability flags in the selected shield's `boards/shields/sharp_mip/presets.json`. Legacy forks retain their fixed cycles. Keep the existing firmware identifier `default` for Keebart Mod. Wired OLED themes remain QMK previews.
+
 ## Display capability
 
 A normalized capability describes one supported firmware target and display. A catalog can declare several capabilities for a panel. A loaded keyboard can declare several displays. Match each display against its own capability.

@@ -461,7 +461,7 @@ async function checkConditionalPreview(page: Page, layer: Locator, dock: Locator
 }
 
 async function expectPinnedFooter(panel: Locator, feedback: Locator) {
-  const gallery = panel.locator((panel.page().viewportSize()?.width ?? 960) >= 960 ? '.display-gallery' : '.display-workspace')
+  const gallery = panel.locator((panel.page().viewportSize()?.width ?? 960) >= 960 ? '.lookbook-content' : '.display-workspace')
   const footer = panel.locator('.display-footer')
   const cancel = footer.getByRole('button', { name: 'Cancel', exact: true })
   const stage = footer.getByRole('button', { name: 'Stage display config' })
@@ -801,17 +801,17 @@ for (const theme of ['light', 'dark'] as const) {
       const footer = panel.locator('.display-footer')
       const stage = footer.getByRole('button', { name: 'Stage display config' })
       await expect(stage).toBeEnabled()
-      if (viewport.width < 768) await panel.getByText('Shared display options').click()
+      if (viewport.width < 960) await panel.getByRole('button', { name: 'Tune', exact: true }).click()
       const overlay = panel.getByRole('checkbox', { name: /^RGB Control Overlay/ })
       await overlay.check()
       await expect(overlay).toBeChecked()
-      await expect(overlay).toHaveAccessibleDescription(/RGB underglow effect/)
+      await expect(overlay).toHaveAccessibleDescription(/adjust RGB lighting/)
       await focusWithKeyboard(page, footer.getByRole('button', { name: 'Cancel', exact: true }))
       await audit(panel, 'Display combinations', info)
       await noPageOverflow(page, 'Display combinations')
-      await panel.locator('.display-gallery, .display-workspace, .display-preview-column').evaluateAll(nodes => nodes.forEach(el => { el.scrollTop = 0 }))
+      await panel.locator('.lookbook-content, .display-workspace, .tune-dock').evaluateAll(nodes => nodes.forEach(el => { el.scrollTop = 0 }))
       await capture(page, directory, '06-display-combinations')
-      const mip = panel.locator('.simulation canvas[data-side=right]')
+      const mip = panel.locator('.live-stage-box canvas[data-side=right]')
       await expect(panel.getByRole('button', { name: 'Play preview' })).toBeVisible()
       await mip.scrollIntoViewIfNeeded()
       await expect(mip).toBeInViewport({ ratio: 1 })
@@ -871,6 +871,50 @@ for (const theme of ['light', 'dark'] as const) {
       await capture(page, directory, '10-publish-ready')
       await publish.hover()
       await audit(publish, 'Publish ready hover', info)
+    })
+  }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }, { width: 640, height: 360 }]) {
+    const directory = `showroom-${theme}-${viewport.width}x${viewport.height}`
+    test(`Display showroom WCAG gate · ${directory}`, async ({ page }, info) => {
+      await page.setViewportSize(viewport)
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+      await page.addInitScript(scheme => localStorage.setItem('color-scheme-preference', scheme), theme)
+      await skipCoachAndOpenEditor(page)
+      await page.getByRole('button', { name: 'Displays', exact: true }).press('Enter')
+      const panel = page.getByRole('dialog', { name: 'Display combinations' })
+      const mobile = viewport.width < 960
+      const tune = panel.locator('#tune-dock')
+      const tabs = panel.getByRole('navigation', { name: 'Lookbook sections' })
+      if (mobile) await tabs.getByRole('button', { name: 'Tune', exact: true }).click()
+      await tune.getByRole('checkbox', { name: 'RGB Control Overlay' }).check()
+      await tune.getByRole('button', { name: 'Key switching ↓' }).click()
+      await tune.getByRole('checkbox', { name: 'Cycle Left screens by key' }).check()
+      await tune.getByRole('checkbox', { name: 'Cycle Right artwork by key' }).check()
+      await focusWithKeyboard(page, tune.getByRole('spinbutton', { name: 'Timeout (ms)' }))
+      await audit(panel, 'RGB Tune and runtime switches', info)
+      await noPageOverflow(page, 'RGB Tune')
+      await capture(page, directory, '01-rgb-tune')
+
+      await tabs.getByRole('button', { name: /Left screen/ }).click()
+      const left = panel.locator('#shelf-left')
+      await left.getByRole('checkbox', { name: 'Include Bold Type in Left key cycle' }).uncheck()
+      const arrow = left.getByRole('button', { name: 'Move Compact later in Left screen cycle' })
+      await focusWithKeyboard(page, arrow)
+      await audit(panel, 'Left showroom order and excluded screen', info)
+      await noPageOverflow(page, 'Left showroom')
+      await capture(page, directory, '02-left-order')
+
+      await tabs.getByRole('button', { name: /Right artwork/ }).click()
+      await audit(panel, 'Right showroom order and Random Start', info)
+      await capture(page, directory, '03-right-order')
+      await tabs.getByRole('button', { name: /Matched sets/ }).click()
+      await panel.getByRole('button', { name: 'Famyliar', exact: true }).click()
+      await audit(panel, 'Matched sets with RGB', info)
+      await noPageOverflow(page, 'Matched sets')
+      await capture(page, directory, '04-matched-sets')
     })
   }
 }

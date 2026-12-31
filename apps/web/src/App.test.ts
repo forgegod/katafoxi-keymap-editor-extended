@@ -130,7 +130,7 @@ const CLIPBOARD_SOURCE = `#include <behaviors.dtsi>
 
 function buttonMatching(root: ParentNode, pattern: RegExp) {
   return [...root.querySelectorAll('button')].find(button =>
-    pattern.test(button.textContent ?? '')
+    pattern.test(button.classList.contains('look-card') ? button.getAttribute('aria-label') ?? '' : button.textContent ?? '')
   )
 }
 
@@ -678,7 +678,7 @@ describe('App chrome', () => {
     await renderApp()
     await loadKeyboard(displaySelection())
     click(/Displays/)
-    click(/Balloon \(Static\)/)
+    click(/^Balloon$/)
     click(/Stage display config/)
     const staged = editor.stagedDisplayConfig
     expect(staged).toBeTruthy()
@@ -699,7 +699,7 @@ describe('App chrome', () => {
     click(/Stage display config/)
     const done = () => buttonMatching(target, /^\s*Done\s*$/)
     expect(done()).toBeTruthy()
-    for (const change of [/Balloon \(Static\)/, /Dark background/]) {
+    for (const change of [/^Balloon$/, /Dark bg/]) {
       click(change)
       expect(done()).toBeFalsy()
       expect(target.textContent).toContain('Unstaged changes')
@@ -792,8 +792,8 @@ describe('App chrome', () => {
     const draft = editor.draftKeymap
     const stage = () => {
       click(/Displays/)
-      expect(target.querySelector('.display-art .display-preset-card[aria-pressed=true]')?.textContent).toContain('Mountain (Static)')
-      click(/Balloon \(Static\)/)
+      expect(target.querySelector('#shelf-right .look-card[aria-pressed=true]')?.getAttribute('aria-label')).toBe('Mountain')
+      click(/^Balloon$/)
       click(/Stage display config/)
       expect(editor.draftKeymap).toBe(draft)
       expect(editor.isPublishDirty).toBe(true)
@@ -866,7 +866,7 @@ describe('App chrome', () => {
       expect(render).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ nowMs: 100 }))
 
       click(/Displays/)
-      click(/Balloon \(Static\)/)
+      click(/^Balloon$/)
       click(/Stage display config/)
       click(/^\s*Done\s*$/)
       expect(render).toHaveBeenLastCalledWith(expect.objectContaining({ peripheralPreset: 'static_balloon' }), expect.anything())

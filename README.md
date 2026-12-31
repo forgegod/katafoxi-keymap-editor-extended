@@ -37,10 +37,11 @@ ZMK decides which keycode or behavior a key sends, while your host OS layout dec
 ![Built-in Unicode picker with curated aliases](docs/screenshots/unicode-picker.png)
 
 ### Sharp MiP display combinations
-- Preview reflective central status screens, peripheral artwork, and display add-ons directly in the browser.
-- Generate and copy ready-to-use Kconfig snippets or stage display settings for GitHub commits.
+- Browse **Left screen**, **Right artwork**, and **Matched sets** while two live 68×160 previews respond to typing and layer changes.
+- Choose the Chart or Bongo Cat variant in the **Keebart Mod** group, or try either artwork in the **Balloon & Mountain** group. In **Tune**, the RGB Control Overlay card sits above the other display features.
+- On supported firmware, choose the screens switched by each display key, set the startup screen, and move entries to define press order. Copy a Kconfig snippet or stage the companion settings for a GitHub commit.
 
-![Sharp MiP Display Combinations with live previews and Kconfig output](docs/screenshots/display-combinations.png)
+![Light-edition Sharp MiP showroom with two live screens, Tune, and visual shelves](docs/screenshots/display-combinations.png)
 
 ### Flexible sources & accessibility
 - **Start (Demo):** Explore bundled keyboards immediately (Corne, Corne Choc Pro BT, Sofle, Lily58, Glove80, Kyria, Lark, Sweep, Planck, PNCATEHO, and more) with an interactive tour.

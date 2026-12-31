@@ -8,12 +8,20 @@
     "split": true,
     "rotation_supported": [0, 180],
     "zmk_version": "v0.3",
-    "lvgl_version": 8
+    "lvgl_version": 8,
+    "runtimeCycleSubsets": true,
+    "runtimeCycleOrder": true
   },
   "kconfig": {
     "invert": "CONFIG_SHARP_MIP_WIDGET_INVERTED",
     "rotate180": "CONFIG_SHARP_MIP_ROTATE_180",
-    "durationMs": "CONFIG_SHARP_MIP_ART_DURATION_MS"
+    "durationMs": "CONFIG_SHARP_MIP_ART_DURATION_MS",
+    "centralRuntimeSwitch": "CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH",
+    "centralRuntimePersist": "CONFIG_SHARP_MIP_CENTRAL_RUNTIME_PERSIST",
+    "centralRuntimeOrder": "CONFIG_SHARP_MIP_CENTRAL_RUNTIME_ORDER",
+    "runtimeArtSwitch": "CONFIG_SHARP_MIP_RUNTIME_ART_SWITCH",
+    "runtimeArtPersist": "CONFIG_SHARP_MIP_RUNTIME_ART_PERSIST",
+    "runtimeArtOrder": "CONFIG_SHARP_MIP_RUNTIME_ART_ORDER"
   },
   "x_displays_layouts": {
     "corne_choc_pro": {
@@ -74,6 +82,9 @@
       "assets": ["mountain"],
       "frameCount": 1,
       "kconfigSymbol": "CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN",
+      "runtimeToken": "mountain",
+      "runtimeCycleId": 1,
+      "runtimeIncludeSymbol": "CONFIG_SHARP_MIP_RUNTIME_ART_INCLUDE_MOUNTAIN",
       "estimatedFlashBytes": 1232,
       "supportsInvert": true,
       "reflashRequired": true,
@@ -93,6 +104,9 @@
       "assets": ["balloon"],
       "frameCount": 1,
       "kconfigSymbol": "CONFIG_SHARP_MIP_DISPLAY_PRESET_BALLOON",
+      "runtimeToken": "balloon",
+      "runtimeCycleId": 0,
+      "runtimeIncludeSymbol": "CONFIG_SHARP_MIP_RUNTIME_ART_INCLUDE_BALLOON",
       "estimatedFlashBytes": 1232,
       "supportsInvert": true,
       "reflashRequired": true,
@@ -124,6 +138,9 @@
         "corro12"
       ],
       "kconfigSymbol": "CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP",
+      "runtimeToken": "urchin_loop",
+      "runtimeCycleId": 2,
+      "runtimeIncludeSymbol": "CONFIG_SHARP_MIP_RUNTIME_ART_ANIM",
       "frameCount": 12,
       "defaultDurationMs": 9600,
       "estimatedFlashBytes": 14784,
@@ -189,14 +206,17 @@
         "noticePath": "THIRD_PARTY_NOTICES.md",
         "cleared": true
       },
-      "notes": "Opt-in on the Default central style with ZMK_WPM. Four original frames in widgets/bongo_cat_art.c alternate taps and add double strikes at 60 WPM."
+      "notes": "Opt-in on Keebart Mod with ZMK_WPM. Four original frames in widgets/bongo_cat_art.c alternate taps and add double strikes at 60 WPM."
     }
   ],
   "centralStyles": [
     {
       "id": "default",
-      "label": "Default",
+      "label": "Keebart Mod",
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT",
+      "runtimeToken": "default",
+      "runtimeCycleId": 0,
+      "runtimeIncludeSymbol": "CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_DEFAULT",
       "implemented": true,
       "usesWpm": true,
       "compatibleAddons": [
@@ -230,6 +250,9 @@
       "id": "strata",
       "label": "Strata",
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA",
+      "runtimeToken": "strata",
+      "runtimeCycleId": 1,
+      "runtimeIncludeSymbol": "CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_STRATA",
       "implemented": true,
       "usesWpm": false,
       "compatibleAddons": [
@@ -414,6 +437,9 @@
       "id": "compact",
       "label": "Compact",
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_COMPACT",
+      "runtimeToken": "compact",
+      "runtimeCycleId": 2,
+      "runtimeIncludeSymbol": "CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_COMPACT",
       "implemented": true,
       "usesWpm": true,
       "compatibleAddons": [
@@ -447,6 +473,9 @@
       "id": "wpm_gauge",
       "label": "WPM Gauge",
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_WPM_GAUGE",
+      "runtimeToken": "wpm_gauge",
+      "runtimeCycleId": 3,
+      "runtimeIncludeSymbol": "CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_WPM_GAUGE",
       "implemented": true,
       "usesWpm": true,
       "compatibleAddons": [
@@ -477,6 +506,9 @@
       "id": "battery_minimal",
       "label": "Battery Minimal",
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_BATTERY_MINIMAL",
+      "runtimeToken": "battery_minimal",
+      "runtimeCycleId": 4,
+      "runtimeIncludeSymbol": "CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_BATTERY_MINIMAL",
       "implemented": true,
       "usesWpm": false,
       "compatibleAddons": [
@@ -515,6 +547,9 @@
       "id": "bold_type",
       "label": "Bold Type",
       "kconfigSymbol": "CONFIG_SHARP_MIP_CENTRAL_STYLE_BOLD_TYPE",
+      "runtimeToken": "bold_type",
+      "runtimeCycleId": 5,
+      "runtimeIncludeSymbol": "CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_BOLD_TYPE",
       "implemented": true,
       "usesWpm": false,
       "compatibleAddons": [

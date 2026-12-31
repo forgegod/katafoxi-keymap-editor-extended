@@ -15,6 +15,11 @@ export type DisplayPreview = DisplaySelection & { inverted?: boolean; rotate180?
 
 // The picker and keyboard are siblings. Closing restores the editor's effective selection.
 export const liveDisplayPreview = writable<DisplayPreview | undefined>(undefined)
+export interface DisplayBoardFrames {
+  custom?: { left: Uint8Array; right: Uint8Array }
+  rgb?: Uint8Array
+}
+export const liveBoardFrames = writable<DisplayBoardFrames | undefined>(undefined)
 
 export function customSelection(
   catalog: DisplayCatalog, selection: CentralStyleSelection, centralPreset: string | null,
@@ -54,9 +59,13 @@ export function configuredPreview(
   }
 }
 
+export function initialShowroomInput() {
+  return { ...initialState(), wpm: 68, wpmHistory: [20, 40, 52, 34, 18, 32, 48, 54, 62, 68] }
+}
+
 export function customFrames(config: CustomSimulatorConfig, layers: readonly string[], nowMs = 0) {
   return renderCustomDisplayFrames({ ...config, layers }, {
-    ...initialState(), layerName: layers[0] ?? 'Base', nowMs
+    ...initialShowroomInput(), layerName: layers[0] ?? 'Base', nowMs
   })
 }
 

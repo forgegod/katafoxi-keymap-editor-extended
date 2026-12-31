@@ -11,6 +11,7 @@ import {
   isRepositoryKeymapPath,
   type CentralOptionValue,
   type DisplayConfigPatch,
+  type DisplayRuntimeCapabilities,
   MAX_DISPLAY_DURATION_MS,
   MIN_DISPLAY_DURATION_MS,
   parseDisplaySlotsFromInfoJson,
@@ -737,7 +738,9 @@ const ALLOWED_DISPLAY_PATCH_KEYS = new Set([
   'centralAddonOptions',
   'inverted',
   'rotate180',
-  'durationMs'
+  'durationMs',
+  'centralRuntimeSwitch', 'centralRuntimePersist', 'centralRuntimeCycleIds',
+  'runtimeArtSwitch', 'runtimeArtPersist', 'runtimeArtAnim', 'runtimeArtCycleIds'
 ])
 
 // Accept options only. Symbols and defaults always come from the bundled catalog.
@@ -762,8 +765,12 @@ export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
   const catalog = getSharpMipDisplayCatalog()
   const patch: DisplayConfigPatch = { ...value, confPath: value.confPath }
   if (patch.pairedPresetId === undefined) {
-    if ((!patch.presetId && !patch.centralStyleId && patch.bongoCat === undefined) ||
-        (!patch.presetId && (patch.centralPresetId !== undefined || patch.durationMs !== undefined))) {
+    const hasRuntimeSelection = [
+      patch.centralRuntimeSwitch, patch.centralRuntimePersist, patch.centralRuntimeCycleIds,
+      patch.runtimeArtSwitch, patch.runtimeArtPersist, patch.runtimeArtAnim, patch.runtimeArtCycleIds
+    ].some(field => field !== undefined)
+    if ((!patch.presetId && !patch.centralStyleId && patch.bongoCat === undefined && !hasRuntimeSelection) ||
+        (!patch.presetId && (patch.centralPresetId !== undefined || patch.durationMs !== undefined && !hasRuntimeSelection))) {
       throw new RepositorySelectionError('Invalid display config')
     }
     const preset = catalog.presets.find(p => p.id === patch.presetId)
@@ -906,10 +913,17 @@ function finishDisplayPatch(
 export function applyKconfigDisplayPatch(
   confText: string,
   updates: KconfigDisplayPatchUpdates | DisplayConfigPatch,
-  boardDefconfig?: string | readonly string[]
+  boardDefconfig?: string | readonly string[],
+  runtimeCapabilities: DisplayRuntimeCapabilities = {}
 ): KconfigDisplayPatchResult {
   const defaults = typeof boardDefconfig === 'string' ? [boardDefconfig] : boardDefconfig ?? []
-  const catalog = getSharpMipDisplayCatalog()
+  const bundled = getSharpMipDisplayCatalog()
+  const catalog = {
+    ...bundled,
+    capability: {
+      ...bundled.capability, runtimeCycleSubsets: false, runtimeCycleOrder: false, ...runtimeCapabilities
+    }
+  }
   if ('confPath' in updates || updates.pairedPresetId !== undefined) {
     if (Object.keys(updates).some(key => !ALLOWED_DISPLAY_PATCH_KEYS.has(key))) {
       throw new RepositorySelectionError('Cannot combine display selections with raw Kconfig updates')

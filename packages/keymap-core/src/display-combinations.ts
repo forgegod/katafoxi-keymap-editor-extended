@@ -29,7 +29,21 @@ export interface DisplaySlot {
   replaces_positions?: number[]
 }
 
-export interface DisplayCapability {
+export interface DisplayRuntimeCapabilities {
+  runtimeCycleSubsets?: boolean
+  runtimeCycleOrder?: boolean
+}
+
+/** Read capability flags only. The source cannot supply symbols or runtime tokens. */
+export function readDisplayRuntimeCapabilities(metadata: unknown): DisplayRuntimeCapabilities {
+  if (!isPlainObject(metadata) || !isPlainObject(metadata.capability)) return {}
+  return {
+    runtimeCycleSubsets: metadata.capability.runtimeCycleSubsets === true,
+    runtimeCycleOrder: metadata.capability.runtimeCycleOrder === true
+  }
+}
+
+export interface DisplayCapability extends DisplayRuntimeCapabilities {
   driver: string
   width_px: number
   height_px: number
@@ -40,7 +54,7 @@ export interface DisplayCapability {
   lvgl_version?: number
 }
 
-export interface DeclaredDisplayState {
+export interface DeclaredDisplayState extends DisplayRuntimeCapabilities {
   driver: string
   width_px: number
   height_px: number
@@ -69,7 +83,13 @@ export interface ExternalWestModule {
   vendoredBytes: number
 }
 
-export interface DisplayPreset {
+interface DisplayRuntimeEntry {
+  runtimeToken?: string
+  runtimeCycleId?: number
+  runtimeIncludeSymbol?: string
+}
+
+export interface DisplayPreset extends DisplayRuntimeEntry {
   id: string
   label: string
   role: DisplayRole
@@ -122,7 +142,12 @@ export interface PairedDisplayPreset {
   implemented: boolean
 }
 
-export interface DisplayCatalogKconfig {
+const RUNTIME_KCONFIG_KEYS = [
+  'centralRuntimeSwitch', 'centralRuntimePersist', 'centralRuntimeOrder',
+  'runtimeArtSwitch', 'runtimeArtPersist', 'runtimeArtOrder'
+] as const
+
+export interface DisplayCatalogKconfig extends Partial<Record<typeof RUNTIME_KCONFIG_KEYS[number], string>> {
   presetPrefix?: string
   invertedSymbol?: string
   durationMsSymbol?: string
@@ -155,7 +180,7 @@ export interface CentralStyleLicense extends DisplayPresetLicense {
   fonts: string
 }
 
-export interface CentralStyle {
+export interface CentralStyle extends DisplayRuntimeEntry {
   id: string
   label: string
   kconfigSymbol: string
@@ -227,7 +252,17 @@ export interface EmitDisplayPresetKconfigOptions extends PanelOptions {
   durationMs?: number
 }
 
-export interface DisplayConfigPatch extends EmitDisplayPresetKconfigOptions {
+export interface DisplayRuntimeOptions {
+  centralRuntimeSwitch?: boolean
+  centralRuntimePersist?: boolean
+  centralRuntimeCycleIds?: string[]
+  runtimeArtSwitch?: boolean
+  runtimeArtPersist?: boolean
+  runtimeArtAnim?: boolean
+  runtimeArtCycleIds?: string[]
+}
+
+export interface DisplayConfigPatch extends EmitDisplayPresetKconfigOptions, DisplayRuntimeOptions {
   confPath: string
   bongoCat?: boolean
   /** One paired theme replaces both independent display selections. */
@@ -268,12 +303,21 @@ const RGB_OVERLAY = 'CONFIG_SHARP_MIP_CENTRAL_RGB_CONTROL_OVERLAY'
 const RGB_TIMEOUT = RGB_OVERLAY + '_TIMEOUT_MS'
 const RGB_ADDON = 'rgb_control_overlay'
 const SHARP_MIP_CENTRAL_RUNTIME_SWITCH = 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH'
+const CENTRAL_ORDER = 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_ORDER'
+const ART_ORDER = 'CONFIG_SHARP_MIP_RUNTIME_ART_ORDER'
+const ART_ANIM = 'CONFIG_SHARP_MIP_RUNTIME_ART_ANIM'
 const RUNTIME_SYMBOLS = [
   SHARP_MIP_CENTRAL_RUNTIME_SWITCH,
   'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_PERSIST',
   'CONFIG_SHARP_MIP_RUNTIME_ART_SWITCH',
   'CONFIG_SHARP_MIP_RUNTIME_ART_PERSIST',
-  'CONFIG_SHARP_MIP_RUNTIME_ART_ANIM'
+  ART_ANIM,
+  CENTRAL_ORDER,
+  ART_ORDER,
+  ...['DEFAULT', 'STRATA', 'COMPACT', 'WPM_GAUGE', 'BATTERY_MINIMAL', 'BOLD_TYPE']
+    .map(id => 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_' + id),
+  'CONFIG_SHARP_MIP_RUNTIME_ART_INCLUDE_BALLOON',
+  'CONFIG_SHARP_MIP_RUNTIME_ART_INCLUDE_MOUNTAIN'
 ]
 
 export function getSharedDisplayKconfigSymbols(catalog: DisplayCatalog): string[] {
@@ -320,7 +364,7 @@ export function isCentralStyleAvailable(style: CentralStyle): boolean {
 export const SHARP_MIP_BONGO_CAT_PRESET_ID = 'central_bongo_cat'
 export const SHARP_MIP_BONGO_CAT_SYMBOL = 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT'
 export const BONGO_CAT_STYLE_REQUIREMENT =
-  `Bongo Cat requires the Default central style or ${SHARP_MIP_CENTRAL_RUNTIME_SWITCH}=y.`
+  `Bongo Cat requires Keebart Mod or ${SHARP_MIP_CENTRAL_RUNTIME_SWITCH}=y.`
 
 function readBoolKconfigSymbols(conf: string | readonly string[]): Map<string, boolean> {
   const lines = typeof conf === 'string' ? conf.split(/\r\n?|\n/) : conf
@@ -464,7 +508,8 @@ const ALLOWED_KCONFIG_KEYS = new Set([
   'rotate180Symbol',
   'invert',
   'durationMs',
-  'rotate180'
+  'rotate180',
+  ...RUNTIME_KCONFIG_KEYS
 ])
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -691,6 +736,18 @@ function readCentralOption(raw: Record<string, unknown>, path: string): CentralS
   }
 }
 
+function readRuntimeEntry(raw: Record<string, unknown>, path: string): DisplayRuntimeEntry {
+  const { runtimeToken, runtimeCycleId, runtimeIncludeSymbol } = raw
+  if (runtimeToken === undefined && runtimeCycleId === undefined && runtimeIncludeSymbol === undefined) return {}
+  requireCentral(typeof runtimeToken === 'string' && /^[a-z0-9_]+$/.test(runtimeToken),
+    path + '.runtimeToken', 'must be a lowercase runtime token')
+  requireCentral(typeof runtimeCycleId === 'number' && Number.isSafeInteger(runtimeCycleId) && runtimeCycleId >= 0,
+    path + '.runtimeCycleId', 'must be a nonnegative integer')
+  requireCentral(typeof runtimeIncludeSymbol === 'string' && KCONFIG_SYMBOL_RE.test(runtimeIncludeSymbol),
+    path + '.runtimeIncludeSymbol', 'must be a Kconfig symbol')
+  return { runtimeToken, runtimeCycleId, runtimeIncludeSymbol }
+}
+
 function readCentralStyle(raw: Record<string, unknown>, path: string): CentralStyle {
   const { usesWpm, supportsInvert, supportsRotate180, reflashRequired, requiresLvgl, preview } = raw
   requireCentral(typeof usesWpm === 'boolean', `${path}.usesWpm`, 'must be a boolean')
@@ -705,6 +762,7 @@ function readCentralStyle(raw: Record<string, unknown>, path: string): CentralSt
   requireCentral(typeof animated === 'boolean', `${path}.preview.animated`, 'must be a boolean')
   return {
     ...readCentralMetadata(raw, path),
+    ...readRuntimeEntry(raw, path),
     usesWpm,
     compatibleAddons: readCentralIds(raw.compatibleAddons, `${path}.compatibleAddons`),
     options: readCentralEntries(raw.options, `${path}.options`, readCentralOption),
@@ -1007,6 +1065,10 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
       errors.push('capability.lvgl_version must be a positive integer when present')
     }
 
+    for (const key of ['runtimeCycleSubsets', 'runtimeCycleOrder'] as const) {
+      if (cap[key] !== undefined && typeof cap[key] !== 'boolean') errors.push(`capability.${key} must be a boolean`)
+    }
+
     if (
       isNonEmptyString(cap.driver) &&
       !containsRuntimeUrl(cap.driver) &&
@@ -1025,6 +1087,7 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
         height_px: cap.height_px,
         orientation: cap.orientation as DisplayOrientation,
         split: cap.split,
+        ...readDisplayRuntimeCapabilities(input),
         rotation_supported: rotationSupported
       }
       if (cap.zmk_version !== undefined) validatedCapability.zmk_version = cap.zmk_version
@@ -1073,6 +1136,15 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
     const rawRotate180 = kc.rotate180Symbol ?? kc.rotate180
 
     validatedKconfig = {}
+    for (const key of RUNTIME_KCONFIG_KEYS) {
+      const symbol = kc[key]
+      if (symbol === undefined) continue
+      if (typeof symbol !== 'string' || !KCONFIG_SYMBOL_RE.test(symbol)) {
+        errors.push(`kconfig.${key} must be a valid CONFIG_* symbol`)
+      } else {
+        validatedKconfig[key] = symbol
+      }
+    }
     if (typeof kc.presetPrefix === 'string' && KCONFIG_PREFIX_RE.test(kc.presetPrefix)) {
       validatedKconfig.presetPrefix = kc.presetPrefix
     }
@@ -1228,6 +1300,7 @@ export function validateDisplayCatalog(input: unknown): DisplayCatalog {
 
       if (errors.length === startErrorCount && license !== null) {
         const preset: DisplayPreset = {
+          ...readRuntimeEntry(rawPreset, prefix),
           id: rawPreset.id as string,
           label: rawPreset.label as string,
           role: rawPreset.role as DisplayRole,
@@ -1406,6 +1479,10 @@ export function matchDisplayCatalog(
   }
 }
 
+function presetAcceptsDuration(preset: DisplayPreset): boolean {
+  return preset.defaultDurationMs !== undefined || preset.mode === 'animation' || preset.mode === 'slideshow'
+}
+
 /**
  * Emit deterministic, sorted `CONFIG_*` lines for a display preset selection.
  * Throws on unavailable presets, unsupported options, or invalid durations.
@@ -1438,10 +1515,7 @@ export function emitDisplayPresetKconfig(
     lines.push(`${invertedSymbol}=n`)
   }
 
-  const supportsDuration =
-    preset.defaultDurationMs !== undefined ||
-    preset.mode === 'animation' ||
-    preset.mode === 'slideshow'
+  const supportsDuration = presetAcceptsDuration(preset)
 
   if (options.durationMs !== undefined) {
     if (!isPositiveInt(options.durationMs)) {
@@ -1580,14 +1654,22 @@ export function inheritedDisplayConfigLines(catalog: DisplayCatalog, boardDefaul
   const managed = new Set([...getSharedDisplayKconfigSymbols(catalog),
     ...getManagedPairedDisplayKconfigSymbols(catalog), ...independentDisplaySymbols(catalog)])
   const lines = new Set<string>()
+  const flags = new Map<string, boolean>()
   for (const board of boardDefaults) {
     for (const [symbol, enabled] of readBoolKconfigSymbols(board)) {
-      if (enabled && managed.has(symbol)) lines.add(symbol + '=y')
+      if (managed.has(symbol) && (enabled || RUNTIME_SYMBOLS.includes(symbol))) {
+        flags.set(symbol, Boolean(flags.get(symbol) || enabled))
+      }
+    }
+    for (const role of ['central', 'peripheral'] as const) {
+      const symbol = runtimeSymbols(catalog, role).order
+      const order = readRuntimeOrder(board, symbol)
+      if (order.length) lines.add(`${symbol}="${order.join(',')}"`)
     }
     const { rgbControlOverlayTimeoutMs } = parseDisplayPanelOptions(catalog, board)
     if (rgbControlOverlayTimeoutMs !== undefined) lines.add(RGB_TIMEOUT + '=' + rgbControlOverlayTimeoutMs)
   }
-  return [...lines]
+  return [...[...flags].map(([symbol, enabled]) => symbol + (enabled ? '=y' : '=n')), ...lines]
 }
 
 function hasUnknownPairedChoice(catalog: DisplayCatalog, values: Map<string, boolean>): boolean {
@@ -1634,7 +1716,7 @@ export function emitPairedDisplayPresetKconfig(
 ): string[] {
   const patch: Partial<DisplayConfigPatch> = options
   const exclusiveKeys: (keyof DisplayConfigPatch)[] = ['presetId', 'centralPresetId', 'bongoCat', 'centralStyleId', 'centralAddonIds',
-    'centralStyleOptions', 'centralAddonOptions', 'durationMs']
+    'centralStyleOptions', 'centralAddonOptions', 'durationMs', ...DISPLAY_RUNTIME_KEYS]
   if (exclusiveKeys.some(key => patch[key] !== undefined)) {
     throw new Error('Cannot combine a paired display preset with independent display settings.')
   }
@@ -1687,7 +1769,8 @@ function emitCentralOptions(
 export function emitCentralStyleKconfig(
   inputStyle: CentralStyle,
   options: EmitCentralStyleKconfigOptions = {},
-  catalog = getSharpMipDisplayCatalog()
+  catalog = getSharpMipDisplayCatalog(),
+  cycleStyles: CentralStyle[] = []
 ): string[] {
   requireCentral(isPlainObject(inputStyle), 'style', 'must be an object')
   const style = readCentralStyle(inputStyle, 'style')
@@ -1696,7 +1779,7 @@ export function emitCentralStyleKconfig(
   const addons = [...new Set(options.addonIds)].map(id => {
     const addon = catalog.centralAddons?.find(entry => entry.id === id)
     if (!addon) throw new Error(`Unknown central add-on "${id}".`)
-    if (!isCentralAddonCompatible(style, addon)) {
+    if (![style, ...cycleStyles].some(entry => isCentralAddonCompatible(entry, addon))) {
       throw new Error(`Central add-on "${id}" is incompatible with style "${style.id}".`)
     }
     if (!isCentralAddonAvailable(addon)) throw new Error(`Central add-on "${id}" is unavailable.`)
@@ -1706,7 +1789,10 @@ export function emitCentralStyleKconfig(
   const lines = [
     `${style.kconfigSymbol}=y`,
     ...addons.map(addon => `${addon.kconfigSymbol}=y`),
-    ...emitCentralOptions(style.options, options.styleOptions, 'central style'),
+    ...emitCentralOptions([...new Map([
+      ...cycleStyles.flatMap(entry => entry.options).filter(option => hasOwn(options.styleOptions ?? {}, option.id)),
+      ...style.options
+    ].map(option => [option.id, option])).values()], options.styleOptions, 'central style'),
     ...emitCentralOptions(addons.flatMap(addon => addon.subOptions), options.addonOptions, 'central add-on')
   ]
 
@@ -1724,6 +1810,153 @@ export function emitCentralStyleKconfig(
   return lines.sort(codeUnitSort)
 }
 
+const DISPLAY_RUNTIME_FLAGS = [
+  'centralRuntimeSwitch', 'centralRuntimePersist', 'runtimeArtSwitch', 'runtimeArtPersist', 'runtimeArtAnim'
+] as const
+const DISPLAY_RUNTIME_KEYS = [...DISPLAY_RUNTIME_FLAGS, 'centralRuntimeCycleIds', 'runtimeArtCycleIds'] as const
+const RANDOM_ART = 'random_boot_balloon_mountain'
+const URCHIN = 'anim_urchin_loop'
+
+export function displayRuntimeEntries(catalog: DisplayCatalog, role: DisplayRole) {
+  const entries = role === 'central'
+    ? (catalog.centralStyles ?? []).filter(isCentralStyleAvailable)
+    : catalog.presets.filter(preset => preset.role === 'peripheral' && isDisplayPresetAvailable(preset))
+  return entries.filter(entry => entry.runtimeCycleId !== undefined)
+    .sort((a, b) => a.runtimeCycleId! - b.runtimeCycleId!)
+}
+
+export function rotateDisplayCycle(ids: string[], start?: string): string[] {
+  const index = start === undefined ? -1 : ids.indexOf(start)
+  return index > 0 ? [...ids.slice(index), ...ids.slice(0, index)] : ids
+}
+
+function runtimeSymbols(catalog: DisplayCatalog, role: DisplayRole) {
+  const kc = catalog.kconfig
+  return role === 'central' ? {
+    enabled: kc.centralRuntimeSwitch ?? SHARP_MIP_CENTRAL_RUNTIME_SWITCH,
+    persist: kc.centralRuntimePersist ?? 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_PERSIST',
+    order: kc.centralRuntimeOrder ?? CENTRAL_ORDER
+  } : {
+    enabled: kc.runtimeArtSwitch ?? 'CONFIG_SHARP_MIP_RUNTIME_ART_SWITCH',
+    persist: kc.runtimeArtPersist ?? 'CONFIG_SHARP_MIP_RUNTIME_ART_PERSIST',
+    order: kc.runtimeArtOrder ?? ART_ORDER
+  }
+}
+
+function readRuntimeOrder(conf: string | readonly string[], symbol: string): string[] {
+  const lines = typeof conf === 'string' ? conf.split(/\r\n?|\n/) : conf
+  const assignment = new RegExp(`^\\s*${symbol}\\s*=\\s*"([^"]*)"\\s*(?:#.*)?$`)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const match = assignment.exec(lines[i])
+    if (match) return match[1].split(',').map(token => token.trim()).filter(Boolean)
+  }
+  return []
+}
+
+export function readDisplayRuntimeCycle(
+  catalog: DisplayCatalog, role: DisplayRole, conf: string | readonly string[], start?: string
+) {
+  const flags = readBoolKconfigSymbols(conf)
+  const symbols = runtimeSymbols(catalog, role)
+  const entries = displayRuntimeEntries(catalog, role)
+  const animation = flags.get(ART_ANIM)
+  const included = entries.filter(entry => {
+    if (entry.id === start) return true
+    if (role === 'peripheral' && start === RANDOM_ART && entry.id !== URCHIN) return true
+    if (entry.id === URCHIN) return animation ?? false
+    return !catalog.capability.runtimeCycleSubsets || flags.get(entry.runtimeIncludeSymbol!) !== false
+  })
+  const order = catalog.capability.runtimeCycleOrder
+    ? readRuntimeOrder(conf, symbols.order).map(token => included.find(entry => entry.runtimeToken === token)?.id)
+    : []
+  return {
+    enabled: flags.get(symbols.enabled) ?? false,
+    persist: flags.get(symbols.persist),
+    animation,
+    ids: rotateDisplayCycle([...new Set([...order.filter((id): id is string => id !== undefined),
+      ...included.map(entry => entry.id)])], start)
+  }
+}
+
+function validateRuntimeCycleIds(catalog: DisplayCatalog, role: DisplayRole, ids: string[] | undefined) {
+  if (ids === undefined) return
+  const known = displayRuntimeEntries(catalog, role)
+  if (!Array.isArray(ids) || ids.length < 2 || new Set(ids).size !== ids.length ||
+      ids.some(id => !known.some(entry => entry.id === id))) {
+    throw new Error('Choose at least two unique screens for each key cycle.')
+  }
+}
+
+function planRuntimeCycle(
+  catalog: DisplayCatalog, role: DisplayRole, patch: DisplayConfigPatch, conf: string,
+  boardDefaults: readonly string[], start: string | undefined, managed: Set<string>, lines: string[]
+) {
+  const central = role === 'central'
+  const requested = central ? patch.centralRuntimeSwitch : patch.runtimeArtSwitch
+  const persist = central ? patch.centralRuntimePersist : patch.runtimeArtPersist
+  const ids = central ? patch.centralRuntimeCycleIds : patch.runtimeArtCycleIds
+  const animation = central ? undefined : patch.runtimeArtAnim
+  const symbols = runtimeSymbols(catalog, role)
+  const { runtimeCycleSubsets: subsets, runtimeCycleOrder: customOrder } = catalog.capability
+  const inherited = readDisplayRuntimeCycle(catalog, role, conf, start)
+  const enabled = requested ?? inherited.enabled
+  const artAnim = enabled && !central && (animation ?? (ids && subsets ? ids.includes(URCHIN) : undefined) ??
+    inherited.animation ?? start === URCHIN)
+  if (requested === undefined && persist === undefined && ids === undefined && animation === undefined) {
+    return { enabled, artAnim, ids: inherited.ids }
+  }
+  validateRuntimeCycleIds(catalog, role, ids)
+  const entries = displayRuntimeEntries(catalog, role)
+  if (ids && enabled && start && (start === RANDOM_ART
+    ? entries.some(entry => entry.id !== URCHIN && !ids.includes(entry.id)) : !ids.includes(start))) {
+    throw new Error('The key cycle must include its startup screens.')
+  }
+  const assignFlag = (symbol: string, value: boolean) => lines.push(symbol + (value ? '=y' : '=n'))
+  if (requested !== undefined) assignFlag(symbols.enabled, enabled)
+  if (enabled && (persist !== undefined || (requested && !inherited.enabled))) {
+    assignFlag(symbols.persist, persist ?? inherited.persist ?? true)
+  }
+  if (!enabled) managed.add(symbols.persist)
+  if (!central) {
+    if (enabled && animation !== undefined && ids && subsets && animation !== ids.includes(URCHIN) && start !== URCHIN) {
+      throw new Error('Urchin Loop must have the same setting in the artwork cycle and animation flag.')
+    }
+    if (enabled && (animation !== undefined || ids !== undefined && subsets || (requested && !inherited.enabled))) {
+      const includeAnimation = animation ?? (ids && subsets ? ids.includes(URCHIN) : undefined) ??
+        inherited.animation ?? true
+      assignFlag(ART_ANIM, includeAnimation)
+    }
+    if (!enabled) managed.add(ART_ANIM)
+  }
+  if (subsets && (ids !== undefined || !enabled)) {
+    for (const entry of entries) {
+      const symbol = entry.runtimeIncludeSymbol!
+      if (symbol === ART_ANIM) continue
+      managed.add(symbol)
+      if (!enabled || !ids) continue
+      if (!ids.includes(entry.id)) assignFlag(symbol, false)
+      else if (boardDefaults.some(board => readBoolKconfigSymbols(board).get(symbol) === false)) assignFlag(symbol, true)
+    }
+  }
+  if (customOrder && (ids !== undefined || !enabled)) {
+    managed.add(symbols.order)
+    const order = ids && enabled ? ids : []
+    const defaultOrder = entries.filter(entry => order.includes(entry.id)).map(entry => entry.id)
+    const rotatedDefault = rotateDisplayCycle(defaultOrder, order[0])
+    const isDefault = order.every((id, idx) => rotatedDefault[idx] === id)
+    if (!isDefault || boardDefaults.some(board => readRuntimeOrder(board, symbols.order).length > 0)) {
+      const encoded = isDefault ? '' : order.map(id => entries.find(entry => entry.id === id)!.runtimeToken).join(',')
+      lines.push(`${symbols.order}="${encoded}"`)
+    }
+  }
+  const emittedAnimation = lines.includes(ART_ANIM + '=y')
+  return {
+    enabled,
+    artAnim: enabled && (artAnim || emittedAnimation || start === URCHIN),
+    ids: ids && subsets ? ids : inherited.ids
+  }
+}
+
 /** Plan the same assignments and removals for the browser diff and companion writer. */
 export function planDisplayConfigPatch(
   catalog: DisplayCatalog,
@@ -1733,7 +1966,13 @@ export function planDisplayConfigPatch(
 ) {
   const patch = normalizeDisplayConfigPatch(input)
   const defaults = boardDefaults.length ? boardDefaults : ['']
+  const effectiveConf = [...inheritedDisplayConfigLines(catalog, boardDefaults), conf].join('\n')
   const effective = defaults.map(board => readBoolKconfigSymbols(board + '\n' + conf))
+  for (const key of DISPLAY_RUNTIME_FLAGS) {
+    if (patch[key] !== undefined && typeof patch[key] !== 'boolean') throw new Error('Invalid runtime display flag.')
+  }
+  validateRuntimeCycleIds(catalog, 'central', patch.centralRuntimeCycleIds)
+  validateRuntimeCycleIds(catalog, 'peripheral', patch.runtimeArtCycleIds)
   if (effective.some(values => hasUnknownPairedChoice(catalog, values))) {
     throw new Error('Cannot replace an unknown paired display selector.')
   }
@@ -1750,11 +1989,15 @@ export function planDisplayConfigPatch(
     }
     lines.push(...emitPairedDisplayPresetKconfig(catalog, patch.pairedPresetId, patch))
     for (const symbol of independentDisplaySymbols(catalog)) managed.add(symbol)
+    if (catalog.capability.runtimeCycleOrder) {
+      for (const role of ['central', 'peripheral'] as const) {
+        const { order } = runtimeSymbols(catalog, role)
+        if (boardDefaults.some(board => readRuntimeOrder(board, order).length)) lines.push(order + '=""')
+      }
+    }
   } else {
     // Independent edits only replace the roles explicitly selected by the caller.
-    if (patch.durationMs !== undefined && patch.presetId === undefined) {
-      throw new Error('Display duration requires an artwork preset.')
-    }
+
     const pairedActive = effective.some(values => values.get(PAIRED_ENABLE_SYMBOL) ??
       [...values].some(([symbol, enabled]) => enabled && symbol.startsWith(PAIRED_SELECTOR_PREFIX)))
     if (pairedActive) lines.push(PAIRED_ENABLE_SYMBOL + '=n')
@@ -1763,6 +2006,16 @@ export function planDisplayConfigPatch(
     const ids = [patch.presetId, patch.centralPresetId]
     if (patch.bongoCat && !ids.includes(SHARP_MIP_BONGO_CAT_PRESET_ID)) ids.push(SHARP_MIP_BONGO_CAT_PRESET_ID)
     const style = catalog.centralStyles?.find(entry => entry.id === patch.centralStyleId)
+    const selectedPreset = catalog.presets.find(entry => entry.id === patch.presetId)
+    const artwork = selectedPreset?.role === 'peripheral' ? selectedPreset : undefined
+    const leftCycle = planRuntimeCycle(catalog, 'central', patch, effectiveConf, boardDefaults,
+      style?.id, managed, lines)
+    const rightCycle = planRuntimeCycle(catalog, 'peripheral', patch, effectiveConf, boardDefaults,
+      artwork?.id, managed, lines)
+    const runtimeDuration = rightCycle.artAnim && (!selectedPreset || !presetAcceptsDuration(selectedPreset))
+    if (patch.durationMs !== undefined && !selectedPreset && !runtimeDuration) {
+      throw new Error('Display duration requires an artwork preset.')
+    }
     const supportsInvert = style?.supportsInvert || catalog.presets.some(p => ids.includes(p.id) && p.supportsInvert)
     for (const id of ids) {
       if (id === undefined) continue
@@ -1774,7 +2027,7 @@ export function planDisplayConfigPatch(
       roles.add(preset.role)
       lines.push(...emitDisplayPresetKconfig(catalog, id, {
         inverted: preset.supportsInvert || !supportsInvert ? patch.inverted : undefined, rotate180: patch.rotate180,
-        durationMs: id === patch.presetId ? patch.durationMs : undefined
+        durationMs: id === patch.presetId && !runtimeDuration ? patch.durationMs : undefined
       }))
     }
     for (const preset of catalog.presets) {
@@ -1789,25 +2042,39 @@ export function planDisplayConfigPatch(
       }
       managed.add(catalog.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL)
     }
+    if (runtimeDuration && patch.durationMs !== undefined) {
+      if (!Number.isSafeInteger(patch.durationMs) || patch.durationMs < MIN_DISPLAY_DURATION_MS ||
+          patch.durationMs > MAX_DISPLAY_DURATION_MS) throw new RangeError('Invalid display duration.')
+      lines.push(`${catalog.kconfig.durationMsSymbol ?? DEFAULT_DURATION_MS_SYMBOL}=${patch.durationMs}`)
+    }
     if (patch.centralStyleId !== undefined) {
       if (!style) throw new Error(`Unknown central style "${patch.centralStyleId}".`)
+      const cycleStyles = leftCycle.enabled
+        ? (catalog.centralStyles ?? []).filter(entry => leftCycle.ids.includes(entry.id))
+        : []
       lines.push(...emitCentralStyleKconfig(style, {
         addonIds: patch.centralAddonIds,
         styleOptions: patch.centralStyleOptions,
         addonOptions: patch.centralAddonOptions,
         inverted: style.supportsInvert ? patch.inverted : undefined,
         rotate180: style.supportsRotate180 ? patch.rotate180 : undefined
-      }, catalog))
+      }, catalog, cycleStyles))
       for (const symbol of getManagedCentralDisplayKconfigSymbols(catalog)) managed.add(symbol)
+      for (const option of cycleStyles.flatMap(entry => entry.options)) managed.delete(option.kconfigSymbol)
     } else if (patch.centralAddonIds || patch.centralStyleOptions || patch.centralAddonOptions) {
       throw new Error('Central options and add-ons require a central style.')
     }
     if (!roles.size && !style) {
-      if (patch.bongoCat === undefined) throw new Error('A display selection is required.')
+      if (patch.bongoCat === undefined && !DISPLAY_RUNTIME_KEYS.some(key => patch[key] !== undefined)) {
+        throw new Error('A display selection is required.')
+      }
       lines.push(...emitPanelFlags(catalog, patch))
     }
-    const staleCat = style && style.id !== 'default' && !ids.includes(SHARP_MIP_BONGO_CAT_PRESET_ID) &&
-      effective.some(values => values.get(SHARP_MIP_BONGO_CAT_SYMBOL) && !values.get(SHARP_MIP_CENTRAL_RUNTIME_SWITCH))
+    const staleCat = !ids.includes(SHARP_MIP_BONGO_CAT_PRESET_ID) && effective.some(values =>
+      values.get(SHARP_MIP_BONGO_CAT_SYMBOL) && !(patch.centralRuntimeSwitch ?? values.get(SHARP_MIP_CENTRAL_RUNTIME_SWITCH)) &&
+      (style ? style.id !== 'default' : catalog.centralStyles?.some(entry =>
+        entry.id !== 'default' && values.get(entry.kconfigSymbol))))
+
     if (staleCat) patch.bongoCat = false
     if (patch.bongoCat === false) lines.push(SHARP_MIP_BONGO_CAT_SYMBOL + '=n')
     lines.push(...emitRgbOverlay(catalog, patch))
@@ -1817,6 +2084,7 @@ export function planDisplayConfigPatch(
   for (const board of boardDefaults) {
     for (const [symbol, enabled] of readBoolKconfigSymbols(board)) {
       if (!enabled || !managed.has(symbol) || assigned.has(symbol)) continue
+      if (symbol.includes('_RUNTIME_INCLUDE_') && !catalog.capability.runtimeCycleSubsets) continue
       if (!patch.pairedPresetId && symbol.startsWith(PAIRED_SELECTOR_PREFIX)) continue
       lines.push(symbol + '=n')
     }

@@ -231,7 +231,7 @@ describe('publishKeymap', () => {
     expect(reload).not.toHaveBeenCalled()
     expect(editor.stagedDisplayConfig).toBe(staged)
     expect(editor.saveNotice?.messages).toEqual([
-      'Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
+      'Bongo Cat requires Keebart Mod or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
     ])
   })
 
@@ -253,7 +253,7 @@ describe('publishKeymap', () => {
     await expect(publishKeymap(editor, { write: blockedWrite, reload: vi.fn() })).resolves.toBe(false)
     expect(blockedWrite).not.toHaveBeenCalled()
     expect(editor.saveNotice?.messages).toEqual([
-      'Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
+      'Bongo Cat requires Keebart Mod or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
     ])
 
     editor.resetForTests()

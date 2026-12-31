@@ -45,7 +45,7 @@
       aria-label={side === 'left' ? 'Left OLED preview' : 'Right OLED preview'}>
       {#key `${id}-${mode}`}
         <canvas width="64" height="128" data-preset={id} data-side={side}
-          use:paintOled={{ id, side, live: mode !== 'idle' }} aria-hidden="true"></canvas>
+          use:paintOled={{ id, side, live: mode === 'preview' }} aria-hidden="true"></canvas>
       {/key}
     </span>
     {#if !compact}<span>{side === 'left' ? 'Left' : 'Right'}</span>{/if}
@@ -55,9 +55,11 @@
 <script lang="ts">
   import { isPairedDisplayPresetAvailable, type PairedDisplayPreset } from '@keymap-editor/keymap-core'
   import PairedScreen from './PairedScreen.svelte'
+  import SharpMipScreen from './SharpMipScreen.svelte'
 
-  let { themes, selectedId, inverted, rotate180, oled = false, onSelect }: {
+  let { themes, selectedId, inverted, rotate180, oled = false, stationary = false, onSelect }: {
     oled?: boolean
+    stationary?: boolean
     themes: PairedDisplayPreset[]
     selectedId: string
     inverted: boolean
@@ -90,6 +92,7 @@
         type="button"
         class="display-preset-card"
         aria-pressed={selected}
+        aria-label={stationary ? theme.name : undefined}
         onclick={() => onSelect(theme.id)}
       >
         <span class="display-preset-title-row">
@@ -100,6 +103,14 @@
           {#each sides as side}
             {#if oled}
               {@render oledScreen(theme.id, side)}
+            {:else if stationary}
+              {#if side === 'right'}
+                <svg class="matched-link" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="2" width="14" height="14" aria-hidden="true">
+                  <path d="M10 13.5a4 4 0 0 0 5.7 0l3.8-3.8a4 4 0 0 0-5.7-5.7L12 5.8m2 4.7a4 4 0 0 0-5.7 0l-3.8 3.8a4 4 0 0 0 5.7 5.7l1.8-1.8" />
+                </svg>
+              {/if}
+              <SharpMipScreen presetId={theme.id} {side} elapsedMs={0} {inverted} {rotate180} compact />
             {:else}
               <PairedScreen presetId={theme.id} {side} {inverted} {rotate180} />
             {/if}

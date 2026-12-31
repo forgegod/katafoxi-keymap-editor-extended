@@ -18,6 +18,7 @@ import {
   applyDisplayConfigPatch,
   findPairedIncompatibleDisplayBindings,
   parsePairedDisplayPresetKconfig,
+  readDisplayRuntimeCycle,
   findIncompatibleCentralStyleForBongoCat,
   getManagedCentralDisplayKconfigSymbols,
   getSharedDisplayKconfigSymbols,
@@ -341,7 +342,7 @@ describe('display configuration mode changes', () => {
     }
     expect(() => applyDisplayConfigPatch(pairedCatalog, source, {
       confPath, centralStyleId: 'compact', bongoCat: true
-    })).toThrow(/requires the Default/)
+    })).toThrow(/requires Keebart Mod/)
   })
 
   it('comments obsolete assignments in place and preserves unrelated bytes and shared flags', () => {
@@ -1446,5 +1447,86 @@ describe('emitDisplayPresetKconfig', () => {
     const noRotateCatalog = validateDisplayCatalog(noRotateInput)
     expect(() => emitDisplayPresetKconfig(noRotateCatalog, 'status-static', { rotate180: true }))
       .toThrow(/180-degree rotation/)
+  })
+})
+
+describe('Sharp MiP runtime cycles', () => {
+  const catalog = getSharpMipDisplayCatalog()
+  const confPath = 'config/keyboard.conf'
+  const centralOrder = 'CONFIG_SHARP_MIP_CENTRAL_RUNTIME_ORDER'
+  const artOrder = 'CONFIG_SHARP_MIP_RUNTIME_ART_ORDER'
+
+  it('uses the companion enum order rotated to Start without emitting an order for a rotation', () => {
+    expect(catalog.centralStyles?.find(style => style.id === 'default')).toMatchObject({
+      label: 'Keebart Mod', kconfigSymbol: 'CONFIG_SHARP_MIP_CENTRAL_STYLE_DEFAULT'
+    })
+    const ids = readDisplayRuntimeCycle(catalog, 'central', '', 'compact').ids
+    expect(ids).toEqual(['compact', 'wpm_gauge', 'battery_minimal', 'bold_type', 'default', 'strata'])
+    const content = applyDisplayConfigPatch(catalog, '', {
+      confPath, centralStyleId: 'compact', centralRuntimeSwitch: true, centralRuntimeCycleIds: ids
+    })
+    expect(content).not.toContain(centralOrder)
+    expect(content).toContain('CONFIG_SHARP_MIP_CENTRAL_RUNTIME_PERSIST=y')
+  })
+
+  it('clears stale order and restores an inherited negative include when returning to default order', () => {
+    const source = `${centralOrder}="compact,default,bold_type"\r\n# keep\r\n`
+    const patch = {
+      confPath, centralStyleId: 'compact', centralRuntimeSwitch: true,
+      centralRuntimeCycleIds: ['compact', 'bold_type', 'default']
+    }
+    const content = applyDisplayConfigPatch(catalog, source, patch, [
+      `${centralOrder}="compact,default,bold_type"\nCONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_DEFAULT=n`
+    ])
+    expect(content).toContain(`${centralOrder}=""\r\n# keep\r\n`)
+    expect(content).toContain('CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_DEFAULT=y\r\n')
+    expect(content).toContain('CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_STRATA=n\r\n')
+    expect(applyDisplayConfigPatch(catalog, source, patch)).toContain(`# ${centralOrder}=`)
+    const disabled = applyDisplayConfigPatch(catalog, source, { confPath, centralRuntimeSwitch: false })
+    expect(disabled).toContain(`# ${centralOrder}=`)
+  })
+
+  it('enables settings for styles in the active runtime subset and uses runtime Urchin duration', () => {
+    const content = applyDisplayConfigPatch(catalog, 'CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y\n', {
+      confPath, centralStyleId: 'strata', centralRuntimeSwitch: true, centralRuntimeCycleIds: ['strata', 'default', 'compact'],
+      centralAddonIds: ['modifiers'], centralStyleOptions: { base_layer_second: true },
+      presetId: 'static_mountain', runtimeArtSwitch: true, runtimeArtPersist: false,
+      runtimeArtCycleIds: ['static_mountain', 'static_balloon', 'anim_urchin_loop'], durationMs: 4800
+    })
+    expect(content).toContain('CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=y')
+    expect(content).toContain('CONFIG_SHARP_MIP_CENTRAL_MODIFIERS=y')
+    expect(content).toContain('CONFIG_SHARP_MIP_STRATA_BASE_LAYER_SECOND=y')
+    expect(content).toContain(`${artOrder}="mountain,balloon,urchin_loop"`)
+    expect(content).toContain('CONFIG_SHARP_MIP_RUNTIME_ART_ANIM=y')
+    expect(content).toContain('CONFIG_SHARP_MIP_RUNTIME_ART_PERSIST=n')
+    expect(content).toContain('CONFIG_SHARP_MIP_ART_DURATION_MS=4800')
+    expect(readDisplayRuntimeCycle(catalog, 'peripheral', content, 'static_mountain').ids)
+      .toEqual(['static_mountain', 'static_balloon', 'anim_urchin_loop'])
+    expect(applyDisplayConfigPatch(catalog, content, { confPath, centralRuntimeSwitch: false }))
+      .toContain('CONFIG_SHARP_MIP_CENTRAL_BONGO_CAT=n')
+  })
+
+  it('keeps the explicit duration when Urchin Loop is also the startup artwork', () => {
+    const content = applyDisplayConfigPatch(catalog, '', {
+      confPath, presetId: 'anim_urchin_loop', runtimeArtSwitch: true,
+      runtimeArtCycleIds: ['anim_urchin_loop', 'static_balloon'], durationMs: 4800
+    })
+    expect(content.match(/^CONFIG_SHARP_MIP_ART_DURATION_MS=.*$/gm)).toEqual([
+      'CONFIG_SHARP_MIP_ART_DURATION_MS=4800'
+    ])
+  })
+
+  it('clears both independent cycles for Matched sets and leaves old forks on the fixed cycle', () => {
+    const patch = {
+      confPath, centralStyleId: 'compact', centralRuntimeSwitch: true,
+      centralRuntimeCycleIds: ['compact', 'default'], presetId: 'static_balloon', runtimeArtSwitch: true,
+      runtimeArtCycleIds: ['static_balloon', 'anim_urchin_loop']
+    }
+    const legacy = { ...catalog, capability: { ...catalog.capability, runtimeCycleSubsets: false, runtimeCycleOrder: false } }
+    expect(applyDisplayConfigPatch(legacy, '', patch)).not.toMatch(/_INCLUDE_|_ORDER/)
+    const source = `${applyDisplayConfigPatch(catalog, '', patch)}${artOrder}="balloon,urchin_loop"\n`
+    const paired = applyDisplayConfigPatch(catalog, source, { confPath, pairedPresetId: 'famyliar' })
+    expect(paired).not.toMatch(/^CONFIG_SHARP_MIP_.*RUNTIME_/m)
+    expect(() => applyDisplayConfigPatch(catalog, '', { ...patch, pairedPresetId: 'famyliar' })).toThrow(/Cannot combine/)
   })
 })

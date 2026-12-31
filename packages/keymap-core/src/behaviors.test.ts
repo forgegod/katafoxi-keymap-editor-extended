@@ -120,7 +120,7 @@ describe('&sharp_mip_art_next custom shield behavior', () => {
     expect(isInstantBehavior(behavior!)).toBe(true)
     expect(BEHAVIOR_ROLE_ORDER).not.toContain('&sharp_mip_art_next')
     expect(behaviorFirmwareNote('&sharp_mip_art_next')).toBe(
-      'Firmware: requires local sharp_mip shield with CONFIG_ZMK_DISPLAY=y, CONFIG_SHARP_MIP_WIDGET_STATUS=y, CONFIG_SHARP_MIP_RUNTIME_ART_SWITCH=y, and the sharp_mip_art_next.dtsi include/node (DT node name art_next <= 8 chars for split BLE; incompatible with CONFIG_SHARP_MIP_DISPLAY_PRESET_URCHIN_LOOP=y). Non-persistent static switching; physical split-keyboard verification pending. This editor does not add the .dtsi include or change firmware configuration; it only stages the binding.'
+      'Advance the Right screen through its configured artwork cycle. Enable key switching in Display combinations and include behaviors/sharp_mip_art_next.dtsi in your firmware keymap.'
     )
     expect(zmkBehaviorDocsUrl('&sharp_mip_art_next')).toBe(
       'https://github.com/forgegod/keebart-zmk-config/blob/main/docs/display-combinations.md#runtime-artwork-switcher'
@@ -185,7 +185,7 @@ describe('&sharp_mip_central_style_next custom shield behavior', () => {
     expect(isInstantBehavior(behavior!)).toBe(true)
     expect(BEHAVIOR_ROLE_ORDER).not.toContain('&sharp_mip_central_style_next')
     expect(behaviorFirmwareNote('&sharp_mip_central_style_next')).toBe(
-      'Firmware: requires local sharp_mip shield with CONFIG_ZMK_DISPLAY=y, CONFIG_SHARP_MIP_WIDGET_STATUS=y, CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y, and the sharp_mip_central_style_next.dtsi include/node (DT node name csty_nxt <= 8 chars; central-only, no split BLE traffic). Optional CONFIG_SHARP_MIP_CENTRAL_RUNTIME_PERSIST=y saves sharp_mip/style/idx after 1s; cycles default, strata, compact, wpm_gauge, battery_minimal, and bold_type. This editor does not add the .dtsi include or change firmware configuration; it only stages the binding.'
+      'Advance the Left screen through its configured style cycle. Enable key switching in Display combinations and include behaviors/sharp_mip_central_style_next.dtsi in your firmware keymap.'
     )
     expect(zmkBehaviorDocsUrl('&sharp_mip_central_style_next')).toBe(
       'https://github.com/forgegod/keebart-zmk-config/blob/main/docs/display-combinations.md#runtime-central-style-switcher'

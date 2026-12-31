@@ -13,9 +13,8 @@
   import { editor } from '../../editor.svelte.js'
   import { oledScreen } from '../DisplayCombinations/PairedThemes.svelte'
   import { getKeyStyles } from '../../key-units'
-  import PairedScreen from '../DisplayCombinations/PairedScreen.svelte'
   import type { ActiveDisplayPreviews } from '../../display-combinations'
-  import { configuredPreview, customFrames, displayPlaying, liveDisplayPreview } from '../DisplayCombinations/paired-preview.svelte.js'
+  import { configuredPreview, customFrames, displayPlaying, liveBoardFrames, liveDisplayPreview } from '../DisplayCombinations/paired-preview.svelte.js'
   import SharpMipScreen from '../DisplayCombinations/SharpMipScreen.svelte'
   import Key from './Keys/Key.svelte'
 
@@ -74,14 +73,17 @@
 
   const preview = $derived($liveDisplayPreview ?? configuredPreview(displayPreviews, editor.displayConfLines, editor.stagedDisplayConfig))
   const custom = $derived(firmwareSlots?.length && preview?.kind === 'custom' ? preview : undefined)
+  const liveFrames = $derived($liveDisplayPreview ? $liveBoardFrames : undefined)
+  const usingLiveCustom = $derived(Boolean(liveFrames?.custom))
   let elapsed = $state(0)
   $effect(() => {
     const config = custom
-    if (!config || !$displayPlaying) return
+    if (!config || !$displayPlaying || usingLiveCustom) return
     return startSimulatorClock('always', false, delta => { elapsed += delta },
       () => nextCustomFrameDelay(config, 0, untrack(() => elapsed)))
   })
   const frames = $derived(custom && customFrames(custom, editor.hostLegendLayerNames, elapsed))
+
 
   const wired = $derived(editor.source === 'demo' && !editor.schemeMode && !firmwareSlots
     ? editor.displayConfig?.preview : null)
@@ -204,9 +206,9 @@
         {#if oledTheme}
           {@render oledScreen(oledTheme.id, side, $liveDisplayPreview ? 'preview' : 'idle')}
         {:else if preview?.kind === 'paired'}
-          <PairedScreen presetId={preview.presetId} {side} inverted={preview.inverted} {rotate180} compact />
+          <SharpMipScreen presetId={preview.presetId} {side} frameBytes={side === 'left' ? liveFrames?.rgb : undefined} inverted={preview.inverted} {rotate180} compact />
         {:else}
-          <SharpMipScreen {side} frameBytes={frames?.[side]} inverted={preview?.inverted} {rotate180} compact />
+          <SharpMipScreen {side} frameBytes={(side === 'left' ? liveFrames?.rgb : undefined) ?? liveFrames?.custom?.[side] ?? frames?.[side]} inverted={preview?.inverted} {rotate180} compact />
         {/if}
       </div>
     {/each}

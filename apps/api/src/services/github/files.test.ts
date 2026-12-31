@@ -867,6 +867,23 @@ describe('commitChanges', () => {
     })
   })
 
+  it.each([true, false])('writes subset and order only when the pinned shield declares support (%s)', async supported => {
+    const metadata = 'boards/shields/sharp_mip/presets.json'
+    const request = mockGithub({
+      ...displayFiles,
+      ...gitCommitEndpoints('main'),
+      ...(supported ? { [metadata]: JSON.stringify({ capability: { runtimeCycleSubsets: true, runtimeCycleOrder: true } }) } : {})
+    })
+    await commitDisplay({
+      confPath, centralStyleId: 'compact', centralRuntimeSwitch: true,
+      centralRuntimeCycleIds: ['compact', 'default', 'bold_type']
+    })
+    const content = treeBlobs(request).tree?.at(-1)?.content ?? ''
+    expect(content).toContain('CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y')
+    expect(content.includes('CONFIG_SHARP_MIP_CENTRAL_RUNTIME_ORDER="compact,default,bold_type"')).toBe(supported)
+    expect(content.includes('CONFIG_SHARP_MIP_CENTRAL_RUNTIME_INCLUDE_STRATA=n')).toBe(supported)
+  })
+
   it('commits standalone central style + Raw HID telemetry and comments out obsolete central lines on switch', async () => {
     const request = mockGithub({
       ...displayFiles,
@@ -948,7 +965,7 @@ describe('commitChanges', () => {
       [confPath]: displayFiles[confPath] + 'CONFIG_SHARP_MIP_CENTRAL_STYLE_STRATA=y\r\n'
     })
     await expect(commitDisplay({ confPath, ...patch })).rejects.toThrow(
-      'Bongo Cat requires the Default central style or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
+      'Bongo Cat requires Keebart Mod or CONFIG_SHARP_MIP_CENTRAL_RUNTIME_SWITCH=y.'
     )
     expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
   })
