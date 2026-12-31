@@ -485,11 +485,21 @@ async function expectPinnedFooter(panel: Locator, feedback: Locator) {
 
 async function checkExplanations(page: Page, marks: Locator, directory: string, info: TestInfo) {
   const explanations = marks.getByRole('button', { name: 'Explanations', exact: true })
+  const chevron = explanations.locator('svg.chevron')
   const sample = marks.locator('.mini-keycap').first()
   const narrow = page.viewportSize()!.width <= 640
+
+  async function expectDisclosureState(expanded: boolean) {
+    await expect(explanations).toHaveAttribute('aria-expanded', String(expanded))
+    await expect(chevron).toHaveCSS('transform', expanded ? 'matrix(-1, 0, 0, -1, 0, 0)' : 'none')
+  }
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.evaluate(() => document.fonts.ready)
   await explanations.scrollIntoViewIfNeeded()
-  await expect(explanations).toHaveAttribute('aria-expanded', 'false')
+  await expect(chevron).toHaveCSS('transition-property', 'transform')
+  await expect(chevron).toHaveCSS('transition-duration', '0.15s')
+  await expectDisclosureState(false)
   if (narrow) await expect(sample).toBeHidden()
   else await expect(sample).toBeVisible()
   await audit(marks, 'Symbol difference marks collapsed', info)
@@ -504,16 +514,16 @@ async function checkExplanations(page: Page, marks: Locator, directory: string, 
 
   const states = [await readAnchors()]
   await explanations.click()
-  await expect(explanations).toHaveAttribute('aria-expanded', 'true')
+  await expectDisclosureState(true)
   await expect(sample).toBeVisible()
   states.push(await readAnchors())
   await explanations.click()
-  await expect(explanations).toHaveAttribute('aria-expanded', 'false')
+  await expectDisclosureState(false)
   states.push(await readAnchors())
 
   await focusWithKeyboard(page, explanations)
   await explanations.press('Enter')
-  await expect(explanations).toHaveAttribute('aria-expanded', 'true')
+  await expectDisclosureState(true)
   await expect(explanations).toBeFocused()
   await expect(sample).toBeVisible()
   states.push(await readAnchors())
@@ -521,9 +531,10 @@ async function checkExplanations(page: Page, marks: Locator, directory: string, 
   await noPageOverflow(page, 'Symbol difference marks expanded')
   await capture(page, directory, '03a-symbol-difference-marks-expanded')
   await explanations.press('Enter')
-  await expect(explanations).toHaveAttribute('aria-expanded', 'false')
+  await expectDisclosureState(false)
   states.push(await readAnchors())
   await noPageOverflow(page, 'Symbol difference marks collapsed')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
 
   for (const [index, selector] of ['.align-key', '.compared', '.mark-details', '.mini-keycap'].entries()) {
     const anchors = states.flatMap(state => state[index] ?? [])

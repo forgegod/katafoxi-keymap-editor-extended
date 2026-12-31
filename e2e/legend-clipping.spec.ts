@@ -373,6 +373,7 @@ for (const theme of ['light', 'dark'] as const) {
       const sample = marks.locator('.mini-keycap').first()
       const narrow = viewport.width <= 640
       await explanations.scrollIntoViewIfNeeded()
+      await expect(chevron).toHaveCSS('transition-duration', '0s')
 
       async function readLayout(expanded: boolean) {
         await expect(explanations).toHaveAttribute('aria-expanded', String(expanded))
@@ -511,7 +512,7 @@ for (const theme of ['light', 'dark'] as const) {
         const { scrollTop, scrollHeight, clientHeight } = await appTop.evaluate(el => ({
           scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight
         }))
-        if (scrollHeight > clientHeight) expect(scrollTop).toBeGreaterThan(0)
+        if (viewport.height <= 640 || scrollHeight > clientHeight) expect(scrollTop).toBeGreaterThan(0)
         await expect(appTop).not.toHaveCSS('scrollbar-color', 'auto')
       }
       for (const badge of badges) await expectReadableLayerBadge(badge)
