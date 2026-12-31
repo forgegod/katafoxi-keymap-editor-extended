@@ -72,7 +72,7 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
   {
     id: 'os-overview',
     title: 'OS overview & Export',
-    body: 'Pairs saves language+profile sets (with optional OS tags). Status shows Ready (OS built-in) for standard profiles or Custom when OS Character edits need installing. Export downloads Linux (.symbols.txt), Windows (.klc), or macOS (.keylayout) files.',
+    body: 'Pairs saves language+profile sets (with optional OS tags). Status shows Ready (OS built-in) for standard profiles—with Windows still offering combined files when paired—or Custom (export for OS) when custom edits need exporting and installing. Export opens install guides with Linux (.symbols.txt), Windows (.klc), and macOS (.keylayout) files.',
     selector: ['.chrome-host .pairs', '.chrome-host .chrome-status', '.chrome-host .unicode-badge', '.chrome-host .host-export']
   },
   {

@@ -121,9 +121,10 @@
       for (const node of document.querySelectorAll(sel)) {
         if (!(node instanceof HTMLElement) || seen.has(node)) continue
         const rect = node.getBoundingClientRect()
-        if (rect.width > 0 && rect.height > 0) seen.add(node)
+        if (rect.width <= 0 || rect.height <= 0) continue
+        if (!Array.isArray(selector)) return [node]
+        seen.add(node)
       }
-      if (!Array.isArray(selector) && seen.size > 0) break
     }
     return [...seen]
   }
@@ -143,6 +144,9 @@
       return
     }
     targets[0].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+    if (targets.length > 1) {
+      targets[targets.length - 1].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+    }
     let minTop = Infinity
     let minLeft = Infinity
     let maxRight = -Infinity
@@ -161,11 +165,15 @@
       return
     }
     const pad = 6
+    const holeTop = Math.max(0, minTop - pad)
+    const holeLeft = Math.max(0, minLeft - pad)
+    const holeRight = Math.min(window.innerWidth - 4, maxRight + pad)
+    const holeBottom = Math.min(window.innerHeight - 4, maxBottom + pad)
     const nextHole = {
-      top: Math.max(0, minTop - pad),
-      left: Math.max(0, minLeft - pad),
-      width: Math.min(window.innerWidth - 8, maxRight - minLeft + pad * 2),
-      height: Math.min(window.innerHeight - 8, maxBottom - minTop + pad * 2)
+      top: holeTop,
+      left: holeLeft,
+      width: Math.max(0, holeRight - holeLeft),
+      height: Math.max(0, holeBottom - holeTop)
     }
     hole = nextHole
 
@@ -247,7 +255,7 @@
         if (focusables.length > 0) {
           const first = focusables[0]
           const last = focusables[focusables.length - 1]
-          if (event.shiftKey && (document.activeElement === first || !tipEl.contains(document.activeElement))) {
+          if (event.shiftKey && (document.activeElement === first || document.activeElement === tipEl || !tipEl.contains(document.activeElement))) {
             event.preventDefault()
             last.focus()
           } else if (!event.shiftKey && (document.activeElement === last || !tipEl.contains(document.activeElement))) {
@@ -258,12 +266,13 @@
         return
       }
       if (event.key === 'ArrowRight') {
-        if (isLast) return
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || isLast) return
         event.preventDefault()
         go(1)
         return
       }
       if (event.key === 'ArrowLeft') {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
         event.preventDefault()
         go(-1)
         return

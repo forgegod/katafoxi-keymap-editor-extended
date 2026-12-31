@@ -63,7 +63,15 @@ for (const { viewport, scheme } of cases) {
       await expect(tour).toContainText(`${i} / ${total}`)
       await expect(tour.getByRole('heading')).toHaveText(expected.title)
       await expect(tour.getByRole('link')).toHaveCount(0)
+      expect(await tour.evaluate(el => el.contains(document.activeElement))).toBe(true)
       await checkPanel(tour)
+      await checkContrast(tour.locator('.coach-title'))
+      await checkContrast(tour.locator('.coach-body'))
+      for (const btn of await tour.locator('button').all()) {
+        const box = await btn.boundingBox()
+        expect(box!.width).toBeGreaterThanOrEqual(24)
+        expect(box!.height).toBeGreaterThanOrEqual(24)
+      }
       const hole = page.locator('.coach-hole')
       await expect(hole).toBeVisible()
       const [tipBox, holeBox] = await Promise.all([tour.boundingBox(), hole.boundingBox()])
@@ -73,15 +81,14 @@ for (const { viewport, scheme } of cases) {
         tipBox!.y < holeBox!.y + holeBox!.height &&
         tipBox!.y + tipBox!.height > holeBox!.y
       expect(overlaps).toBe(false)
-      const next = tour.getByRole('button', { name: 'Next' })
-      await next.focus()
-      await next.press('Enter')
+      await page.keyboard.press('ArrowRight')
     }
     await expect(tour.getByRole('heading')).toHaveText('Bring your own keymap')
     await expect(tour).toContainText(`${total} / ${total}`)
     expect(await tour.evaluate(el => el.contains(document.activeElement))).toBe(true)
     await expect(tour).toContainText(/enable GitHub Actions.*install the ZMKee GitHub App/)
     await checkPanel(tour)
+    await checkContrast(tour.locator('.coach-title'))
     for (const name of ['Back', 'Done', 'Paste .keymap', 'Connect GitHub']) {
       const btn = tour.getByRole('button', { name, exact: true })
       await expect(btn).toBeInViewport({ ratio: 1 })
@@ -93,6 +100,20 @@ for (const { viewport, scheme } of cases) {
     await tour.getByRole('button', { name: 'Paste .keymap' }).press('Shift+Tab')
     await checkForkLink(tourLink)
     await checkContrast(tour.locator('.coach-starter'))
+
+    await page.keyboard.press('Escape')
+    await expect(tour).toBeHidden()
+    const reopen = page.getByRole('button', { name: 'Replay the short intro tour' })
+    await reopen.focus()
+    await reopen.press('Enter')
+    await expect(tour).toBeVisible()
+    await expect(tour).toContainText(`1 / ${total}`)
+    await page.keyboard.press('Escape')
+    await expect(tour).toBeHidden()
+    await expect(reopen).toBeFocused()
+    await reopen.press('Enter')
+    for (let i = 1; i < total; i++) await page.keyboard.press('ArrowRight')
+    await expect(tour.getByRole('heading')).toHaveText('Bring your own keymap')
 
     await tour.getByRole('button', { name: 'Connect GitHub' }).click()
     const picker = page.locator('.source-popover')

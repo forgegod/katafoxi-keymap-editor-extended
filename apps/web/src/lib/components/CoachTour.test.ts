@@ -141,6 +141,10 @@ describe('CoachTour', () => {
 
     expect(dialog()?.contains(document.activeElement)).toBe(true)
 
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true }))
+    await flushTour()
+    expect(dialog()?.textContent).toContain(`${total} / ${total}`)
+
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
     await flushTour()
     expect(dialog()?.textContent).toContain(`${total - 1} / ${total}`)
@@ -152,12 +156,31 @@ describe('CoachTour', () => {
     expect(dialog()?.textContent).toContain('Bring your own keymap')
   })
 
-  it('computes union bounds for multi-selector targets and centers when a target is missing or 0x0', async () => {
+  it('highlights only the first visible match for single-selector steps and centers on missing or 0x0 targets', async () => {
+    const extraEye = document.createElement('button')
+    extraEye.type = 'button'
+    extraEye.setAttribute('data-tour', 'layer-eye')
+    extraEye.textContent = 'layer-2'
+    fixtures.appendChild(extraEye)
+    stubRect(fixtures.querySelector('[data-tour="layer-eye"]')!, { top: 60, left: 20, width: 24, height: 24 })
+    stubRect(extraEye, { top: 60, left: 300, width: 24, height: 24 })
     stubRect(fixtures.querySelector('.chrome-host .lane-label')!, { top: 50, left: 20, width: 30, height: 24 })
     stubRect(fixtures.querySelector('.chrome-host .view-toggle')!, { top: 50, left: 180, width: 70, height: 24 })
     await open()
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 3; i++) {
+      const next = [...document.querySelectorAll('button')].find(btn =>
+        btn.textContent?.trim() === 'Next'
+      )
+      next?.click()
+      await flushTour()
+    }
+    expect(dialog()?.textContent).toContain('Show or hide a layer')
+    const layerHole = document.querySelector<HTMLElement>('.coach-hole')
+    expect(layerHole).not.toBeNull()
+    expect(parseFloat(layerHole!.style.width)).toBeLessThan(60)
+
+    for (let i = 3; i < 5; i++) {
       const next = [...document.querySelectorAll('button')].find(btn =>
         btn.textContent?.trim() === 'Next'
       )
@@ -170,19 +193,77 @@ describe('CoachTour', () => {
     expect(hole).not.toBeNull()
     expect(parseFloat(hole!.style.width)).toBeGreaterThanOrEqual(230)
 
-    const displays = fixtures.querySelector('[data-tour="displays-tool"]')!
-    stubRect(displays, { top: 0, left: 0, width: 0, height: 0 })
-    for (let i = 5; i < 9; i++) {
+    const behaviors = fixtures.querySelector('[data-tour="behaviors-tool"]')!
+    behaviors.remove()
+    for (let i = 5; i < 8; i++) {
       const next = [...document.querySelectorAll('button')].find(btn =>
         btn.textContent?.trim() === 'Next'
       )
       next?.click()
       await flushTour()
     }
+    expect(dialog()?.textContent).toContain('Behaviors')
+    expect(document.querySelector('.coach-hole')).toBeNull()
+    expect(document.querySelector('.coach-shade')).not.toBeNull()
+    expect(document.querySelector('.coach-tip')?.classList.contains('is-centered')).toBe(true)
+
+    const displays = fixtures.querySelector('[data-tour="displays-tool"]')!
+    stubRect(displays, { top: 0, left: 0, width: 0, height: 0 })
+    const nextToDisplays = [...document.querySelectorAll('button')].find(btn =>
+      btn.textContent?.trim() === 'Next'
+    )
+    nextToDisplays?.click()
+    await flushTour()
     expect(dialog()?.textContent).toContain('Displays')
     expect(document.querySelector('.coach-hole')).toBeNull()
     expect(document.querySelector('.coach-shade')).not.toBeNull()
     expect(document.querySelector('.coach-tip')?.classList.contains('is-centered')).toBe(true)
+  })
+
+  it('closes on Escape, wraps Tab/Shift+Tab inside dialog, and restores focus on Tour replay', async () => {
+    const tourBtn = document.createElement('button')
+    tourBtn.type = 'button'
+    tourBtn.textContent = 'Tour'
+    fixtures.appendChild(tourBtn)
+
+    await open({ restartKey: 0 })
+    const tip = document.querySelector<HTMLElement>('.coach-tip')!
+    const skipBtn = [...document.querySelectorAll('button')].find(btn => btn.textContent?.trim() === 'Skip')!
+    const nextBtn = [...document.querySelectorAll('button')].find(btn => btn.textContent?.trim() === 'Next')!
+
+    tip.focus()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }))
+    expect(document.activeElement).toBe(nextBtn)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    expect(document.activeElement).toBe(skipBtn)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }))
+    expect(document.activeElement).toBe(nextBtn)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    flushSync()
+    expect(dialog()).toBeNull()
+    expect(localStorage.getItem(COACH_TOUR_STORAGE_KEY)).toBe('1')
+
+    tourBtn.focus()
+    if (view) unmount(view)
+    view = mount(CoachTour, {
+      target,
+      props: {
+        showGithub: true,
+        expandLegend: false,
+        restartKey: 1,
+        onPasteKeymap: vi.fn(),
+        onConnectGithub: vi.fn()
+      }
+    })
+    await flushTour()
+    expect(dialog()?.contains(document.activeElement)).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    flushSync()
+    expect(dialog()).toBeNull()
+    expect(document.activeElement).toBe(tourBtn)
   })
 
   it('stays hidden after a prior finish', async () => {
