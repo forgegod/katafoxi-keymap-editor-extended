@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test'
+import { COACH_TOUR_STEPS } from '../apps/web/src/lib/coach-tour'
 import { openSource, skipCoachAndOpenEditor } from './helpers'
 
 async function checkForkLink(link: Locator) {
@@ -55,17 +56,38 @@ for (const { viewport, scheme } of cases) {
     await page.goto('/')
     await expect(page.locator('html')).toHaveAttribute('data-color-scheme', scheme)
     const tour = page.locator('.coach-tip')
-    for (let i = 1; i <= 5; i++) {
-      await expect(tour).toContainText(`${i} / 6`)
+    const total = COACH_TOUR_STEPS.length
+    expect(await tour.evaluate(el => el.contains(document.activeElement))).toBe(true)
+    for (let i = 1; i < total; i++) {
+      const expected = COACH_TOUR_STEPS[i - 1]
+      await expect(tour).toContainText(`${i} / ${total}`)
+      await expect(tour.getByRole('heading')).toHaveText(expected.title)
       await expect(tour.getByRole('link')).toHaveCount(0)
-      await tour.getByRole('button', { name: 'Next' }).press('Enter')
+      await checkPanel(tour)
+      const hole = page.locator('.coach-hole')
+      await expect(hole).toBeVisible()
+      const [tipBox, holeBox] = await Promise.all([tour.boundingBox(), hole.boundingBox()])
+      const overlaps =
+        tipBox!.x < holeBox!.x + holeBox!.width &&
+        tipBox!.x + tipBox!.width > holeBox!.x &&
+        tipBox!.y < holeBox!.y + holeBox!.height &&
+        tipBox!.y + tipBox!.height > holeBox!.y
+      expect(overlaps).toBe(false)
+      const next = tour.getByRole('button', { name: 'Next' })
+      await next.focus()
+      await next.press('Enter')
     }
     await expect(tour.getByRole('heading')).toHaveText('Bring your own keymap')
-    await expect(tour).toContainText('6 / 6')
+    await expect(tour).toContainText(`${total} / ${total}`)
+    expect(await tour.evaluate(el => el.contains(document.activeElement))).toBe(true)
     await expect(tour).toContainText(/enable GitHub Actions.*install the ZMKee GitHub App/)
     await checkPanel(tour)
     for (const name of ['Back', 'Done', 'Paste .keymap', 'Connect GitHub']) {
-      await expect(tour.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
+      const btn = tour.getByRole('button', { name, exact: true })
+      await expect(btn).toBeInViewport({ ratio: 1 })
+      const box = await btn.boundingBox()
+      expect(box!.width).toBeGreaterThanOrEqual(24)
+      expect(box!.height).toBeGreaterThanOrEqual(24)
     }
     const tourLink = tour.getByRole('link', { name: 'Fork Keebart firmware repo ↗' })
     await tour.getByRole('button', { name: 'Paste .keymap' }).press('Shift+Tab')

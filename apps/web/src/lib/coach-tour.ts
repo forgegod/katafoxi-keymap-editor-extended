@@ -9,6 +9,12 @@ export type CoachTourStepId =
   | 'legend'
   | 'layer-eye'
   | 'language-eye'
+  | 'host-selections'
+  | 'os-overview'
+  | 'macros'
+  | 'behaviors'
+  | 'displays'
+  | 'view-controls'
   | 'bring-own'
 
 export type CoachTourStep = {
@@ -16,8 +22,8 @@ export type CoachTourStep = {
   title: string
   body: string
   keebartStarter?: string
-  /** CSS selector under #app-root / document. */
-  selector: string
+  /** CSS selector(s) under #app-root / document. Array forms use union bounds. */
+  selector: string | string[]
   /** Expand the host-legend strip so layer rows and eyes are visible. */
   expandLegend?: boolean
   /** Last step shows Paste / GitHub actions instead of Next. */
@@ -40,7 +46,7 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
   {
     id: 'legend',
     title: 'Layers and languages',
-    body: 'Open Manage layers & rules to change firmware layers and their priority. Choose languages and profiles in Host to see what your computer types.',
+    body: 'Open Manage layers & rules to reorder, duplicate, or adjust firmware layers and conditional rules.',
     selector: '[data-tour="legend-main"]',
     expandLegend: true
   },
@@ -54,8 +60,44 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
   {
     id: 'language-eye',
     title: 'Show or hide a language',
-    body: 'Use the eye next to a language flag to show or hide that language on the keys. Add another language with + Lang.',
+    body: 'Use the eye next to a language flag to show or hide that language on the keys.',
     selector: '[data-tour="language-eye"]'
+  },
+  {
+    id: 'host-selections',
+    title: 'Host selections',
+    body: "Pick your PC's OS layout profile per language so keycaps show what your OS types. Use + Lang to compare languages, Differences (2+ languages) to mark symbol changes, and Stack (3+ languages) for one row per language.",
+    selector: ['.chrome-host .lane-label', '.chrome-host .lang-head', '.chrome-host .lang-menu', '.chrome-host .view-toggle']
+  },
+  {
+    id: 'os-overview',
+    title: 'OS overview & Export',
+    body: 'Pairs saves language+profile sets (with optional OS tags). Status shows Ready (OS built-in) for standard profiles or Custom when OS Character edits need installing. Export downloads Linux (.symbols.txt), Windows (.klc), or macOS (.keylayout) files.',
+    selector: ['.chrome-host .pairs', '.chrome-host .chrome-status', '.chrome-host .unicode-badge', '.chrome-host .host-export']
+  },
+  {
+    id: 'macros',
+    title: 'Macros',
+    body: 'Open Macros to build reusable key sequences—including Text to sequence—and assign them to keys or combos.',
+    selector: '[data-tour="macros-tool"]'
+  },
+  {
+    id: 'behaviors',
+    title: 'Behaviors',
+    body: 'Open Behaviors to create or tune shared ZMK definitions like hold-taps and mod-morphs for keys, combos, and encoders.',
+    selector: '[data-tour="behaviors-tool"]'
+  },
+  {
+    id: 'displays',
+    title: 'Displays',
+    body: 'Open Displays to customize Sharp MiP or OLED screens, live-test typing and RGB overlays, enable key cycling, and export or stage .conf settings.',
+    selector: '[data-tour="displays-tool"]'
+  },
+  {
+    id: 'view-controls',
+    title: 'View: Scheme & Combos',
+    body: 'Toggle Scheme to inspect matrix positions, or Combos to edit multi-key chords on the board. Encoder boards also show Sensor bindings below the keys.',
+    selector: '[data-tour="view-controls"]'
   },
   {
     id: 'bring-own',

@@ -1,13 +1,31 @@
 import { flushSync, mount, tick, unmount } from 'svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CoachTour from './CoachTour.svelte'
-import { COACH_TOUR_STORAGE_KEY } from '../coach-tour'
+import { COACH_TOUR_STEPS, COACH_TOUR_STORAGE_KEY } from '../coach-tour'
 
 describe('CoachTour', () => {
   let target: HTMLDivElement
   let modalRoot: HTMLDivElement
   let view: ReturnType<typeof mount> | undefined
   let fixtures: HTMLDivElement
+  const total = COACH_TOUR_STEPS.length
+
+  function stubRect(el: Element, rect: { top: number; left: number; width: number; height: number }) {
+    Object.defineProperty(el, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        top: rect.top,
+        left: rect.left,
+        width: rect.width,
+        height: rect.height,
+        right: rect.left + rect.width,
+        bottom: rect.top + rect.height,
+        x: rect.left,
+        y: rect.top,
+        toJSON: () => ({})
+      })
+    })
+  }
 
   beforeEach(() => {
     localStorage.clear()
@@ -19,15 +37,30 @@ describe('CoachTour', () => {
 
     fixtures = document.createElement('div')
     fixtures.innerHTML = `
+      <div class="chrome-source"><div class="source-menu"></div></div>
+      <button type="button" data-tour="macros-tool">Macros</button>
+      <button type="button" data-tour="behaviors-tool">Behaviors</button>
+      <button type="button" data-tour="displays-tool">Displays</button>
+      <div data-tour="view-controls">Scheme Combos</div>
+      <div class="chrome-host">
+        <span class="lane-label">Host</span>
+        <div class="lang-head"><button type="button" data-tour="language-eye">lang</button></div>
+        <div class="lang-menu">+ Lang</div>
+        <button type="button" class="view-toggle">Differences</button>
+        <div class="pairs">Pairs</div>
+        <div class="chrome-status">Ready</div>
+        <div class="host-export">Export</div>
+      </div>
+      <div data-tour="legend-main" style="width:120px;height:40px"></div>
+      <button type="button" data-tour="layer-eye">layer</button>
       <div class="board-stack">
         <div class="key" data-editable="true" data-tour="legend-key" style="width:40px;height:40px"></div>
       </div>
-      <div class="chrome-source"><div class="source-menu"></div></div>
-      <div data-tour="legend-main" style="width:120px;height:40px"></div>
-      <button type="button" data-tour="layer-eye">layer</button>
-      <button type="button" data-tour="language-eye">lang</button>
     `
     document.body.appendChild(fixtures)
+    for (const el of fixtures.querySelectorAll('[data-tour], .source-menu, .lane-label, .lang-head, .lang-menu, .view-toggle, .pairs, .chrome-status, .host-export')) {
+      stubRect(el, { top: 40, left: 20, width: 60, height: 24 })
+    }
   })
 
   afterEach(() => {
@@ -38,6 +71,14 @@ describe('CoachTour', () => {
     fixtures.remove()
     localStorage.clear()
   })
+
+  async function flushTour() {
+    flushSync()
+    await tick()
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    flushSync()
+  }
 
   async function open(props: Record<string, unknown> = {}) {
     view = mount(CoachTour, {
@@ -50,21 +91,22 @@ describe('CoachTour', () => {
         ...props
       }
     })
-    flushSync()
-    await tick()
-    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-    flushSync()
+    await flushTour()
   }
 
   function dialog() {
     return document.querySelector('[role="dialog"][aria-labelledby="coach-tour-title"]')
   }
 
-  it('starts on the first step and can skip', async () => {
+  it('starts on the first step, focuses inside the tour, and can skip', async () => {
+    const opener = document.createElement('button')
+    fixtures.appendChild(opener)
+    opener.focus()
+
     await open()
     expect(dialog()?.textContent).toMatch(/Edit a key/)
-    expect(dialog()?.textContent).toMatch(/1 \/ 6/)
+    expect(dialog()?.textContent).toContain(`1 / ${total}`)
+    expect(dialog()?.contains(document.activeElement)).toBe(true)
 
     const skip = [...document.querySelectorAll('button')].find(btn =>
       btn.textContent?.includes('Skip')
@@ -74,37 +116,73 @@ describe('CoachTour', () => {
 
     expect(dialog()).toBeNull()
     expect(localStorage.getItem(COACH_TOUR_STORAGE_KEY)).toBe('1')
+    expect(document.activeElement).toBe(opener)
   })
 
-  it('walks through layer and language steps', async () => {
+  it('walks through all steps including Host, OS overview, and main tools, plus Back/Arrow navigation', async () => {
     await open()
 
-    const titles = [
-      'Edit a key',
-      'Edit what the OS types',
-      'Layers and languages',
-      'Show or hide a layer',
-      'Show or hide a language',
-      'Bring your own keymap'
-    ]
-
-    for (let i = 0; i < titles.length; i++) {
-      expect(dialog()?.textContent).toContain(titles[i])
+    for (let i = 0; i < COACH_TOUR_STEPS.length; i++) {
+      const expected = COACH_TOUR_STEPS[i]
+      expect(dialog()?.textContent).toContain(`${i + 1} / ${total}`)
+      expect(dialog()?.textContent).toContain(expected.title)
       if (i === 0) expect(dialog()?.textContent).toContain('ZMK binding')
-      if (i === 2) expect(dialog()?.textContent).toContain('Manage layers & rules')
-      if (i === 4) expect(dialog()?.textContent).toContain('+ Lang')
-      if (i === titles.length - 1) break
+      if (expected.id === 'legend') expect(dialog()?.textContent).toContain('Manage layers & rules')
+      if (expected.id === 'host-selections') expect(dialog()?.textContent).toContain('+ Lang')
+      if (expected.id === 'os-overview') expect(dialog()?.textContent).toContain('.symbols.txt')
+      if (i === COACH_TOUR_STEPS.length - 1) break
       expect(dialog()?.querySelector('a[href$="/fork"]')).toBeNull()
       const next = [...document.querySelectorAll('button')].find(btn =>
         btn.textContent?.trim() === 'Next'
       )
       next?.click()
-      flushSync()
-      await tick()
-      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-      flushSync()
+      await flushTour()
     }
+
+    expect(dialog()?.contains(document.activeElement)).toBe(true)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    await flushTour()
+    expect(dialog()?.textContent).toContain(`${total - 1} / ${total}`)
+    expect(dialog()?.textContent).toContain('View: Scheme & Combos')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    await flushTour()
+    expect(dialog()?.textContent).toContain(`${total} / ${total}`)
+    expect(dialog()?.textContent).toContain('Bring your own keymap')
+  })
+
+  it('computes union bounds for multi-selector targets and centers when a target is missing or 0x0', async () => {
+    stubRect(fixtures.querySelector('.chrome-host .lane-label')!, { top: 50, left: 20, width: 30, height: 24 })
+    stubRect(fixtures.querySelector('.chrome-host .view-toggle')!, { top: 50, left: 180, width: 70, height: 24 })
+    await open()
+
+    for (let i = 0; i < 5; i++) {
+      const next = [...document.querySelectorAll('button')].find(btn =>
+        btn.textContent?.trim() === 'Next'
+      )
+      next?.click()
+      await flushTour()
+    }
+
+    expect(dialog()?.textContent).toContain('Host selections')
+    const hole = document.querySelector<HTMLElement>('.coach-hole')
+    expect(hole).not.toBeNull()
+    expect(parseFloat(hole!.style.width)).toBeGreaterThanOrEqual(230)
+
+    const displays = fixtures.querySelector('[data-tour="displays-tool"]')!
+    stubRect(displays, { top: 0, left: 0, width: 0, height: 0 })
+    for (let i = 5; i < 9; i++) {
+      const next = [...document.querySelectorAll('button')].find(btn =>
+        btn.textContent?.trim() === 'Next'
+      )
+      next?.click()
+      await flushTour()
+    }
+    expect(dialog()?.textContent).toContain('Displays')
+    expect(document.querySelector('.coach-hole')).toBeNull()
+    expect(document.querySelector('.coach-shade')).not.toBeNull()
+    expect(document.querySelector('.coach-tip')?.classList.contains('is-centered')).toBe(true)
   })
 
   it('stays hidden after a prior finish', async () => {
@@ -113,20 +191,20 @@ describe('CoachTour', () => {
     expect(dialog()).toBeNull()
   })
 
-  it('finishes with Paste .keymap CTA', async () => {
+  it('finishes with Paste .keymap CTA and keeps focus inside dialog on the final step', async () => {
     const onPasteKeymap = vi.fn()
     await open({ onPasteKeymap })
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < total - 1; i++) {
       const next = [...document.querySelectorAll('button')].find(btn =>
         btn.textContent?.trim() === 'Next'
       )
       next?.click()
-      flushSync()
-      await tick()
+      await flushTour()
     }
 
     expect(dialog()?.textContent).toMatch(/Bring your own keymap/)
+    expect(dialog()?.contains(document.activeElement)).toBe(true)
     expect(
       [...document.querySelectorAll('button')].some(btn =>
         btn.textContent?.includes('Skip')
@@ -167,10 +245,7 @@ describe('CoachTour', () => {
         onConnectGithub: vi.fn()
       }
     })
-    flushSync()
-    await tick()
-    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-    flushSync()
+    await flushTour()
 
     expect(dialog()?.textContent).toMatch(/Edit a key/)
     expect(localStorage.getItem(COACH_TOUR_STORAGE_KEY)).toBeNull()

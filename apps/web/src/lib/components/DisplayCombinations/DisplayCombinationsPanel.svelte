@@ -741,7 +741,7 @@
   </Button>
 {/snippet}
 
-<Button variant="outline" class="display-launcher" aria-haspopup="dialog"
+<Button variant="outline" class="display-launcher" data-tour="displays-tool" aria-haspopup="dialog"
   aria-expanded={isOpen && !previewOnBoard} onclick={openDialog}>
   {previewOnBoard ? 'Return to displays' : launcherLabel}{staged ? ' · Staged' : ''}
 </Button>

@@ -12,7 +12,7 @@
   )
 </script>
 
-<div class="legend-view" role="group" aria-label="View">
+<div class="legend-view" data-tour="view-controls" role="group" aria-label="View">
   <span class="lane-label" aria-hidden="true">View</span>
   <PressToggle
     class="view-toggle"

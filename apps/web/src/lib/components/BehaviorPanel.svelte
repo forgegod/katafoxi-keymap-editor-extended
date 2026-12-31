@@ -127,7 +127,7 @@
   }
 </script>
 
-<Button onclick={() => open = true}>Behaviors</Button>
+<Button data-tour="behaviors-tool" onclick={() => open = true}>Behaviors</Button>
 {#if open}
   <Modal ariaLabel="Behaviors" onBackdrop={() => { cancel(); open = false }}>
     <section class="macro-panel definition-dialog">

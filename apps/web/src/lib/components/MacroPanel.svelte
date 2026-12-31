@@ -144,7 +144,7 @@
   }
 </script>
 
-<Button onclick={() => open = true}>Macros</Button>
+<Button data-tour="macros-tool" onclick={() => open = true}>Macros</Button>
 {#if open}
   <Modal ariaLabel={textDialog ? 'Text to sequence' : 'Macros'} onBackdrop={() => { cancel(); open = false }}>
     <section class="macro-panel definition-dialog">

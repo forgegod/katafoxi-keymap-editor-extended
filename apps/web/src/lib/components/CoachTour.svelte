@@ -39,12 +39,30 @@
   let tip = $state<{ top: number; left: number } | null>(null)
   let wrapperEl: HTMLDivElement | undefined = $state()
   let tipEl: HTMLDivElement | undefined = $state()
+  let previousFocus: HTMLElement | null = null
 
   const step = $derived(COACH_TOUR_STEPS[stepIndex] as CoachTourStep | undefined)
   const total = COACH_TOUR_STEPS.length
   const isLast = $derived(Boolean(step?.finish))
 
+  function capturePreviousFocus() {
+    const current = document.activeElement
+    if (current instanceof HTMLElement && !wrapperEl?.contains(current)) {
+      previousFocus = current
+    }
+  }
+
+  function focusTourControl() {
+    if (!active || !tipEl) return
+    const target =
+      tipEl.querySelector<HTMLElement>('.coach-next, .coach-done') ??
+      tipEl.querySelector<HTMLElement>('button, a[href]') ??
+      tipEl
+    target.focus({ preventScroll: true })
+  }
+
   function restartTour() {
+    capturePreviousFocus()
     clearCoachTourDone()
     stepIndex = 0
     active = true
@@ -56,16 +74,24 @@
     if (restartKey > 0) restartTour()
   })
 
-  function finish() {
+  function closeTour(restoreFocus: boolean) {
     active = false
     expandLegend = false
     hole = null
     tip = null
     writeCoachTourDone()
+    if (restoreFocus && previousFocus?.isConnected) {
+      previousFocus.focus({ preventScroll: true })
+    }
+    previousFocus = null
+  }
+
+  function finish() {
+    closeTour(true)
   }
 
   function skip() {
-    finish()
+    closeTour(true)
   }
 
   function go(delta: number) {
@@ -79,13 +105,27 @@
   }
 
   function pasteKeymap() {
-    finish()
+    closeTour(false)
     onPasteKeymap?.()
   }
 
   function connectGithub() {
-    finish()
+    closeTour(false)
     onConnectGithub?.()
+  }
+
+  function findTargets(selector: string | string[]): HTMLElement[] {
+    const selectors = Array.isArray(selector) ? selector : [selector]
+    const seen = new Set<HTMLElement>()
+    for (const sel of selectors) {
+      for (const node of document.querySelectorAll(sel)) {
+        if (!(node instanceof HTMLElement) || seen.has(node)) continue
+        const rect = node.getBoundingClientRect()
+        if (rect.width > 0 && rect.height > 0) seen.add(node)
+      }
+      if (!Array.isArray(selector) && seen.size > 0) break
+    }
+    return [...seen]
   }
 
   function measure() {
@@ -96,31 +136,52 @@
       return
     }
     expandLegend = Boolean(step.expandLegend)
-    const target = document.querySelector(step.selector)
-    if (!(target instanceof HTMLElement)) {
+    const targets = findTargets(step.selector)
+    if (targets.length === 0) {
       hole = null
       tip = null
       return
     }
-    target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    const rect = target.getBoundingClientRect()
+    targets[0].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+    let minTop = Infinity
+    let minLeft = Infinity
+    let maxRight = -Infinity
+    let maxBottom = -Infinity
+    for (const target of targets) {
+      const rect = target.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) continue
+      minTop = Math.min(minTop, rect.top)
+      minLeft = Math.min(minLeft, rect.left)
+      maxRight = Math.max(maxRight, rect.right)
+      maxBottom = Math.max(maxBottom, rect.bottom)
+    }
+    if (!Number.isFinite(minTop)) {
+      hole = null
+      tip = null
+      return
+    }
     const pad = 6
     const nextHole = {
-      top: Math.max(0, rect.top - pad),
-      left: Math.max(0, rect.left - pad),
-      width: Math.min(window.innerWidth - 8, rect.width + pad * 2),
-      height: Math.min(window.innerHeight - 8, rect.height + pad * 2)
+      top: Math.max(0, minTop - pad),
+      left: Math.max(0, minLeft - pad),
+      width: Math.min(window.innerWidth - 8, maxRight - minLeft + pad * 2),
+      height: Math.min(window.innerHeight - 8, maxBottom - minTop + pad * 2)
     }
     hole = nextHole
 
     const tipW = tipEl?.offsetWidth ?? 300
     const tipH = tipEl?.offsetHeight ?? 140
     const gap = 12
-    let top = nextHole.top + nextHole.height + gap
-    let left = nextHole.left
-    if (top + tipH > window.innerHeight - 12) {
+    const spaceBelow = window.innerHeight - 12 - (nextHole.top + nextHole.height + gap)
+    const spaceAbove = nextHole.top - gap - 12
+    let top: number
+    if (spaceBelow >= tipH || spaceBelow >= spaceAbove) {
+      top = Math.min(window.innerHeight - tipH - 12, nextHole.top + nextHole.height + gap)
+    } else {
       top = Math.max(12, nextHole.top - tipH - gap)
     }
+    top = Math.max(12, top)
+    let left = nextHole.left
     if (left + tipW > window.innerWidth - 12) {
       left = Math.max(12, window.innerWidth - tipW - 12)
     }
@@ -134,10 +195,19 @@
     let cancelled = false
     const run = async () => {
       await tick()
+      if (cancelled) return
+      measure()
+      if (!tipEl?.contains(document.activeElement)) {
+        focusTourControl()
+      }
       // Legend expand needs a paint before layer eyes exist in the interactive panel.
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-      if (!cancelled) measure()
+      if (cancelled) return
+      measure()
+      if (!tipEl?.contains(document.activeElement)) {
+        focusTourControl()
+      }
     }
     void run()
     return () => {
@@ -172,15 +242,38 @@
         skip()
         return
       }
-      // Let tip buttons (Skip / Next / CTAs) own Enter and arrows.
-      if (isInteractiveInCoachTip(event.target)) return
-      if (event.key === 'ArrowRight' || event.key === 'Enter') {
+      if (event.key === 'Tab' && tipEl) {
+        const focusables = [...tipEl.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+        if (focusables.length > 0) {
+          const first = focusables[0]
+          const last = focusables[focusables.length - 1]
+          if (event.shiftKey && (document.activeElement === first || !tipEl.contains(document.activeElement))) {
+            event.preventDefault()
+            last.focus()
+          } else if (!event.shiftKey && (document.activeElement === last || !tipEl.contains(document.activeElement))) {
+            event.preventDefault()
+            first.focus()
+          }
+        }
+        return
+      }
+      if (event.key === 'ArrowRight') {
         if (isLast) return
         event.preventDefault()
         go(1)
-      } else if (event.key === 'ArrowLeft') {
+        return
+      }
+      if (event.key === 'ArrowLeft') {
         event.preventDefault()
         go(-1)
+        return
+      }
+      // Let tip buttons (Skip / Next / CTAs) own Enter.
+      if (isInteractiveInCoachTip(event.target)) return
+      if (event.key === 'Enter') {
+        if (isLast) return
+        event.preventDefault()
+        go(1)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -198,7 +291,11 @@
   })
 
   onMount(() => {
-    if (active) measure()
+    if (active) {
+      capturePreviousFocus()
+      measure()
+      focusTourControl()
+    }
   })
 </script>
 
@@ -225,6 +322,8 @@
     <div
       bind:this={tipEl}
       class="coach-tip"
+      class:is-centered={!tip}
+      tabindex="-1"
       style={tip ? `top:${tip.top}px;left:${tip.left}px` : undefined}
     >
       <p class="coach-step" id="coach-tour-step">
@@ -329,6 +428,12 @@
     border-radius: 10px;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
     pointer-events: auto;
+  }
+
+  .coach-tip.is-centered {
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
   }
 
   .coach-step {
