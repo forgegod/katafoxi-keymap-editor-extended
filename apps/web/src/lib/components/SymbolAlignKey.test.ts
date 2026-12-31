@@ -66,13 +66,14 @@ describe('SymbolAlignKey', () => {
     const toggle = region.querySelector<HTMLButtonElement>('button[aria-expanded]')!
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toBe(list)
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(toggle.textContent).toBe('Full explanations')
+    expect(toggle.textContent?.trim()).toBe('Explanations')
+    expect(toggle.querySelector('svg.chevron')?.getAttribute('aria-hidden')).toBe('true')
     expect(region.querySelector('dl')).toBeNull()
 
     toggle.click()
     flushSync()
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(toggle.textContent).toBe('Hide details')
+    expect(toggle.textContent?.trim()).toBe('Explanations')
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toBe(list)
     expect(region.querySelectorAll('ul')).toHaveLength(1)
     expect(region.querySelector('dl')).toBeNull()
@@ -86,7 +87,7 @@ describe('SymbolAlignKey', () => {
     toggle.click()
     flushSync()
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(toggle.textContent).toBe('Full explanations')
+    expect(toggle.textContent?.trim()).toBe('Explanations')
     expect(captions()).toEqual(compactCopy)
   })
 

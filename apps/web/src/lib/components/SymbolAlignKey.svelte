@@ -19,7 +19,12 @@
       aria-expanded={expanded}
       aria-controls={detailsId}
       onclick={() => (expanded = !expanded)}
-    >{expanded ? 'Hide details' : 'Full explanations'}</Button>
+    >
+      Explanations
+      <svg class="chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" />
+      </svg>
+    </Button>
     <ul class="samples" id={detailsId}>
       <li class="sample">
         <span class="mini-keycap moved" aria-hidden="true"><span>●</span></span>
@@ -57,7 +62,7 @@
     grid-template-columns: auto auto minmax(0, 1fr);
     flex: none;
     align-self: center;
-    align-items: center;
+    align-items: start;
     gap: 4px 10px;
     width: min(100%, var(--chrome-width, 100%));
     text-align: left;
@@ -69,6 +74,9 @@
   }
 
   .compared {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
     color: var(--text);
     font-weight: 700;
     white-space: nowrap;
@@ -115,6 +123,7 @@
   .mini-keycap {
     position: relative;
     flex: none;
+    align-self: start;
     box-sizing: border-box;
     width: 28px;
     height: 28px;
@@ -145,12 +154,26 @@
   }
 
   .align-key :global(.mark-details) {
-    /* Reserve the same space for both labels so the list stays anchored. */
-    width: 12em;
+    flex: none;
+    justify-self: start;
     min-width: 24px;
-    min-height: 24px;
+    min-height: 28px;
     height: auto;
-    border-color: var(--border-strong);
+    border-color: var(--text-muted);
     font-size: var(--font-xs);
+  }
+
+  .chevron {
+    flex: none;
+  }
+
+  :global(.mark-details[aria-expanded='true']) .chevron {
+    transform: rotate(180deg);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .chevron {
+      transition: transform 150ms ease;
+    }
   }
 </style>

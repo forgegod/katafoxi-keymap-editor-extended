@@ -483,7 +483,74 @@ async function expectPinnedFooter(panel: Locator, feedback: Locator) {
   }
 }
 
+async function checkExplanations(page: Page, marks: Locator, directory: string, info: TestInfo) {
+  const explanations = marks.getByRole('button', { name: 'Explanations', exact: true })
+  const sample = marks.locator('.mini-keycap').first()
+  const narrow = page.viewportSize()!.width <= 640
+  await page.evaluate(() => document.fonts.ready)
+  await explanations.scrollIntoViewIfNeeded()
+  await expect(explanations).toHaveAttribute('aria-expanded', 'false')
+  if (narrow) await expect(sample).toBeHidden()
+  else await expect(sample).toBeVisible()
+  await audit(marks, 'Symbol difference marks collapsed', info)
+
+  const readAnchors = () => marks.evaluate(legend => [
+    legend, legend.querySelector('.compared')!, legend.querySelector('.mark-details')!,
+    legend.querySelector('.mini-keycap')!
+  ].map(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return width && height ? { x, y } : null
+  }))
+
+  const states = [await readAnchors()]
+  await explanations.click()
+  await expect(explanations).toHaveAttribute('aria-expanded', 'true')
+  await expect(sample).toBeVisible()
+  states.push(await readAnchors())
+  await explanations.click()
+  await expect(explanations).toHaveAttribute('aria-expanded', 'false')
+  states.push(await readAnchors())
+
+  await focusWithKeyboard(page, explanations)
+  await explanations.press('Enter')
+  await expect(explanations).toHaveAttribute('aria-expanded', 'true')
+  await expect(explanations).toBeFocused()
+  await expect(sample).toBeVisible()
+  states.push(await readAnchors())
+  await audit(marks, 'Symbol difference marks expanded with keyboard focus', info)
+  await noPageOverflow(page, 'Symbol difference marks expanded')
+  await capture(page, directory, '03a-symbol-difference-marks-expanded')
+  await explanations.press('Enter')
+  await expect(explanations).toHaveAttribute('aria-expanded', 'false')
+  states.push(await readAnchors())
+  await noPageOverflow(page, 'Symbol difference marks collapsed')
+
+  for (const [index, selector] of ['.align-key', '.compared', '.mark-details', '.mini-keycap'].entries()) {
+    const anchors = states.flatMap(state => state[index] ?? [])
+    expect(anchors).toHaveLength(narrow && index === 3 ? 2 : 5)
+    for (const axis of ['x', 'y'] as const) {
+      const positions = anchors.map(anchor => anchor[axis])
+      expect(Math.max(...positions) - Math.min(...positions), `${selector} ${axis} positions: ${positions}`)
+        .toBeLessThanOrEqual(0.5)
+    }
+  }
+}
+
 for (const theme of ['light', 'dark'] as const) {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 2560, height: 1080 }]) {
+    const directory = `${theme}-${viewport.width}x${viewport.height}`
+    test(`symbol difference disclosure WCAG gate · ${directory}`, async ({ page }, info) => {
+      await page.setViewportSize(viewport)
+      await page.emulateMedia({ colorScheme: theme })
+      await page.addInitScript(scheme => localStorage.setItem('color-scheme-preference', scheme), theme)
+      await skipCoachAndOpenEditor(page)
+      await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
+      await enableDifferences(page, page.getByRole('group', { name: 'What the OS types' }), info)
+      const marks = page.getByRole('region', { name: 'Symbol difference marks' })
+      await checkExplanations(page, marks, directory, info)
+    })
+  }
+
   for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
     const directory = `${theme}-${viewport.width}x${viewport.height}`
     test(`visual and WCAG gate · ${directory}`, async ({ page, context, baseURL }, info) => {
@@ -608,35 +675,12 @@ for (const theme of ['light', 'dark'] as const) {
       const conflictMark = realMarks.locator('.layer-slot.altgr-conflict').first()
       await expect(conflictMark).toHaveCSS('box-shadow', /inset/)
       expect(await conflictMark.evaluate(el => getComputedStyle(el, '::after').content)).toBe('"!"')
-      const explanations = marks.getByRole('button', { name: 'Full explanations' })
-      await expect(explanations).toHaveAttribute('aria-expanded', 'false')
       await page.mouse.move(0, 0)
       if (viewport.width === 360) await expect(marks.locator('.samples')).toBeHidden()
       else await marks.locator('.mini-keycap.moved').scrollIntoViewIfNeeded()
       await expect(positionMark).toBeInViewport()
       await capture(page, directory, '03-symbol-difference-marks')
-      const anchors = [page.locator('.align-key'), marks.locator('.mark-details')]
-      if (viewport.width > 360) anchors.push(marks.locator('.mini-keycap').first())
-      const readX = () => Promise.all(anchors.map(async anchor => {
-        const box = await anchor.boundingBox()
-        if (!box) throw new Error(`Missing bounding box for ${anchor}`)
-        return box.x
-      }))
-      const initialX = await readX()
-      await explanations.press('Enter')
-      const hideDetails = marks.getByRole('button', { name: 'Hide details' })
-      await expect(hideDetails).toHaveAttribute('aria-expanded', 'true')
-      await audit(marks, 'Symbol difference marks', info)
-      await noPageOverflow(page, 'Symbol difference marks')
-      await capture(page, directory, '03a-symbol-difference-marks-expanded')
-      const expandedX = await readX()
-      await hideDetails.press('Enter')
-      await expect(explanations).toHaveAttribute('aria-expanded', 'false')
-      const collapsedX = await readX()
-      for (const [index, anchor] of anchors.entries()) {
-        const positions = [initialX[index], expandedX[index], collapsedX[index]]
-        expect(Math.max(...positions) - Math.min(...positions), `${anchor} x positions: ${positions}`).toBeLessThanOrEqual(0.5)
-      }
+      await checkExplanations(page, marks, directory, info)
 
       await page.getByRole('button', { name: '&kp E, layer 0', exact: true }).click()
       const boardEditor = page.getByRole('dialog', { name: 'Edit key', exact: true })

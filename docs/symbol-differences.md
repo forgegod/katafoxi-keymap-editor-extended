@@ -19,7 +19,7 @@ Misaligned stock layouts (e.g. `.,` on different keys in en vs ru, or basics onl
 
 ## Where to compare
 
-Choose two languages with the eyes in **Host**, then use **Differences** beside the language controls. The keyboard stage names the pair and shows the mark key on one line at desktop width. On a narrow screen, **Full explanations** reveals the samples. The Layer drawer only manages firmware. Changing the comparison leaves the ZMK bindings untouched.
+Choose two languages with the eyes in **Host**, then use **Differences** beside the language controls. The keyboard stage names the pair and shows the mark key on one line at desktop width. Use **Explanations** to expand the descriptions. On a narrow screen, it also reveals the samples. The Layer drawer only manages firmware. Changing the comparison leaves the ZMK bindings untouched.
 
 ## Compared pair
 

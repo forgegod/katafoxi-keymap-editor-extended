@@ -250,10 +250,12 @@ for (const width of [360, 481, 560, 640]) {
     await page.setViewportSize({ width, height: 640 })
     const marks = await openDifferenceMarks(page, 'Sofle')
     const dock = page.getByRole('region', { name: 'Sensor bindings' })
+    const explanations = marks.getByRole('button', { name: 'Explanations', exact: true })
     await expect(marks).toHaveCSS('position', 'sticky')
     await expect(marks).toHaveCSS('top', 'auto')
     for (const expanded of [false, true]) {
-      if (expanded) await marks.getByRole('button', { name: 'Full explanations' }).click()
+      if (expanded) await explanations.click()
+      await expect(explanations).toHaveAttribute('aria-expanded', String(expanded))
       await marks.scrollIntoViewIfNeeded()
       await expect(marks).toBeInViewport({ ratio: 1 })
       expect(await marks.evaluate(el => el.getBoundingClientRect().left)).toBeCloseTo(8, 1)
@@ -312,8 +314,11 @@ for (const board of ['Corne', 'Sofle'] as const) {
         adjacent: dockTop === undefined || (stage.getBoundingClientRect().bottom === dockTop &&
           keys.bottom <= dockTop && dockTop - keys.bottom <= 13),
         overflow: root.scrollWidth - root.clientWidth,
-        anchors: [legend, legend.querySelector('.mark-details')!, legend.querySelector('.mini-keycap')!]
-          .map(el => el.getBoundingClientRect().left),
+        anchors: [legend, ...legend.querySelectorAll('.compared, .mark-details, .mini-keycap.moved')]
+          .map(el => {
+            const { x, y } = el.getBoundingClientRect()
+            return { x, y }
+          }),
         top: keys.top,
         height: keys.height
       }
@@ -331,20 +336,79 @@ for (const board of ['Corne', 'Sofle'] as const) {
       return layout
     }
 
+    const explanations = marks.getByRole('button', { name: 'Explanations', exact: true })
     const initial = await settledLayout()
-    await marks.getByRole('button', { name: 'Full explanations' }).click()
+    await explanations.click()
+    await expect(explanations).toHaveAttribute('aria-expanded', 'true')
     const expanded = await settledLayout()
     expect(expanded.top).toBeGreaterThan(initial.top)
     expect(expanded.height).toBeLessThan(initial.height)
-    await marks.getByRole('button', { name: 'Hide details' }).click()
+    await explanations.click()
+    await expect(explanations).toHaveAttribute('aria-expanded', 'false')
     const collapsed = await settledLayout()
     expect(collapsed.height).toBeCloseTo(initial.height, 1)
-    for (const [i, x] of initial.anchors.entries()) {
-      const positions = [x, expanded.anchors[i], collapsed.anchors[i]]
-      expect(Math.max(...positions) - Math.min(...positions)).toBeLessThanOrEqual(0.5)
+    for (const [i, anchor] of initial.anchors.entries()) {
+      for (const axis of ['x', 'y'] as const) {
+        const positions = [anchor[axis], expanded.anchors[i][axis], collapsed.anchors[i][axis]]
+        expect(Math.max(...positions) - Math.min(...positions)).toBeLessThanOrEqual(0.5)
+      }
     }
     expect(errors).toEqual([])
   })
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const viewport of [
+    { width: 360, height: 640 }, { width: 390, height: 844 },
+    { width: 1280, height: 720 }, { width: 2560, height: 1080 }
+  ]) {
+    test(`difference mark anchors stay fixed · ${theme} ${viewport.width}x${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+      await page.addInitScript(scheme => localStorage.setItem('color-scheme-preference', scheme), theme)
+      const marks = await openDifferenceMarks(page, 'Corne')
+      await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
+      const explanations = marks.getByRole('button', { name: 'Explanations', exact: true })
+      const chevron = explanations.locator('svg.chevron')
+      const sample = marks.locator('.mini-keycap').first()
+      const narrow = viewport.width <= 640
+      await explanations.scrollIntoViewIfNeeded()
+
+      async function readLayout(expanded: boolean) {
+        await expect(explanations).toHaveAttribute('aria-expanded', String(expanded))
+        await expect(chevron).toHaveCSS('transform', expanded ? 'matrix(-1, 0, 0, -1, 0, 0)' : 'none')
+        if (expanded || !narrow) await expect(sample).toBeVisible()
+        else await expect(sample).toBeHidden()
+        const layout = await marks.evaluate(legend => ({
+          anchors: [legend, ...legend.querySelectorAll('.compared, .mark-details, .mini-keycap.moved')]
+            .map(el => {
+              const { x, y, width, height } = el.getBoundingClientRect()
+              return width && height ? { x, y } : null
+            }),
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+        }))
+        expect(layout.overflow).toBeLessThanOrEqual(0)
+        return layout.anchors
+      }
+
+      const states = [await readLayout(false)]
+      for (const activate of [() => explanations.click(), () => explanations.press('Enter')]) {
+        await activate()
+        states.push(await readLayout(true))
+        await activate()
+        states.push(await readLayout(false))
+      }
+      for (const [index, selector] of ['.align-key', '.compared', '.mark-details', '.mini-keycap'].entries()) {
+        const anchors = states.flatMap(state => state[index] ?? [])
+        expect(anchors).toHaveLength(narrow && index === 3 ? 2 : 5)
+        for (const axis of ['x', 'y'] as const) {
+          const positions = anchors.map(anchor => anchor[axis])
+          expect(Math.max(...positions) - Math.min(...positions), `${selector} ${axis} positions: ${positions}`)
+            .toBeLessThanOrEqual(0.5)
+        }
+      }
+    })
+  }
 }
 
 for (const theme of ['light', 'dark'] as const) {
@@ -444,7 +508,10 @@ for (const theme of ['light', 'dark'] as const) {
         await expectReachable(table.getByRole('button', { name: /^Rename layer / }).first(), false)
         await expectReachable(table.getByRole('button', { name: /^Delete layer / }).first(), false)
         const appTop = page.locator('.app-top')
-        expect(await appTop.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+        const { scrollTop, scrollHeight, clientHeight } = await appTop.evaluate(el => ({
+          scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight
+        }))
+        if (scrollHeight > clientHeight) expect(scrollTop).toBeGreaterThan(0)
         await expect(appTop).not.toHaveCSS('scrollbar-color', 'auto')
       }
       for (const badge of badges) await expectReadableLayerBadge(badge)
@@ -748,6 +815,7 @@ for (const theme of ['light', 'dark'] as const) {
       if (await differences.getAttribute('aria-pressed') === 'false') await differences.click()
 
       const marks = page.locator('.keyboard-stage').getByRole('region', { name: 'Symbol difference marks' })
+      const explanations = marks.getByRole('button', { name: 'Explanations', exact: true })
       await expect(marks).toBeVisible()
       await expect(marks.locator('.compared')).toHaveText('EN ↔ UK')
       const gap = await marks.evaluate(el => {
@@ -762,7 +830,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect(await marks.evaluate(el => el.getBoundingClientRect().left)).toBe(8)
         await column.evaluate(el => { el.scrollLeft = 0 })
         await expect(marks.locator('.samples')).toBeHidden()
-        await marks.getByRole('button', { name: 'Full explanations' }).click()
+        await explanations.click()
       } else {
         const tops = await marks.locator('.sample').evaluateAll(items => items.map(el => el.getBoundingClientRect().top))
         expect(new Set(tops).size).toBe(1)
@@ -798,16 +866,14 @@ for (const theme of ['light', 'dark'] as const) {
         }
       })).toEqual({ glyph: '"!"', pointerEvents: 'none', inside: true, gutter: true })
       await page.screenshot({ path: info.outputPath('keyboard-difference-marks.png') })
-      const full = marks.getByRole('button', { name: 'Full explanations' })
       if (viewport.width > 480) {
-        await expectReachable(full)
-        await full.press('Enter')
+        await expectReachable(explanations)
+        await explanations.press('Enter')
       }
-      const hide = marks.getByRole('button', { name: 'Hide details' })
-      await expect(hide).toHaveAttribute('aria-expanded', 'true')
+      await expect(explanations).toHaveAttribute('aria-expanded', 'true')
       await expect(marks.getByText(/paired Windows layout keeps/)).toBeVisible()
-      await hide.click()
-      await expect(full).toHaveAttribute('aria-expanded', 'false')
+      await explanations.click()
+      await expect(explanations).toHaveAttribute('aria-expanded', 'false')
       await differences.click()
       await expect(marks).toHaveCount(0)
     })
