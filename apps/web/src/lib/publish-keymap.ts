@@ -6,6 +6,7 @@ import {
   getSharpMipDisplayCatalog,
   isDisplayPresetAvailable,
   normalizeDisplayConfigPatch,
+  planBoardPatch, type BoardPatch,
   planUnderglowPatch,
   type CompanionConfigPatch,
   type UnderglowPatch,
@@ -26,6 +27,7 @@ export type PublishKeymapEditor = {
   readonly isPublishDirty?: boolean
   readonly draftKeymap: unknown
   readonly stagedDisplayConfig?: StagedDisplayConfig | null
+  readonly stagedBoard?: BoardPatch | null
   readonly stagedUnderglow?: UnderglowPatch | null
   displayConfig?: DisplayConfigReport | null
   readonly source: string | null
@@ -118,6 +120,20 @@ export async function publishKeymap(
         return false
       }
       patch = { confPath: report.confPath, ...patch, underglow }
+    }
+    const board = editor.stagedBoard
+    if (board) {
+      const report = editor.displayConfig
+      try {
+        if (sourceAtStart !== 'github' || !report?.confPath || !report.board) {
+          throw new Error('Cannot publish board settings without a matching GitHub companion .conf.')
+        }
+        planBoardPatch(report.board.lines.join('\n'), board, report.board.defaults, underglow ?? undefined)
+        patch = { confPath: report.confPath, ...patch, board }
+      } catch (error) {
+        editor.applySaveFailure({ errors: [(error as Error).message] })
+        return false
+      }
     }
     const saveMeta = patch ? await handlers.write(sentDraft, patch) : await handlers.write(sentDraft)
     try {

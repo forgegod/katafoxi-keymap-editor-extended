@@ -13,6 +13,7 @@ import {
   getBehaviorCatalog,
   getKeycodeCatalog,
   getSharpMipDisplayCatalog,
+  planBoardPatch, validateBoardPatch, type BoardPatch,
   planUnderglowPatch,
   type UnderglowPatch,
   resetHostLayoutRegistry,
@@ -92,6 +93,7 @@ export class EditorState {
   githubMeta = $state<GithubMeta | null>(null)
   hasStaleGithubBaseline = $state(false)
   displayConfig = $state.raw<DisplayConfigReport | null>(null)
+  stagedBoard = $state.raw<BoardPatch | null>(null)
   stagedUnderglow = $state.raw<UnderglowPatch | null>(null)
   stagedDisplayConfig = $state.raw<StagedDisplayConfig | null>(null)
   private displayState = $derived(deriveDisplayStateFromReport(this.displayConfig, getSharpMipDisplayCatalog()))
@@ -116,7 +118,23 @@ export class EditorState {
   loadDisplayConfig(report?: DisplayConfigReport | null) {
     this.displayConfig = report ?? null
     this.stagedDisplayConfig = null
+    this.stagedBoard = null
     this.stagedUnderglow = null
+  }
+
+  stageBoard(patch: BoardPatch | null) {
+    if (this.saving) return
+    if (patch) {
+      const blocker = this.firmwareEditBlocker()
+      if (blocker) throw new Error(blocker)
+      const report = this.displayConfig
+      if (this.source !== 'github' || !report?.confPath || !report.board) {
+        throw new Error('Board settings require a matching GitHub companion .conf.')
+      }
+      const { lines, defaults } = report.board
+      if (!planBoardPatch(lines.join('\n'), patch, defaults, this.stagedUnderglow ?? undefined).diff.length) patch = null
+    }
+    this.stagedBoard = patch
   }
 
   stageUnderglow(patch: UnderglowPatch | null) {
@@ -128,6 +146,7 @@ export class EditorState {
       if (this.source !== 'github' || !report?.confPath || !report.underglow?.ledStrip) {
         throw new Error('Underglow staging requires a GitHub companion .conf and LED strip support.')
       }
+      if (this.stagedBoard) validateBoardPatch(this.stagedBoard, patch)
       const { confLines, inheritedLines, rgbSlots } = report.underglow
       if (!planUnderglowPatch(confLines.join('\n'), patch, rgbSlots, inheritedLines.join('\n')).changed) {
         patch = null

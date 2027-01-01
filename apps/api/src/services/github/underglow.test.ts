@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest'
-import { inspectUnderglow } from './underglow.js'
+import { inspectCompanion } from './underglow.js'
+
+async function inspectUnderglow(...args: Parameters<typeof inspectCompanion>) {
+  return (await inspectCompanion(...args)).underglow
+}
 
 const metadata = { capability: { keebart_spatial_rgb: { rgbSlots: 4 } } }
 const keymap = 'config/alpha.keymap'

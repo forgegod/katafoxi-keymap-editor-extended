@@ -729,6 +729,55 @@ describe('App chrome', () => {
     if (!carry) expect(editor.saveNotice?.messages.join(' ')).toMatch(/staged display/i)
   })
 
+  it.each([
+    ['same companion', 'config/a.conf', { lines: [], defaults: [] }, true],
+    ['different path', 'config/b.conf', { lines: [], defaults: [] }, false],
+    ['different defaults', 'config/a.conf', { lines: [], defaults: ['CONFIG_ZMK_SLEEP=y'] }, false],
+    ['missing report', 'config/a.conf', undefined, false]
+  ] as const)('checks staged board settings when changing branches (%s)', async (_, confPath, board, carry) => {
+    const selection = displaySelection()
+    const displayConfig = { ...selection.displayConfig, supported: false, board: { lines: [], defaults: [] } }
+    await loadKeyboard({ ...selection, displayConfig })
+    const staged = { CONFIG_ZMK_IDLE_TIMEOUT: 80000 }
+    editor.stageBoard(staged)
+    await loadKeyboard({
+      ...selection, preserveSession: true, github: { ...selection.github, branch: 'copy' },
+      displayConfig: { ...displayConfig, confPath, board: board && { lines: [...board.lines], defaults: [...board.defaults] } }
+    })
+    expect(editor.githubMeta?.branch).toBe('copy')
+    expect(editor.stagedBoard).toEqual(carry ? staged : null)
+    if (!carry) expect(editor.saveNotice?.messages.join(' ')).toMatch(/staged board/i)
+  })
+
+  it('explains why GitHub staging is unavailable without a companion', async () => {
+    await renderApp()
+    await loadKeyboard({ ...displaySelection(), displayConfig: { supported: false } })
+    click(/^Board settings$/)
+    expect(target.querySelector('.board-dialog .notice')?.textContent).toMatch(/no matching companion/)
+  })
+
+  it('clears staged board settings when restoring a draft based on an older GitHub revision', async () => {
+    const selection = displaySelection()
+    selection.github.repository = 'owner/stale-board'
+    const displayConfig = { ...selection.displayConfig, board: { lines: [], defaults: [] } }
+    await loadKeyboard({ ...selection, displayConfig })
+    editor.updateKeymap(km('Z'))
+    await editor.flushPendingPersist()
+    const identity = editor.currentDraftIdentity()!
+    const stored = await draftStorage.loadStoredDraft(identity)
+    editor.resetForTests()
+    await deleteStoredDraft(identity)
+    await loadKeyboard({ ...selection, displayConfig, github: { ...selection.github, headSha: 'newer' } })
+    editor.stageBoard({ CONFIG_ZMK_IDLE_TIMEOUT: 80000 })
+    expect(editor.stagedBoard).not.toBeNull()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await editor._maybeRestorePersistedDraft(editor._selectGeneration, { stored })
+    expect(editor.hasStaleGithubBaseline).toBe(true)
+    expect(editor.draftKeymap).toEqual(km('Z'))
+    expect(editor.stagedBoard).toBeNull()
+    expect(editor.displayConfig?.board).toBeUndefined()
+  })
+
   it('explains incompatible display slots instead of repeating a successful detection', async () => {
     await renderApp()
     const selection = displaySelection()
@@ -755,6 +804,9 @@ describe('App chrome', () => {
     editor.resetForTests()
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     await loadKeyboard({ ...selection, github: { ...selection.github, headSha: 'newer' } })
+    click(/^Board settings$/)
+    expect(target.querySelector('.board-dialog .notice')?.textContent).toMatch(/restored draft is out of date/)
+    click(/^Close$/)
     click(/Displays/)
     const alert = target.querySelector('[aria-label="Display presets unavailable"]')
     expect(alert?.textContent).toMatch(/older GitHub revision/)

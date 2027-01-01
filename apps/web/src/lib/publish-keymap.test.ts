@@ -55,6 +55,37 @@ describe('publishKeymap', () => {
     editor.resetForTests()
   })
 
+  it('publishes board settings independently of display support and clears staging on reload', async () => {
+    const keymap = km('A')
+    const keymapPath = 'config/a.keymap'
+    const displayConfig = { supported: false, confPath: 'config/a.conf', board: { lines: [], defaults: [] } }
+    await editor.selectKeyboard({
+      source: 'github', github: { repository: 'owner/config', branch: 'main', headSha: 'old', keymapPath },
+      displayConfig, layout, keymap
+    })
+    const board = { CONFIG_ZMK_IDLE_TIMEOUT: 80000 }
+    editor.stageBoard(board)
+    expect(editor.isPublishDirty).toBe(true)
+    const write = vi.fn().mockResolvedValue({})
+    expect(await publishKeymap(editor, { write, reload: async () => ({ keymap, displayConfig, keymapPath }) })).toBe(true)
+    expect(write.mock.calls[0][1]).toEqual({ confPath: displayConfig.confPath, board })
+    expect(editor.stagedBoard).toBeNull()
+  })
+
+  it('reports the board validation error and keeps the failed patch for review', async () => {
+    await editor.selectKeyboard({
+      source: 'github', github: { repository: 'owner/config', branch: 'main', headSha: 'old', keymapPath: 'config/a.keymap' },
+      displayConfig: { supported: false, confPath: 'config/a.conf', board: { lines: [], defaults: [] } },
+      layout, keymap: km('A')
+    })
+    editor.stagedBoard = { CONFIG_ZMK_KEYBOARD_NAME: 'Клавиатура Софле' }
+    const write = vi.fn()
+    expect(await publishKeymap(editor, { write, reload: vi.fn() })).toBe(false)
+    expect(write).not.toHaveBeenCalled()
+    expect(editor.saveNotice?.messages.join(' ')).toContain('16 UTF-8 bytes')
+    expect(editor.stagedBoard).not.toBeNull()
+  })
+
   it('retains a failed display patch for retry and clears it on a keyboard switch or logout', async () => {
     const selection = {
       source: 'github' as const,

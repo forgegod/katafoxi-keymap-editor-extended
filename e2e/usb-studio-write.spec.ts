@@ -215,6 +215,19 @@ for (const theme of ['light', 'dark']) {
     ].entries()) {
       await expect(key(i)).toContainText(label)
     }
+    await page.getByRole('button', { name: 'Export PDF' }).press('Enter')
+    const pdf = page.getByRole('dialog', { name: 'Export keymap PDF' })
+    await expect(pdf).toContainText('Live Studio snapshot')
+    await expect(pdf).toContainText('Synthetic Studio')
+    await expect(pdf).toContainText('no .keymap source available')
+    await expect(pdf.getByLabel('Reference Appendix')).toHaveCount(0)
+    for (const token of ['mo Raise', '▽', '✕', '& LSHFT A', '& Raise Y', 'LS(B)', '⇧B']) {
+      await expect(pdf.locator('svg').getByText(token, { exact: true }).first()).toBeAttached()
+    }
+    const download = page.waitForEvent('download')
+    await pdf.getByRole('button', { name: 'Download .pdf' }).click()
+    expect((await download).suggestedFilename()).toBe('Synthetic Studio.pdf')
+    await page.keyboard.press('Escape')
     await expect(key(11).locator('.hold')).toHaveText('⧗⇧')
     await expect(key(12).locator('.hold')).toHaveText('⧗Raise')
     await page.screenshot({ path: info.outputPath('usb-board.png') })

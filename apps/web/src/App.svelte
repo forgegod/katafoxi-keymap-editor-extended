@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getSharpMipDisplayCatalog, studioBoardKeymap } from '@keymap-editor/keymap-core'
+  import { getSharpMipDisplayCatalog, studioBoardKeymap, type PrintSource } from '@keymap-editor/keymap-core'
   import { onMount, setContext, tick } from 'svelte'
   import { USB_LIMITS, USB_PICKER, type UsbPickerBridge } from './lib/usb-studio'
   import * as config from './lib/config'
@@ -35,6 +35,7 @@
   import MacroPanel from './lib/components/MacroPanel.svelte'
   import BehaviorPanel from './lib/components/BehaviorPanel.svelte'
   import LayoutDiscovery from './lib/components/LayoutDiscovery.svelte'
+  import BoardSettings from './lib/components/BoardSettings.svelte'
   import ColorAnimations from './lib/components/ColorAnimations/ColorAnimations.svelte'
   import DisplayCombinationsPanel from './lib/components/DisplayCombinations/DisplayCombinationsPanel.svelte'
 
@@ -94,6 +95,19 @@
 
   let tourExpandLegend = $state(false)
   let tourRestartKey = $state(0)
+  let printSource = $state.raw<PrintSource | null>(null)
+  function openPdf() {
+    if (!boardKeymap || !boardLayout) return
+    const replaced = new Set(editor.displaySlots?.flatMap(slot => slot.replaces_positions ?? []))
+    const layout = boardLayout.map((key, index) => replaced.has(index) ? { ...key, absent: true } : key)
+    printSource = {
+      keymap: boardKeymap, layout, host: editor.hostLegend,
+      name: (usb ? editor.usbSelection?.usb.deviceName : undefined) || editor.layoutKeyboard || boardKeymap.keyboard || 'Keymap',
+      studio: usb ? { captured: new Date().toISOString(), dirty: editor.usbStatus?.dirty } : undefined
+    }
+  }
+
+  let settingsOpen = $state(false)
   let colorAnimationsOpen = $state(false)
   let clipboardExport = $state<ClipboardCopySheet | null>(null)
   let sourceBusy = $state(false)
@@ -456,6 +470,10 @@
 
             {#if editor.draftKeymap && editor.layout?.length}
               <div class="chrome-group">
+                {#if !usb}
+                  <Button aria-haspopup="dialog" onclick={() => settingsOpen = true}>Board settings</Button>
+                {/if}
+                <Button aria-haspopup="dialog" onclick={openPdf}>Export PDF</Button>
                 <Button aria-haspopup="dialog" onclick={() => colorAnimationsOpen = true}>Color animations</Button>
               </div>
             {/if}
@@ -662,6 +680,20 @@
     onCopied={clipboardExport.onCopied}
     onClose={() => (clipboardExport = null)}
   />
+{/if}
+{#if printSource}
+  {#await import('./lib/components/KeymapPdf.svelte')}
+    <p role="status">Loading PDF preview…</p>
+  {:then { default: KeymapPdf }}
+    <KeymapPdf source={printSource} onclose={() => printSource = null} />
+  {:catch}
+    <p role="alert">Could not load PDF preview. <button onclick={() => printSource = null}>Dismiss</button></p>
+  {/await}
+{/if}
+{#if settingsOpen && !usb && editor.draftKeymap}
+  {#key editor._selectGeneration}
+    <BoardSettings onclose={() => settingsOpen = false} />
+  {/key}
 {/if}
 {#if colorAnimationsOpen && editor.draftKeymap && editor.layout?.length}
   {#key editor._selectGeneration}

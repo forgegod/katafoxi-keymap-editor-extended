@@ -21,6 +21,7 @@ import {
   matchingInfoJsonFilename,
   parseDtsKeymap,
   parseHostKeymapSnapshot,
+  planBoardPatch,
   planUnderglowPatch,
   type CompanionConfigPatch,
   type DisplayRuntimeCapabilities,
@@ -35,7 +36,7 @@ import {
   applyKconfigDisplayPatch, detectDisplayCapabilityState, detectDisplayShieldInBuildYaml,
   parseKconfigDisplayState, validateDisplayPatch
 } from './display-config.js'
-import { inspectUnderglow } from './underglow.js'
+import { inspectCompanion } from './underglow.js'
 import { RepositorySelectionError, repositoryInventory, ownershipMode, requireRegularPath, regularBlob, type Inventory } from './repository-ownership.js'
 export { RepositorySelectionError } from './repository-ownership.js'
 
@@ -469,7 +470,7 @@ async function readDisplayConfig(
   if (report.supported && report.driver === 'sharp_mip') {
     runtimeCapabilities = readDisplayRuntimeCapabilities(metadata)
   }
-  const underglow = confText === null ? undefined : await inspectUnderglow(
+  const settings = confText === null ? undefined : await inspectCompanion(
     [...inventory.entries.keys()], keymapPath, inventory.candidates.length > 1, confText, buildYaml, metadata, optionalText
   )
   // Keep unrelated repository settings out of the browser and the preview.
@@ -483,7 +484,7 @@ async function readDisplayConfig(
     rotate180Declared: report.kconfig.rotate180 !== null,
     confPath: confText === null ? null : companion,
     confLines,
-    ...(underglow && { underglow })
+    ...settings
   }
   async function readBoardDefconfigs() {
     return Promise.all(displayBoardPaths(inventory, keymapPath, buildYaml).map(async file => {
@@ -659,16 +660,24 @@ export async function commitChanges(
     }
   ]
   if (selection.displayConfig !== undefined) {
-    const { underglow, ...patch } = validateDisplayPatch(selection.displayConfig)
+    const { underglow, board, ...patch } = validateDisplayPatch(selection.displayConfig)
     const { displayConfig, confText, readBoardDefconfigs } = await readDisplayConfig(
       installationToken, repository, ref, inventory, originalCodeKeymap.path, info
     )
     if (confText === null || patch.confPath !== displayConfig.confPath) {
+      if (board) throw new RepositorySelectionError('Board settings require a matching companion .conf')
       throw new RepositorySelectionError(underglow
         ? 'Underglow staging requires a matching companion .conf'
         : 'Display support and a matching companion .conf are required')
     }
     let content = confText
+    if (board) {
+      try {
+        content = planBoardPatch(content, board, displayConfig.board?.defaults, underglow).content
+      } catch (error) {
+        throw new RepositorySelectionError((error as Error).message)
+      }
+    }
     if (underglow) {
       const report = displayConfig.underglow
       if (!report?.ledStrip) throw new RepositorySelectionError('Underglow staging requires LED strip support')

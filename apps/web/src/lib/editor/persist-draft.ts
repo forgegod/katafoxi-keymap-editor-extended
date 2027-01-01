@@ -176,12 +176,13 @@ export async function discardGithubFirmwareDraft(this: EditorState): Promise<boo
   const session = this._selectGeneration
   const draft = this.draftKeymap
   const layout = this.layout
+  const board = this.stagedBoard
   const display = this.stagedDisplayConfig
   const underglow = this.stagedUnderglow
   const pending = this.hasPendingFirmwareRecovery
   const currentSession = () => session === this._selectGeneration && this._draftIdentityMatches(key)
   const current = () => currentSession() && this.draftKeymap === draft && this.layout === layout &&
-    this.stagedDisplayConfig === display && this.stagedUnderglow === underglow && this.hasPendingFirmwareRecovery === pending
+    this.stagedBoard === board && this.stagedDisplayConfig === display && this.stagedUnderglow === underglow && this.hasPendingFirmwareRecovery === pending
   let discarded = false
   this._firmwareRecoveryLoading = true
   this.saving = true

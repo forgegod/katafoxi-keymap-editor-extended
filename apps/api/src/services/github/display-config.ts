@@ -1,5 +1,6 @@
 import {
   applyDisplayConfigPatch,
+  validateBoardPatch,
   validateUnderglowPatch,
   type CompanionConfigPatch,
   independentDisplaySymbols,
@@ -747,19 +748,20 @@ const ALLOWED_DISPLAY_PATCH_KEYS = new Set([
 
 // Accept options only. Symbols and defaults always come from the bundled catalog.
 export function validateDisplayPatch(value: unknown): CompanionConfigPatch {
-  if (!isPlainRecord(value) || !('underglow' in value)) return validateDisplaySelection(value)
-  const { underglow, ...display } = value
-  let patch
+  if (!isPlainRecord(value) || !('underglow' in value || 'board' in value)) return validateDisplaySelection(value)
+  const { underglow, board, ...display } = value
+  const extra: Pick<CompanionConfigPatch, 'underglow' | 'board'> = {}
   try {
-    patch = validateUnderglowPatch(underglow)
+    if ('underglow' in value) extra.underglow = validateUnderglowPatch(underglow)
+    if ('board' in value) extra.board = validateBoardPatch(board, extra.underglow)
   } catch (error) {
     throw new RepositorySelectionError((error as Error).message)
   }
   if (Object.keys(display).length === 1 && typeof display.confPath === 'string' &&
       display.confPath.endsWith('.conf') && isRepositoryKeymapPath(display.confPath.slice(0, -5) + '.keymap')) {
-    return { confPath: display.confPath, underglow: patch }
+    return { confPath: display.confPath, ...extra }
   }
-  return { ...validateDisplaySelection(display), underglow: patch }
+  return { ...validateDisplaySelection(display), ...extra }
 }
 
 function validateDisplaySelection(value: unknown): DisplayConfigPatch {

@@ -36,7 +36,7 @@ function captureSourceRevision(state: EditorState): () => boolean {
   const encode = () => JSON.stringify({
     identity: state.currentDraftIdentity(), source: state.source, github: state.githubMeta,
     document: state.draftKeymap, layout: state.layout, display: state.stagedDisplayConfig,
-    underglow: state.stagedUnderglow,
+    underglow: state.stagedUnderglow, board: state.stagedBoard,
     baseline: state.baselineKeymap, baselineLayout: state.baselineLayout,
     sourceText: state.clipboardOriginalSource, baselineSource: state._baselineClipboardSource,
     layer: state.layerOperationSnapshot, baselineIds: state._baselineLayerIds, view: state.layerView,
@@ -101,8 +101,8 @@ export async function retainWorkForTransition(this: EditorState, options: { brow
       return false
     }
   }
-  if (!options.browsingSources && (this.stagedUnderglow || this.stagedDisplayConfig)) {
-    const message = this.stagedUnderglow
+  if (!options.browsingSources && (this.stagedBoard || this.stagedUnderglow || this.stagedDisplayConfig)) {
+    const message = this.stagedBoard || this.stagedUnderglow
       ? 'Discard staged companion .conf changes and switch keyboards? These changes are not saved in browser drafts.'
       : 'Discard the staged display config and switch keyboards? Display changes are not saved in browser drafts.'
     if (!window.confirm(message)) return false
@@ -452,10 +452,17 @@ export async function _preserveGithubSession(this: EditorState,
 function loadBranchDisplayConfig(state: EditorState, report: GithubKeyboardSelection['displayConfig']) {
   const staged = state.stagedDisplayConfig
   const underglow = state.stagedUnderglow
+  const board = state.stagedBoard
+  const previousBoard = state.displayConfig?.board
   const previous = state.displayConfig?.underglow
   const path = state.displayConfig?.confPath
   state.loadDisplayConfig(report)
   const messages: string[] = []
+  if (board) {
+    if (path && report?.confPath === path && report.board &&
+        JSON.stringify(previousBoard) === JSON.stringify(report.board)) state.stagedBoard = board
+    else messages.push('Staged board settings were cleared because the companion configuration changed.')
+  }
   if (staged) {
     if (report?.supported && path && report.confPath === path) state.stagedDisplayConfig = staged
     else messages.push('The staged display config was cleared because the new branch lacks display support or has a different .conf path.')

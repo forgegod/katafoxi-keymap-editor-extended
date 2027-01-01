@@ -35,3 +35,7 @@ export function downloadBytes(bytes: Uint8Array, fileName: string): void {
     fileName
   )
 }
+
+export function downloadKeymapPdf(pdf: Blob, name: string): void {
+  downloadBlob(pdf, downloadFileName(name, 'pdf', 'keymap'))
+}

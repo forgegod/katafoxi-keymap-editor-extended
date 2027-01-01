@@ -31,7 +31,7 @@ export const STOCK_UNDERGLOW: Readonly<UnderglowSettings> = {
 }
 
 export type UnderglowPatch = Partial<UnderglowSettings> & { slots?: CycleSlots }
-export type CompanionConfigPatch = DisplayConfigPatch & { underglow?: UnderglowPatch }
+export type CompanionConfigPatch = DisplayConfigPatch & { underglow?: UnderglowPatch; board?: import('./board-settings.js').BoardPatch }
 
 export interface UnderglowState {
   settings: UnderglowSettings

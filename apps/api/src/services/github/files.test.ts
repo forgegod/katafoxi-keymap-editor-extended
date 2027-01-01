@@ -703,6 +703,32 @@ describe('commitChanges', () => {
     expect(blobs[0].content).toContain('CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y')
   })
 
+  it('revalidates board defaults against a non-display companion and preserves Studio', async () => {
+    const conf = '# retain\r\nCONFIG_ZMK_STUDIO=y\r\nCONFIG_ZMK_USB=y'
+    const request = mockGithub({ ...displayFiles, 'build.yaml': 'include: []', [confPath]: conf, ...gitCommitEndpoints('main') })
+    const { displayConfig } = await fetchKeyboardFiles('1', REPO, 'main')
+    expect(displayConfig.supported).toBe(false)
+    expect(displayConfig.board?.lines).toEqual(['CONFIG_ZMK_USB=y'])
+    const commit = (board: core.BoardPatch) => commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT,
+      EDITED_KEYMAP, null, null, CURRENT_COMMIT_SHA, { displayConfig: { confPath, board } })
+    for (const symbol of ['CONFIG_SHARP_MIP_WIDGET_INVERTED', 'CONFIG_ZMK_STUDIO', 'CONFIG_ZMK_LEADER',
+      'CONFIG_ZMK_DISPLAY_BLANK_ON_IDLE', 'CONFIG_ZMK_BACKLIGHT_ON_START']) {
+      await expect(commit({ [symbol]: true })).rejects.toThrow()
+    }
+    await expect(commit({ CONFIG_ZMK_IDLE_TIMEOUT: 0 })).rejects.toThrow()
+    expect(requestOptions(request).every(options => requestMethod(options) === 'GET')).toBe(true)
+    await commit({ CONFIG_ZMK_MACRO_DEFAULT_WAIT_MS: 45 })
+    expect(treeBlobs(request).tree?.at(-1)?.content).toBe(conf + '\r\nCONFIG_ZMK_MACRO_DEFAULT_WAIT_MS=45')
+  })
+
+  it('rejects conflicting board and underglow edits before writing GitHub data', async () => {
+    const request = mockGithub({ ...displayFiles, [confPath]: 'CONFIG_ZMK_RGB_UNDERGLOW=y', ...gitCommitEndpoints('main') })
+    await expect(commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, EDITED_KEYMAP, null, null, CURRENT_COMMIT_SHA, {
+      displayConfig: { confPath, board: { CONFIG_ZMK_RGB_UNDERGLOW_BRT_START: 60 }, underglow: { brightness: 70 } }
+    })).rejects.toThrow(/conflicts with Color animations/)
+    expect(requestOptions(request).every(options => requestMethod(options) === 'GET')).toBe(true)
+  })
+
   it('validates stock lighting without requiring a supported display', async () => {
     const conf = '# retain\r\nCONFIG_ZMK_RGB_UNDERGLOW=y\r\nCONFIG_ZMK_STUDIO=y'
     const request = mockGithub({

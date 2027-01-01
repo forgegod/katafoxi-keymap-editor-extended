@@ -188,7 +188,8 @@ export interface ModifierChainNode {
 }
 
 export function readModifierChain<T extends ModifierChainNode>(
-  node: T | undefined
+  node: T | undefined,
+  order: 'normalized' | 'source' = 'normalized'
 ): { wraps: string[]; terminal: T | undefined } {
   const wraps: string[] = []
   let current = node
@@ -196,7 +197,7 @@ export function readModifierChain<T extends ModifierChainNode>(
     wraps.push(String(current.value).toUpperCase())
     current = (current.params?.[0] as T | undefined) ?? undefined
   }
-  return { wraps: normalizeModifierWraps(wraps), terminal: current }
+  return { wraps: order === 'source' ? wraps : normalizeModifierWraps(wraps), terminal: current }
 }
 
 export function writeModifierChain<T extends ModifierChainNode>(

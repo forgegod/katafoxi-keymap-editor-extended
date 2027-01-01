@@ -1,6 +1,6 @@
 import path from 'node:path'
 import {
-  declaresLedStrip, hasFourRgbSlots, underglowConfigLines, type UnderglowReport
+  boardReport, declaresLedStrip, hasFourRgbSlots, underglowConfigLines, type UnderglowReport
 } from '@keymap-editor/keymap-core'
 import { parseBuildYamlEntries } from './display-config.js'
 
@@ -10,10 +10,10 @@ function chosenStrip(text: string | null): boolean {
   return /\bchosen\s*\{[^}]*\bzmk,underglow\s*=\s*&[\w-]+\s*;/.test(uncommented)
 }
 
-export async function inspectUnderglow(
+export async function inspectCompanion(
   paths: readonly string[], keymapPath: string, multipleKeymaps: boolean, conf: string,
   buildYaml: string | null, metadata: unknown, read: (path: string) => Promise<string | null>
-): Promise<UnderglowReport> {
+) {
   const name = path.posix.parse(keymapPath).name
   const targets = new Set((buildYaml ? parseBuildYamlEntries(buildYaml) : [])
     .filter(entry => !entry.shields.includes('settings_reset') && entry.artifactName !== 'settings_reset')
@@ -37,10 +37,11 @@ export async function inspectUnderglow(
     : declaresLedStrip([chosenStrip(overlay) ? 'CONFIG_LED_STRIP=y' : '', conf].join('\n'))
   // Use the startup target's defaults when the repository declares a split pair.
   const primaryIndex = Math.max(0, selected.findIndex(({ board }) => board === name || board.endsWith('_left')))
-  return {
+  const underglow: UnderglowReport = {
     ledStrip,
     rgbSlots: hasFourRgbSlots(metadata) ? 4 : 0,
     confLines: underglowConfigLines(conf),
     inheritedLines: underglowConfigLines(targetsConfig[primaryIndex]?.defaults ?? '')
   }
+  return { underglow, board: boardReport(conf, targetsConfig.map(target => target.defaults ?? '')) }
 }

@@ -66,6 +66,7 @@ export function applyPublished(
   sentDraft?: ParsedKeymap | null
 ) {
   this.stagedDisplayConfig = null
+  this.stagedBoard = null
   this.stagedUnderglow = null
   const liveLayer = this.layerOperationSnapshot
   const publishedLayer = (sentDraft ? this._layerHistory.get(sentDraft) : liveLayer) ?? initialLayerSnapshot(reloaded, this.clipboardOriginalSource)

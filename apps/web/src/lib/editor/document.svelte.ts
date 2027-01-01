@@ -60,7 +60,7 @@ export function promoteAbsentKey(this: EditorState, keyIndex: number, binding: K
 }
 
 export function isDirty(this: EditorState): boolean {
-  return this.stagedDisplayConfig !== null || this.stagedUnderglow !== null || this.isFirmwareDirty()
+  return this.stagedBoard !== null || this.stagedDisplayConfig !== null || this.stagedUnderglow !== null || this.isFirmwareDirty()
 }
 
 export function isFirmwareDirty(this: EditorState): boolean {
@@ -513,6 +513,7 @@ export async function discardDraft(this: EditorState): Promise<boolean> {
   const guarded = this.hasPendingFirmwareRecovery || (resetFirmware && !!this.githubMeta?.keymapPath)
   if (guarded && !await this.discardGithubFirmwareDraft()) return false
   this.stagedDisplayConfig = null
+  this.stagedBoard = null
   this.stagedUnderglow = null
   if (resetFirmware) {
     restoreLayerSnapshot.call(this, {
