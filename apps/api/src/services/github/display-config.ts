@@ -1,5 +1,7 @@
 import {
   applyDisplayConfigPatch,
+  validateUnderglowPatch,
+  type CompanionConfigPatch,
   independentDisplaySymbols,
   parseDisplayPanelOptions,
   planDisplayConfigPatch,
@@ -212,7 +214,7 @@ function parseFlowMapping(content: string): BuildEntry | null {
   return entry
 }
 
-function parseBuildYamlEntries(buildYaml: string): BuildEntry[] {
+export function parseBuildYamlEntries(buildYaml: string): BuildEntry[] {
   const lines = buildYaml.split(/\r\n|\n|\r/)
   const entries: BuildEntry[] = []
   let current: BuildEntry | null = null
@@ -744,7 +746,23 @@ const ALLOWED_DISPLAY_PATCH_KEYS = new Set([
 ])
 
 // Accept options only. Symbols and defaults always come from the bundled catalog.
-export function validateDisplayPatch(value: unknown): DisplayConfigPatch {
+export function validateDisplayPatch(value: unknown): CompanionConfigPatch {
+  if (!isPlainRecord(value) || !('underglow' in value)) return validateDisplaySelection(value)
+  const { underglow, ...display } = value
+  let patch
+  try {
+    patch = validateUnderglowPatch(underglow)
+  } catch (error) {
+    throw new RepositorySelectionError((error as Error).message)
+  }
+  if (Object.keys(display).length === 1 && typeof display.confPath === 'string' &&
+      display.confPath.endsWith('.conf') && isRepositoryKeymapPath(display.confPath.slice(0, -5) + '.keymap')) {
+    return { confPath: display.confPath, underglow: patch }
+  }
+  return { ...validateDisplaySelection(display), underglow: patch }
+}
+
+function validateDisplaySelection(value: unknown): DisplayConfigPatch {
   if (!isPlainRecord(value) ||
       Object.keys(value).some(key => !ALLOWED_DISPLAY_PATCH_KEYS.has(key)) ||
       typeof value.confPath !== 'string' || !value.confPath.endsWith('.conf') ||
@@ -930,7 +948,7 @@ export function applyKconfigDisplayPatch(
     if (Object.keys(updates).some(key => !ALLOWED_DISPLAY_PATCH_KEYS.has(key))) {
       throw new RepositorySelectionError('Cannot combine display selections with raw Kconfig updates')
     }
-    const patch = 'confPath' in updates ? validateDisplayPatch(updates) : { confPath: '', ...updates }
+    const patch = 'confPath' in updates ? validateDisplaySelection(updates) : { confPath: '', ...updates }
     try {
       const content = applyDisplayConfigPatch(catalog, confText, patch, defaults)
       return finishDisplayPatch(confText, splitLinesPreservingEol(confText), splitLinesPreservingEol(content))

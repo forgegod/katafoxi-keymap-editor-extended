@@ -216,7 +216,7 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
           ? painted(el, border, !style.backgroundClip.startsWith('border-box')) : fill
         checkUI(Math.max(contrast(fill, outside), contrast(edge, outside)), `Field boundary ${describe(el)}`)
       }
-      if (el.matches('.display-combinations-panel button[aria-pressed], .os-characters button, .key-editor-modes button, .chrome-draft .restore-draft, .chrome-draft .discard-changes')) {
+      if (el.matches('.display-combinations-panel button[aria-pressed], .color-dialog button, .os-characters button, .key-editor-modes button, .chrome-draft .restore-draft, .chrome-draft .discard-changes')) {
         const edge = color(style.borderTopColor)
         checkUI(contrast(painted(el, edge), painted(el, transparent, true)), 'Control edge ' + describe(el))
         if (!el.getAttribute('aria-label') && !el.textContent?.trim()) violations.aria.add(describe(el))
@@ -915,6 +915,46 @@ for (const theme of ['light', 'dark'] as const) {
       await audit(panel, 'Matched sets with RGB', info)
       await noPageOverflow(page, 'Matched sets')
       await capture(page, directory, '04-matched-sets')
+    })
+  }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }, { width: 320, height: 640 }]) {
+    const directory = `color-animations-${theme}-${viewport.width}x${viewport.height}`
+    test(`Color animations WCAG gate · ${directory}`, async ({ page }, info) => {
+      await page.setViewportSize(viewport)
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
+      await page.addInitScript(scheme => localStorage.setItem('color-scheme-preference', scheme), theme)
+      await skipCoachAndOpenEditor(page)
+      const launcher = page.getByRole('button', { name: 'Color animations', exact: true })
+      await launcher.press('Enter')
+      const panel = page.getByRole('dialog', { name: 'Color animations' })
+      await expect(panel).toBeVisible()
+      await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
+      await expect(panel.getByRole('button', { name: 'Animate preview' })).toBeDisabled()
+      await focusWithKeyboard(page, panel.getByRole('button', { name: 'Set start Slot 2' }))
+      await page.keyboard.press('Enter')
+      await expect(panel.getByRole('button', { name: '★ Start Slot 2' })).toBeFocused()
+      await audit(panel, 'Color animation slots, preview, gallery and footer', info)
+      const bounds = await panel.boundingBox()
+      expect(bounds!.x).toBeGreaterThanOrEqual(0)
+      expect(bounds!.y).toBeGreaterThanOrEqual(0)
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width)
+      expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(viewport.height)
+      expect(await panel.locator('.color-body').evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(
+        await panel.locator('.color-body').evaluate(element => element.clientWidth)
+      )
+      await noPageOverflow(page, 'Color animations')
+      await capture(page, directory, '01-cycle-slots')
+      await panel.getByRole('button', { name: 'Reactive', exact: true }).click()
+      await focusWithKeyboard(page, panel.getByRole('button', { name: 'Preview Typing heatmap' }))
+      await page.keyboard.press('Enter')
+      await audit(panel, 'Reactive gallery and keyboard focus', info)
+      await capture(page, directory, '02-reactive-gallery')
+      await page.keyboard.press('Escape')
+      await expect(panel).toBeHidden()
+      await expect(launcher).toBeFocused()
     })
   }
 }

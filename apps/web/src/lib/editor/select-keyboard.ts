@@ -36,6 +36,7 @@ function captureSourceRevision(state: EditorState): () => boolean {
   const encode = () => JSON.stringify({
     identity: state.currentDraftIdentity(), source: state.source, github: state.githubMeta,
     document: state.draftKeymap, layout: state.layout, display: state.stagedDisplayConfig,
+    underglow: state.stagedUnderglow,
     baseline: state.baselineKeymap, baselineLayout: state.baselineLayout,
     sourceText: state.clipboardOriginalSource, baselineSource: state._baselineClipboardSource,
     layer: state.layerOperationSnapshot, baselineIds: state._baselineLayerIds, view: state.layerView,
@@ -100,8 +101,12 @@ export async function retainWorkForTransition(this: EditorState, options: { brow
       return false
     }
   }
-  if (!options.browsingSources && this.stagedDisplayConfig &&
-      !window.confirm('Discard the staged display config and switch keyboards? Display changes are not saved in browser drafts.')) return false
+  if (!options.browsingSources && (this.stagedUnderglow || this.stagedDisplayConfig)) {
+    const message = this.stagedUnderglow
+      ? 'Discard staged companion .conf changes and switch keyboards? These changes are not saved in browser drafts.'
+      : 'Discard the staged display config and switch keyboards? Display changes are not saved in browser drafts.'
+    if (!window.confirm(message)) return false
+  }
   // Legacy unselected GitHub sessions keep their existing contract.
   if (!this.githubMeta?.keymapPath) return true
   if (refuseHostRecoveryTransition(this)) return false
@@ -294,6 +299,7 @@ export async function selectKeyboard(this: EditorState, event: KeyboardSelection
     this.clipboardOriginalSource = null
   }
   this.layout = event.layout ?? null
+  this.layoutKeyboard = event.layoutKeyboard
   this.baselineLayout = cloneLayout(event.layout)
   this.schemeMode = false
   this.comboMode = false
@@ -420,6 +426,7 @@ export async function _preserveGithubSession(this: EditorState,
   this._dropUnavailableHostLayouts()
   if (event.layout) {
     this.layout = event.layout
+    this.layoutKeyboard = event.layoutKeyboard
     this.baselineLayout = cloneLayout(event.layout)
   }
   this.refreshSensorMetadata(km, { info: event.info })
@@ -444,17 +451,21 @@ export async function _preserveGithubSession(this: EditorState,
 
 function loadBranchDisplayConfig(state: EditorState, report: GithubKeyboardSelection['displayConfig']) {
   const staged = state.stagedDisplayConfig
+  const underglow = state.stagedUnderglow
+  const previous = state.displayConfig?.underglow
   const path = state.displayConfig?.confPath
   state.loadDisplayConfig(report)
-  if (!staged) return null
-  if (report?.supported && path && report.confPath === path) {
-    state.stagedDisplayConfig = staged
-    return null
+  const messages: string[] = []
+  if (staged) {
+    if (report?.supported && path && report.confPath === path) state.stagedDisplayConfig = staged
+    else messages.push('The staged display config was cleared because the new branch lacks display support or has a different .conf path.')
   }
-  return {
-    kind: 'warning' as const,
-    messages: ['The staged display config was cleared because the new branch lacks display support or has a different .conf path.']
+  if (underglow) {
+    if (path && report?.confPath === path && report.underglow?.ledStrip &&
+        JSON.stringify(previous) === JSON.stringify(report.underglow)) state.stagedUnderglow = underglow
+    else messages.push('The staged underglow settings were cleared because the companion configuration changed.')
   }
+  return messages.length ? { kind: 'warning' as const, messages } : null
 }
 
 /** Selected-file branch carry copies and verifies; it never retires the source. */
@@ -517,6 +528,7 @@ async function preserveSelectedGithubSession(this: EditorState, event: GithubKey
   this.refreshSensorMetadata(event.keymap, { info: event.info })
   this.baselineKeymap = cloneParsedKeymap(event.keymap)
   this.layout = cloneLayout(event.layout)
+  this.layoutKeyboard = event.layoutKeyboard
   this.baselineLayout = cloneLayout(event.layout)
   this._handledDraftIdentityKey = nextKey
   this._githubDraftRows.set(nextKey, copiedDraft)

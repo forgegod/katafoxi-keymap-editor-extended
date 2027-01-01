@@ -38,6 +38,7 @@
       source: 'clipboard',
       info: bundle.info,
       layout: bundle.layout,
+      layoutKeyboard: bundle.inferredLayout ? undefined : bundle.keyboard,
       keymap: bundle.keymap,
       clipboardOriginalSource: bundle.originalSource,
       clipboardInferredLayout: bundle.inferredLayout,

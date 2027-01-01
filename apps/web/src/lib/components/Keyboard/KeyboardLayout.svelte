@@ -12,17 +12,11 @@
   import { nextCustomFrameDelay } from '../../sharp-mip-simulator'
   import { editor } from '../../editor.svelte.js'
   import { oledScreen } from '../DisplayCombinations/PairedThemes.svelte'
-  import { getKeyStyles } from '../../key-units'
+  import { getKeyStyles, layoutKeyGeometry } from '../../key-units'
   import type { ActiveDisplayPreviews } from '../../display-combinations'
   import { configuredPreview, customFrames, displayPlaying, liveBoardFrames, liveDisplayPreview } from '../DisplayCombinations/paired-preview.svelte.js'
   import SharpMipScreen from '../DisplayCombinations/SharpMipScreen.svelte'
   import Key from './Keys/Key.svelte'
-
-  interface KeyGeometry {
-    position: { x: number; y: number }
-    rotation: { x: number | undefined; y: number | undefined; a: number | undefined }
-    size: { u: number; h: number }
-  }
 
   interface Props {
     layout: LayoutKey[]
@@ -108,16 +102,7 @@
     layout.map((_, i) => bindings[i] || { value: '&none', params: [] })
   )
 
-  const keyGeometry = $derived.by((): KeyGeometry[] =>
-    layout.map(key => {
-      const { w = 1, u = w, h = 1 } = key
-      return {
-        position: { x: key.x, y: key.y },
-        rotation: { x: key.rx, y: key.ry, a: key.r },
-        size: { u: u ?? 1, h: h ?? 1 }
-      }
-    })
-  )
+  const keyGeometry = $derived(layout.map(layoutKeyGeometry))
 
   let prevKeyColumns: KeyBindingNode[][] | null = null
   const keyColumns = $derived.by((): KeyBindingNode[][] | null => {

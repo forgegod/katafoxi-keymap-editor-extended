@@ -21,7 +21,8 @@ import {
   matchingInfoJsonFilename,
   parseDtsKeymap,
   parseHostKeymapSnapshot,
-  type DisplayConfigPatch,
+  planUnderglowPatch,
+  type CompanionConfigPatch,
   type DisplayRuntimeCapabilities,
   type HostKeymapDeliverableFile,
   type HostKeymapSnapshot,
@@ -34,6 +35,7 @@ import {
   applyKconfigDisplayPatch, detectDisplayCapabilityState, detectDisplayShieldInBuildYaml,
   parseKconfigDisplayState, validateDisplayPatch
 } from './display-config.js'
+import { inspectUnderglow } from './underglow.js'
 import { RepositorySelectionError, repositoryInventory, ownershipMode, requireRegularPath, regularBlob, type Inventory } from './repository-ownership.js'
 export { RepositorySelectionError } from './repository-ownership.js'
 
@@ -455,16 +457,21 @@ async function readDisplayConfig(
     buildYaml, confText, infoJson: info, layoutName: info ? pickInfoLayout(info).layoutName : undefined
   })
   let runtimeCapabilities: DisplayRuntimeCapabilities = {}
-  if (report.supported && report.driver === 'sharp_mip') {
-    const metadata = await optionalText('boards/shields/sharp_mip/presets.json')
-    if (metadata) {
-      try {
-        runtimeCapabilities = readDisplayRuntimeCapabilities(JSON.parse(metadata))
-      } catch {
-        // Missing or malformed capability metadata uses the legacy fixed cycle.
-      }
+  let metadata: unknown = null
+  const metadataText = await optionalText('boards/shields/sharp_mip/presets.json')
+  if (metadataText) {
+    try {
+      metadata = JSON.parse(metadataText)
+    } catch {
+      // Missing or malformed capability metadata uses stock capabilities.
     }
   }
+  if (report.supported && report.driver === 'sharp_mip') {
+    runtimeCapabilities = readDisplayRuntimeCapabilities(metadata)
+  }
+  const underglow = confText === null ? undefined : await inspectUnderglow(
+    [...inventory.entries.keys()], keymapPath, inventory.candidates.length > 1, confText, buildYaml, metadata, optionalText
+  )
   // Keep unrelated repository settings out of the browser and the preview.
   const confLines = confText?.split(/\r\n?|\n/)
     .filter(line => /^\s*(?:#\s*)?CONFIG_(?:SHARP_MIP_|ZMK_RGB_UNDERGLOW\b)/.test(line)) ?? null
@@ -475,7 +482,8 @@ async function readDisplayConfig(
     driver: report.supported ? report.driver : null,
     rotate180Declared: report.kconfig.rotate180 !== null,
     confPath: confText === null ? null : companion,
-    confLines
+    confLines,
+    ...(underglow && { underglow })
   }
   async function readBoardDefconfigs() {
     return Promise.all(displayBoardPaths(inventory, keymapPath, buildYaml).map(async file => {
@@ -588,7 +596,7 @@ export async function commitChanges(
   hostSnapshot?: HostKeymapSnapshot | null,
   hostDeliverables?: HostKeymapDeliverableFile[] | null,
   baseSha?: string | null,
-  selection: RepositoryKeymapSelection & { displayConfig?: DisplayConfigPatch } = {}
+  selection: RepositoryKeymapSelection & { displayConfig?: CompanionConfigPatch } = {}
 ) {
   const { data } = await auth.createInstallationToken(installationId, { repository })
   const installationToken = (data as { token: string }).token
@@ -651,42 +659,57 @@ export async function commitChanges(
     }
   ]
   if (selection.displayConfig !== undefined) {
-    const patch = validateDisplayPatch(selection.displayConfig)
+    const { underglow, ...patch } = validateDisplayPatch(selection.displayConfig)
     const { displayConfig, confText, readBoardDefconfigs } = await readDisplayConfig(
       installationToken, repository, ref, inventory, originalCodeKeymap.path, info
     )
-    if (!displayConfig.supported || confText === null || patch.confPath !== displayConfig.confPath) {
-      throw new RepositorySelectionError('Display support and a matching companion .conf are required')
+    if (confText === null || patch.confPath !== displayConfig.confPath) {
+      throw new RepositorySelectionError(underglow
+        ? 'Underglow staging requires a matching companion .conf'
+        : 'Display support and a matching companion .conf are required')
     }
-    const catalog = getSharpMipDisplayCatalog()
-    const presets = catalog.presets.filter(p => p.id === patch.presetId || p.id === patch.centralPresetId)
-    if (patch.pairedPresetId !== undefined) {
+    let content = confText
+    if (underglow) {
+      const report = displayConfig.underglow
+      if (!report?.ledStrip) throw new RepositorySelectionError('Underglow staging requires LED strip support')
       try {
-        assertPairedDisplayBindings(keymap)
+        content = planUnderglowPatch(content, underglow, report.rgbSlots, report.inheritedLines.join('\n')).content
       } catch (error) {
         throw new RepositorySelectionError((error as Error).message)
       }
     }
-    const slots = displayConfig.slots ? Object.values(displayConfig.slots) : []
-    const requiredRoles = new Set([
-      ...presets.map(preset => preset.role),
-      ...(patch.centralStyleId || patch.bongoCat !== undefined || patch.centralRuntimeSwitch !== undefined ||
-      patch.centralRuntimeCycleIds || patch.centralRuntimePersist !== undefined ? (['central'] as const) : []),
-      ...(patch.runtimeArtSwitch !== undefined || patch.runtimeArtCycleIds || patch.runtimeArtPersist !== undefined ||
-        patch.runtimeArtAnim !== undefined ? (['peripheral'] as const) : [])
-    ])
-    if (slots.length && ([...requiredRoles].some(role => !slots.some(slot => slot.role === role)) ||
-        slots.some(slot => slot.width_px !== catalog.capability.width_px || slot.height_px !== catalog.capability.height_px ||
-          slot.orientation !== catalog.capability.orientation || !catalog.capability.rotation_supported.includes(slot.rotation_deg)))) {
-      throw new RepositorySelectionError('Display configuration does not match the declared slots')
+    if (Object.keys(patch).length > 1) {
+      if (!displayConfig.supported) throw new RepositorySelectionError('Display support and a matching companion .conf are required')
+      const catalog = getSharpMipDisplayCatalog()
+      const presets = catalog.presets.filter(p => p.id === patch.presetId || p.id === patch.centralPresetId)
+      if (patch.pairedPresetId !== undefined) {
+        try {
+          assertPairedDisplayBindings(keymap)
+        } catch (error) {
+          throw new RepositorySelectionError((error as Error).message)
+        }
+      }
+      const slots = displayConfig.slots ? Object.values(displayConfig.slots) : []
+      const requiredRoles = new Set([
+        ...presets.map(preset => preset.role),
+        ...(patch.centralStyleId || patch.bongoCat !== undefined || patch.centralRuntimeSwitch !== undefined ||
+        patch.centralRuntimeCycleIds || patch.centralRuntimePersist !== undefined ? (['central'] as const) : []),
+        ...(patch.runtimeArtSwitch !== undefined || patch.runtimeArtCycleIds || patch.runtimeArtPersist !== undefined ||
+          patch.runtimeArtAnim !== undefined ? (['peripheral'] as const) : [])
+      ])
+      if (slots.length && ([...requiredRoles].some(role => !slots.some(slot => slot.role === role)) ||
+          slots.some(slot => slot.width_px !== catalog.capability.width_px || slot.height_px !== catalog.capability.height_px ||
+            slot.orientation !== catalog.capability.orientation || !catalog.capability.rotation_supported.includes(slot.rotation_deg)))) {
+        throw new RepositorySelectionError('Display configuration does not match the declared slots')
+      }
+      const { runtimeCycleSubsets, runtimeCycleOrder } = displayConfig
+      content = applyKconfigDisplayPatch(content, patch, await readBoardDefconfigs(), {
+        runtimeCycleSubsets, runtimeCycleOrder
+      }).content
     }
-    const { runtimeCycleSubsets, runtimeCycleOrder } = displayConfig
-    const result = applyKconfigDisplayPatch(confText, patch, await readBoardDefconfigs(), {
-      runtimeCycleSubsets, runtimeCycleOrder
-    })
-    if (result.changed) {
+    if (content !== confText) {
       const { mode } = inventory.entries.get(displayConfig.confPath)!
-      tree.push({ path: displayConfig.confPath, mode, type: 'blob', content: result.content })
+      tree.push({ path: displayConfig.confPath, mode, type: 'blob', content })
     }
   }
   if (mode === 'scoped-new') tree.push({ path: REPOSITORY_KEYMAP_MODE_PATH, mode: MODE_FILE, type: 'blob', content: REPOSITORY_KEYMAP_MODE_CONTENT })

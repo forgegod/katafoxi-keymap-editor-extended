@@ -356,6 +356,7 @@ export function previewCentralStyleConfig(
 }
 
 export interface DisplayConfigReport extends DisplayRuntimeCapabilities {
+  underglow?: import('@keymap-editor/keymap-core').UnderglowReport
   /** Local preview data is separate from the firmware declaration. */
   preview?: ReturnType<typeof deriveDisplayPreviewFromInfo>
   supported: boolean

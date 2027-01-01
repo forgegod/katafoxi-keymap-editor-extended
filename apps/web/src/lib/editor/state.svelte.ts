@@ -13,6 +13,8 @@ import {
   getBehaviorCatalog,
   getKeycodeCatalog,
   getSharpMipDisplayCatalog,
+  planUnderglowPatch,
+  type UnderglowPatch,
   resetHostLayoutRegistry,
   standardHostLegendView,
   standardLayerView,
@@ -90,6 +92,7 @@ export class EditorState {
   githubMeta = $state<GithubMeta | null>(null)
   hasStaleGithubBaseline = $state(false)
   displayConfig = $state.raw<DisplayConfigReport | null>(null)
+  stagedUnderglow = $state.raw<UnderglowPatch | null>(null)
   stagedDisplayConfig = $state.raw<StagedDisplayConfig | null>(null)
   private displayState = $derived(deriveDisplayStateFromReport(this.displayConfig, getSharpMipDisplayCatalog()))
   declaredDisplay = $derived(this.displayState.declared)
@@ -113,6 +116,24 @@ export class EditorState {
   loadDisplayConfig(report?: DisplayConfigReport | null) {
     this.displayConfig = report ?? null
     this.stagedDisplayConfig = null
+    this.stagedUnderglow = null
+  }
+
+  stageUnderglow(patch: UnderglowPatch | null) {
+    if (this.saving) return
+    if (patch) {
+      const blocker = this.firmwareEditBlocker()
+      if (blocker) throw new Error(blocker)
+      const report = this.displayConfig
+      if (this.source !== 'github' || !report?.confPath || !report.underglow?.ledStrip) {
+        throw new Error('Underglow staging requires a GitHub companion .conf and LED strip support.')
+      }
+      const { confLines, inheritedLines, rgbSlots } = report.underglow
+      if (!planUnderglowPatch(confLines.join('\n'), patch, rgbSlots, inheritedLines.join('\n')).changed) {
+        patch = null
+      }
+    }
+    this.stagedUnderglow = patch
   }
 
   stageDisplayConfig(staged: StagedDisplayConfig | null) {
@@ -134,6 +155,7 @@ export class EditorState {
   layoutDiscoveryInput = $state.raw<import('../layout-discovery').LayoutDiscoveryInput | null>(null)
   sensorMetadata = $state.raw<readonly import('../sensor-metadata').SensorMetadata[]>([])
   layout = $state<LayoutKey[] | null>(null)
+  layoutKeyboard = $state<string>()
   /**
    * Layout as last loaded. Scheme-mode `promoteAbsentKey` mutates `layout` only;
    * Discard restores this baseline. Not part of undo/redo.
@@ -388,6 +410,7 @@ export class EditorState {
     this._baselineLayerIds = []
     this._layerHistory = new WeakMap()
     this.layout = null
+    this.layoutKeyboard = undefined
     this.baselineLayout = null
     this.baselineKeymap = null
     this.conditionalLayersUnparsed = false

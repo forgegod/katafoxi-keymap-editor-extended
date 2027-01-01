@@ -177,10 +177,11 @@ export async function discardGithubFirmwareDraft(this: EditorState): Promise<boo
   const draft = this.draftKeymap
   const layout = this.layout
   const display = this.stagedDisplayConfig
+  const underglow = this.stagedUnderglow
   const pending = this.hasPendingFirmwareRecovery
   const currentSession = () => session === this._selectGeneration && this._draftIdentityMatches(key)
   const current = () => currentSession() && this.draftKeymap === draft && this.layout === layout &&
-    this.stagedDisplayConfig === display && this.hasPendingFirmwareRecovery === pending
+    this.stagedDisplayConfig === display && this.stagedUnderglow === underglow && this.hasPendingFirmwareRecovery === pending
   let discarded = false
   this._firmwareRecoveryLoading = true
   this.saving = true
@@ -320,7 +321,11 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
     }
     const fetchedHeadSha = this.githubMeta?.headSha
     this.hasStaleGithubBaseline = Boolean(fetchedHeadSha && fetchedHeadSha !== base.headSha)
-    if (this.hasStaleGithubBaseline) this.loadDisplayConfig()
+    if (this.hasStaleGithubBaseline) {
+      this.loadDisplayConfig()
+      // The fetched info.json still describes the restored board if the layout matches.
+      if (JSON.stringify(this.baselineLayout) !== JSON.stringify(base.layout)) this.layoutKeyboard = undefined
+    }
     this.baselineKeymap = cloneParsedKeymap(base.keymap)
     this.baselineLayout = cloneLayout(base.layout)
     this.layout = cloneLayout(base.layout)

@@ -998,6 +998,38 @@ describe('App chrome', () => {
     })
   })
 
+  it('loads the Local board ID from info.json and refreshes it after Write', async () => {
+    localStorage.setItem('selectedSource', 'local')
+    let boardId = 'local-board'
+    let saved = km('A', 'unknown')
+    fetchMock.mockImplementation((input: RequestInfo | URL, options?: RequestInit) => {
+      const url = String(input)
+      if (url === '/layout?includeInfo=1') {
+        return jsonResponse({
+          layout: oneKeyLayout,
+          info: { id: boardId, layouts: { default: { layout: oneKeyLayout } } }
+        })
+      }
+      if (url === '/keymap' && options?.method === 'POST') {
+        saved = JSON.parse(String(options.body))
+        boardId = 'local-board-reloaded'
+        return jsonResponse({ ok: true })
+      }
+      if (url === '/keymap') return jsonResponse(saved)
+      return jsonResponse({}, 404)
+    })
+    await renderApp()
+    await vi.waitFor(() => expect(editor.layoutKeyboard).toBe('local-board'))
+    expect(editor.draftKeymap?.keyboard).toBe('unknown')
+
+    editor.updateKeymap(km('B', 'unknown'))
+    flushSync()
+    buttonMatching(target, /^\s*Write files\s*$/)!.click()
+    await vi.waitFor(() => expect(editor.layoutKeyboard).toBe('local-board-reloaded'))
+    expect(editor.draftKeymap).toEqual(km('B', 'unknown'))
+    expect(saved).toEqual(km('B', 'unknown'))
+  })
+
   it('keeps the current board when GitHub branch listing fails', async () => {
     localStorage.setItem('selectedSource', 'local')
     await renderApp()

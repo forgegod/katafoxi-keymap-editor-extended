@@ -1,3 +1,5 @@
+import type { LayoutKey } from '@keymap-editor/keymap-core'
+
 const DEFAULT_SIZE = 65
 const DEFAULT_PADDING = 5
 
@@ -17,7 +19,15 @@ export interface KeyRotation {
   a?: number
 }
 
-function getComputedParams(
+export function layoutKeyGeometry(key: LayoutKey) {
+  return {
+    position: { x: key.x, y: key.y },
+    size: { u: key.u ?? key.w ?? 1, h: key.h ?? 1 },
+    rotation: { x: key.rx, y: key.ry, a: key.r }
+  }
+}
+
+export function getComputedParams(
   position: KeyPosition,
   size: KeySize,
   rotation: KeyRotation = {}

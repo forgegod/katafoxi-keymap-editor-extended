@@ -1,4 +1,4 @@
-import { assertLayerKeyCounts, buildFilesystemKeymap, isUserKeymapFilename, parseDtsKeymap, parseKeymap } from '@keymap-editor/keymap-core'
+import { pickInfoLayout, assertLayerKeyCounts, buildFilesystemKeymap, isUserKeymapFilename, parseDtsKeymap, parseKeymap } from '@keymap-editor/keymap-core'
 import { buildDraftIdentity, loadStoredDraft, saveStoredDraft, type FilesystemAttempt, type FilesystemBaseline, type FilesystemRecovery, type StoredDraft } from '../draft-storage'
 import { displayConfigFromInfo } from '../display-combinations'
 import { sensorMetadataForKeymap } from '../sensor-metadata'
@@ -126,6 +126,7 @@ export async function selectFilesystemKeyboard(this: EditorState, event: Filesys
   this.source = 'filesystem'
   this.conditionalLayersUnparsed = conditionalLayersUnparsed
   this.loadDisplayConfig(displayConfigFromInfo(info))
+  this.layoutKeyboard = info ? pickInfoLayout(info).keyboard : undefined
   this.legendHover = null
   this.sensorMetadata = sensorMetadataForKeymap(recovery.baseline.keymap, info)
   this.filesystemDocumentId = event.filesystem.documentId
@@ -646,6 +647,7 @@ export async function reloadFilesystemKeyboard(this: EditorState, input: Filesys
           this.draftKeymap = cloneParsedKeymap(presentation)
           this.layout = cloneLayout(baseline.layout)
           this.loadDisplayConfig(displayConfigFromInfo(info))
+          this.layoutKeyboard = info ? pickInfoLayout(info).keyboard : undefined
           this.legendHover = null
         } else {
           // Commit is authoritative, but newer work owns its snapshot/history.

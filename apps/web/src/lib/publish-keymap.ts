@@ -6,7 +6,9 @@ import {
   getSharpMipDisplayCatalog,
   isDisplayPresetAvailable,
   normalizeDisplayConfigPatch,
-  type DisplayConfigPatch,
+  planUnderglowPatch,
+  type CompanionConfigPatch,
+  type UnderglowPatch,
   type HostKeymapSnapshot,
   type LayoutKey,
   type ParsedKeymap
@@ -24,10 +26,12 @@ export type PublishKeymapEditor = {
   readonly isPublishDirty?: boolean
   readonly draftKeymap: unknown
   readonly stagedDisplayConfig?: StagedDisplayConfig | null
+  readonly stagedUnderglow?: UnderglowPatch | null
   displayConfig?: DisplayConfigReport | null
   readonly source: string | null
   githubMeta: GithubMeta | null
   layout: LayoutKey[] | null
+  layoutKeyboard?: string
   beginPublish(): number
   captureLayerOperationSnapshot?(sentDraft: ParsedKeymap): boolean
   isPublishCurrent(
@@ -52,10 +56,10 @@ export type PublishKeymapEditor = {
 export async function publishKeymap(
   editor: PublishKeymapEditor,
   handlers: {
-    write: (sentDraft: ParsedKeymap, displayConfig?: DisplayConfigPatch) => Promise<unknown>
+    write: (sentDraft: ParsedKeymap, displayConfig?: CompanionConfigPatch) => Promise<unknown>
     reload: () => Promise<
       Pick<KeyboardFilesResult, 'keymap'> &
-        Partial<Pick<KeyboardFilesResult, 'layout' | 'headSha' | 'keymapPath' | 'ownershipMode' | 'jsonChoiceRequired' | 'displayConfig'>>
+        Partial<Pick<KeyboardFilesResult, 'layout' | 'headSha' | 'keymapPath' | 'ownershipMode' | 'jsonChoiceRequired' | 'displayConfig' | 'layoutKeyboard'>>
     >
   }
 ): Promise<boolean> {
@@ -74,7 +78,7 @@ export async function publishKeymap(
   editor.captureLayerOperationSnapshot?.(sentDraft)
   try {
     const staged = editor.stagedDisplayConfig
-    let patch: DisplayConfigPatch | undefined
+    let patch: CompanionConfigPatch | undefined
     if (staged) {
       const report = editor.displayConfig
       if (sourceAtStart !== 'github' || !report?.supported || !report.confPath) {
@@ -99,6 +103,22 @@ export async function publishKeymap(
         return false
       }
     }
+    const underglow = editor.stagedUnderglow
+    if (underglow) {
+      const report = editor.displayConfig
+      if (sourceAtStart !== 'github' || !report?.confPath || !report.underglow?.ledStrip) {
+        editor.applySaveFailure({ errors: ['Cannot publish underglow settings without a GitHub companion .conf and LED strip support.'] })
+        return false
+      }
+      try {
+        planUnderglowPatch(report.underglow.confLines.join('\n'), underglow,
+          report.underglow.rgbSlots, report.underglow.inheritedLines.join('\n'))
+      } catch (error) {
+        editor.applySaveFailure({ errors: [(error as Error).message] })
+        return false
+      }
+      patch = { confPath: report.confPath, ...patch, underglow }
+    }
     const saveMeta = patch ? await handlers.write(sentDraft, patch) : await handlers.write(sentDraft)
     try {
       const reloaded = await handlers.reload()
@@ -110,6 +130,7 @@ export async function publishKeymap(
       if (receipt?.hostWritesOmitted) editor.noteHostSnapshotLoad?.(receipt.hostSnapshotError ?? 'incompatible')
       if (reloaded.layout) {
         editor.layout = reloaded.layout
+        editor.layoutKeyboard = reloaded.layoutKeyboard
       }
       if (reloaded.headSha && editor.githubMeta) {
         editor.githubMeta = {

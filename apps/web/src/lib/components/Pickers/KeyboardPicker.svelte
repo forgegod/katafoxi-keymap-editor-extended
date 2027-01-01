@@ -1,8 +1,7 @@
 <script lang="ts">
   import type { ParsedKeymap } from '@keymap-editor/keymap-core'
   import * as config from '../../config'
-  import { loadLayout } from '../../api'
-  import { loadKeymap } from '../../api'
+  import { loadKeymap, loadLayout, localLayoutKeyboard } from '../../api'
   import { githubChipLabel, githubGateAction } from '../../github/chrome-label.js'
   import github from '../../github/api.svelte.js'
   import { editor } from '../../editor.svelte.js'
@@ -242,6 +241,7 @@
         source: 'clipboard',
         info: event.info,
         layout,
+        layoutKeyboard: event.layoutKeyboard,
         keymap,
         warnings,
         clipboardOriginalSource:
@@ -261,6 +261,7 @@
         info: event.info,
         layoutDiscoveryInput: event.layoutDiscoveryInput,
         layout,
+        layoutKeyboard: event.layoutKeyboard,
         keymap,
         warnings,
         preserveSession:
@@ -283,7 +284,7 @@
       }
     }
 
-    return { source: 'local', layout, keymap, warnings, info: event.info }
+    return { source: 'local', layout, layoutKeyboard: localLayoutKeyboard(event.info), keymap, warnings, info: event.info }
   }
 
   async function handleKeyboardSelected(event: KeymapPickerPayload): Promise<boolean> {

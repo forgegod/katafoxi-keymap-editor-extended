@@ -14,7 +14,8 @@ vi.mock('../../config', () => ({
   enableLocal: true
 }))
 
-vi.mock('../../api', () => ({
+vi.mock('../../api', async importOriginal => ({
+  ...await importOriginal<typeof import('../../api')>(),
   loadLayout: vi.fn(),
   loadKeymap: vi.fn()
 }))

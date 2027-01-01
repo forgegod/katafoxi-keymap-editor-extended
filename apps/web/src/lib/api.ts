@@ -1,4 +1,4 @@
-import type { ParsedKeymap } from '@keymap-editor/keymap-core'
+import { pickInfoLayout, type InfoJsonLayouts, type ParsedKeymap } from '@keymap-editor/keymap-core'
 import { displayConfigFromInfo } from './display-combinations'
 import * as config from './config'
 
@@ -20,10 +20,28 @@ export function loadLayout() {
   })
 }
 
+/** Local geometry may omit info.json or its board name. */
+export function localLayoutKeyboard(info: unknown): string | undefined {
+  if (!info || typeof info !== 'object') return undefined
+  const { id, name } = info as Partial<InfoJsonLayouts>
+  if (![id, name].some(value => typeof value === 'string' && value.length)) return undefined
+  try {
+    return pickInfoLayout(info).keyboard
+  } catch {
+    // Older Local responses can provide usable geometry with incomplete metadata.
+    return undefined
+  }
+}
+
 /** Re-read local layout + keymap after a successful Write files. */
 export async function reloadLocalKeyboard() {
   const [layout, keymap] = await Promise.all([loadLayout(), loadKeymap()])
   return Array.isArray(layout)
     ? { layout, keymap }
-    : { layout: layout.layout, keymap, displayConfig: displayConfigFromInfo(layout.info) ?? undefined }
+    : {
+        layout: layout.layout,
+        layoutKeyboard: localLayoutKeyboard(layout.info),
+        keymap,
+        displayConfig: displayConfigFromInfo(layout.info) ?? undefined
+      }
 }

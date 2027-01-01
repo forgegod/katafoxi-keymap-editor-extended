@@ -58,6 +58,8 @@ type KeyboardSelectionBase = {
   info?: unknown
   layoutDiscoveryInput?: import('../layout-discovery').LayoutDiscoveryInput
   layout?: LayoutKey[] | null
+  /** Identity of the loaded geometry, independent of the firmware draft. */
+  layoutKeyboard?: string
   keymap?: ParsedKeymap | null
   warnings?: string[]
   /** True when the user chose this load (picker action), not an automatic mount/effect. */

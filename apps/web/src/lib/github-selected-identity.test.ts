@@ -200,6 +200,24 @@ describe('selected GitHub editor identity', () => {
     expect(await loadStoredDraft(destination)).toBeNull()
   })
 
+  it.each([true, false])('retains the fetched board ID for a matching stale draft layout (%s)', async matches => {
+    const original = board()
+    await editor.selectKeyboard(original)
+    editor.updateKeymap(km('Z'))
+    await editor.flushPendingPersist()
+    editor.resetForTests()
+
+    const fetched = board('config/a.keymap', 'new-head')
+    const layout = matches ? fetched.layout! : [{ ...fetched.layout![0], x: 2 }]
+    const info = { id: 'named-board', layouts: { default: { layout } } }
+    await editor.selectKeyboard({ ...fetched, layout, info, layoutKeyboard: info.id })
+
+    expect(editor.hasStaleGithubBaseline).toBe(true)
+    expect(editor.layout).toEqual(original.layout)
+    expect(editor.draftKeymap).toEqual(km('Z'))
+    expect(editor.layoutKeyboard).toBe(matches ? info.id : undefined)
+  })
+
   it('preserves the fetched firmware head on host-only recovery return for persistence and Commit', async () => {
     await editor.selectKeyboard(board())
     editor.acceptHostRepoBaseline()

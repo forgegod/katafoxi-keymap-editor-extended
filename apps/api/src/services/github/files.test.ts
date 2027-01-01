@@ -679,6 +679,61 @@ describe('commitChanges', () => {
   const commitDisplay = (displayConfig: DisplayConfigPatch) =>
     commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, EDITED_KEYMAP, null, null, CURRENT_COMMIT_SHA, { displayConfig })
 
+  it('pins reported RGB capability and combines both validated patches in one companion blob', async () => {
+    const metadata = 'boards/shields/sharp_mip/presets.json'
+    const conf = displayFiles[confPath] +
+      'CONFIG_ZMK_STUDIO=y\r\nCONFIG_ZMK_RGB_UNDERGLOW=y\r\nCONFIG_ZMK_RGB_UNDERGLOW_BRT_STEP=5'
+    const request = mockGithub({
+      ...displayFiles,
+      [confPath]: conf,
+      [metadata]: JSON.stringify({ capability: { keebart_spatial_rgb: { rgbSlots: 4 } } }),
+      ...gitCommitEndpoints('main')
+    })
+    const loaded = await fetchKeyboardFiles('1', REPO, 'main')
+    expect(loaded.displayConfig.underglow).toMatchObject({ ledStrip: true, rgbSlots: 4 })
+    expect(loaded.displayConfig.underglow?.confLines).toEqual(['CONFIG_ZMK_RGB_UNDERGLOW=y'])
+    await commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, EDITED_KEYMAP, null, null, CURRENT_COMMIT_SHA, {
+      displayConfig: { confPath, presetId: 'static_mountain', underglow: { slots: [29, 6, 13, 14], start: 2 } }
+    })
+    const blobs = treeBlobs(request).tree!.filter(blob => blob.path === confPath)
+    expect(blobs).toHaveLength(1)
+    expect(blobs[0].content).toContain('CONFIG_ZMK_STUDIO=y\r\nCONFIG_ZMK_RGB_UNDERGLOW=y\r\nCONFIG_ZMK_RGB_UNDERGLOW_BRT_STEP=5')
+    expect(blobs[0].content).toContain('CONFIG_KEEBART_RGB_SLOT_0=29\r\n')
+    expect(blobs[0].content).toContain('CONFIG_ZMK_RGB_UNDERGLOW_EFF_START=2\r\n')
+    expect(blobs[0].content).toContain('CONFIG_SHARP_MIP_DISPLAY_PRESET_MOUNTAIN=y')
+  })
+
+  it('validates stock lighting without requiring a supported display', async () => {
+    const conf = '# retain\r\nCONFIG_ZMK_RGB_UNDERGLOW=y\r\nCONFIG_ZMK_STUDIO=y'
+    const request = mockGithub({
+      ...displayFiles,
+      'build.yaml': 'include: []',
+      [confPath]: conf,
+      ...gitCommitEndpoints('main')
+    })
+    const update = { confPath, underglow: { brightness: 17 } }
+    await commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, EDITED_KEYMAP, null, null, CURRENT_COMMIT_SHA, {
+      displayConfig: update
+    })
+    expect(treeBlobs(request).tree?.at(-1)?.content).toBe(conf + '\r\nCONFIG_ZMK_RGB_UNDERGLOW_BRT_START=17')
+  })
+
+  it.each([
+    { underglow: { slots: [29, 6, 13, 14] }, message: /four spatial/ },
+    { underglow: { slots: [45, 6, 13, 14] }, message: /catalog effect/ },
+    { underglow: { CONFIG_ZMK_STUDIO: false }, message: /unknown underglow/i },
+    { underglow: { speed: 6 }, message: /out of range/ }
+  ])('refuses an unsafe or unsupported underglow patch before writing', async ({ underglow, message }) => {
+    const request = mockGithub({
+      ...displayFiles,
+      [confPath]: displayFiles[confPath] + 'CONFIG_ZMK_RGB_UNDERGLOW=y\r\n'
+    })
+    await expect(commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, EDITED_KEYMAP, null, null, CURRENT_COMMIT_SHA, {
+      displayConfig: { confPath, underglow: underglow as import('@keymap-editor/keymap-core').UnderglowPatch }
+    })).rejects.toThrow(message)
+    expect(requestOptions(request).every(options => requestMethod(options) === 'GET')).toBe(true)
+  })
+
   it.each([
     ['mixed targets', true, true],
     ['mixed targets only', true, false],

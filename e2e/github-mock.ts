@@ -1,10 +1,14 @@
+import type { DisplayConfigReport } from '../apps/web/src/lib/display-combinations'
 import type { Page, Route } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
   parseDtsKeymap,
   parseHostKeymapSnapshot,
-  parseKeymap
+  parseKeymap,
+  planUnderglowPatch,
+  underglowConfigLines,
+  type ParsedKeymap
 } from '../packages/keymap-core/dist/index.js'
 
 export const HEAD_SHA = 'a1b2c3d4e5f6789012345678901234567890abcd'
@@ -118,16 +122,19 @@ export type GithubMock = {
 export async function installGithubMocks(page: Page, options: {
   paths?: string[]
   hostError?: 'invalid' | 'unsupported_version'
+  displayConfig?: DisplayConfigReport
+  keyboard?: { info: unknown; keymap: ParsedKeymap }
 } = {}): Promise<GithubMock> {
   const commits: unknown[] = []
   const loads: string[] = []
   const files = new Map((options.paths ?? ['config/lark.keymap']).map(keymapPath => [keymapPath, structuredClone({
-    ...keyboardFiles, keymapPath, ownershipMode: 'scoped', jsonChoiceRequired: false,
+    ...keyboardFiles, ...options.keyboard, keymapPath, ownershipMode: 'scoped', jsonChoiceRequired: false,
+    ...(options.displayConfig ? { displayConfig: options.displayConfig } : {}),
     ...(options.hostError ? { hostSnapshot: options.hostError === 'invalid' ? { version: 1 } : { version: 999 }, hostSnapshotError: options.hostError } : {})
   })]))
   // Synthetic API-side artifacts, independent of browser IndexedDB. Server write
   // enforcement itself is covered by apps/api selected-files.test.ts.
-  const remoteFiles = new Map<string, string>([['config/keymap.json', 'unowned legacy sentinel'], ['config/info.json', JSON.stringify(info)]])
+  const remoteFiles = new Map<string, string>([['config/keymap.json', 'unowned legacy sentinel'], ['config/info.json', JSON.stringify(options.keyboard?.info ?? info)]])
   for (const [file, data] of files) {
     remoteFiles.set(file, JSON.stringify(data.keymap))
     remoteFiles.set(`${file}.json`, JSON.stringify(data.keymap))
@@ -195,6 +202,12 @@ export async function installGithubMocks(page: Page, options: {
           file.headSha = 'b'.repeat(40)
           remoteFiles.set(body.keymapPath, JSON.stringify(body.keymap))
           remoteFiles.set(`${body.keymapPath}.json`, JSON.stringify(body.keymap))
+          const rgb = file.displayConfig?.underglow
+          if (rgb && body.displayConfig?.underglow) {
+            const result = planUnderglowPatch(rgb.confLines.join('\n'), body.displayConfig.underglow,
+              rgb.rgbSlots, rgb.inheritedLines.join('\n'))
+            rgb.confLines = underglowConfigLines(result.content)
+          }
           const root = `host_keymap/keymaps/${body.keymapPath.slice('config/'.length)}`
           if (body.hostSnapshot) {
             file.hostSnapshot = body.hostSnapshot

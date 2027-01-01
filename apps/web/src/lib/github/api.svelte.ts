@@ -2,7 +2,7 @@ import {
   loadKeyboardBundle,
   isRepositoryKeymapPath,
   isOwnedHostSnapshotCompatible,
-  type DisplayConfigPatch,
+  type CompanionConfigPatch,
   type RepositoryKeymapMode,
   type RepositoryKeymapSelection,
   parseHostKeymapSnapshot,
@@ -22,6 +22,7 @@ export interface KeyboardFilesResult {
   jsonSource?: 'owned' | 'legacy' | 'dts'
   jsonChoiceRequired?: boolean
   layout: LayoutKey[]
+  layoutKeyboard?: string
   keymap: ParsedKeymap
   hostSnapshot: HostKeymapSnapshot | null
   /** Why a repo snapshot was not applied. Absent when the file is missing or ok. */
@@ -351,7 +352,7 @@ export class API extends EventEmitter {
           infoJson: data.info,
           keymap: data.keymap,
           inferredLayoutWarning: 'github_inferred_layout',
-          fallbackKeyboard: 'github',
+          fallbackKeyboard: data.keymap.keyboard === 'unknown' ? undefined : data.keymap.keyboard,
           missingLayoutMessage:
             'Missing file config/info.json and keymap has no bindings to infer a layout from'
         })
@@ -363,6 +364,7 @@ export class API extends EventEmitter {
           ...(data.displayConfig ? { displayConfig: data.displayConfig } : {}),
           info: data.info,
           layout: bundle.layout,
+          layoutKeyboard: bundle.inferredLayout ? undefined : bundle.keyboard,
           layoutDiscoveryInput: { explicit: data.info != null, code: typeof data.layoutSource === 'string' ? data.layoutSource : null,
             sourceId: JSON.stringify([repo, branch, data.keymapPath]), sourceRevision: headSha },
           keymap: bundle.keymap,
@@ -432,7 +434,7 @@ export class API extends EventEmitter {
     hostSnapshot?: unknown,
     hostDeliverables?: unknown,
     baseSha?: string | null,
-    selection: RepositoryKeymapSelection & { displayConfig?: DisplayConfigPatch } = {}
+    selection: RepositoryKeymapSelection & { displayConfig?: CompanionConfigPatch } = {}
   ) {
     const installation = encodeURIComponent(this.repoInstallationMap![repo])
     const repository = encodeURIComponent(repo)

@@ -35,6 +35,7 @@
   import MacroPanel from './lib/components/MacroPanel.svelte'
   import BehaviorPanel from './lib/components/BehaviorPanel.svelte'
   import LayoutDiscovery from './lib/components/LayoutDiscovery.svelte'
+  import ColorAnimations from './lib/components/ColorAnimations/ColorAnimations.svelte'
   import DisplayCombinationsPanel from './lib/components/DisplayCombinations/DisplayCombinationsPanel.svelte'
 
   // Proxy so context consumers stay reactive to editor.definitions ($state).
@@ -93,6 +94,7 @@
 
   let tourExpandLegend = $state(false)
   let tourRestartKey = $state(0)
+  let colorAnimationsOpen = $state(false)
   let clipboardExport = $state<ClipboardCopySheet | null>(null)
   let sourceBusy = $state(false)
   let restoringFilesystemDraft = $state(false)
@@ -452,6 +454,12 @@
               </div>
             {/if}
 
+            {#if editor.draftKeymap && editor.layout?.length}
+              <div class="chrome-group">
+                <Button aria-haspopup="dialog" onclick={() => colorAnimationsOpen = true}>Color animations</Button>
+              </div>
+            {/if}
+
             <div class="chrome-group history-publish">
               {#if editor.draftKeymap}
                 <Button
@@ -655,6 +663,25 @@
     onClose={() => (clipboardExport = null)}
   />
 {/if}
+{#if colorAnimationsOpen && editor.draftKeymap && editor.layout?.length}
+  {#key editor._selectGeneration}
+    <ColorAnimations
+      layout={editor.layout}
+      keyboard={editor.layoutKeyboard ?? (editor.draftKeymap.keyboard === 'unknown' ? undefined : editor.draftKeymap.keyboard)}
+      bindings={boardKeymap?.layers ?? editor.draftKeymap.layers}
+      source={editor.source}
+      confPath={editor.displayConfig?.confPath}
+      report={editor.displayConfig?.underglow}
+      layers={editor.hostLegendLayerNames}
+      staged={editor.stagedUnderglow}
+      stageBlocker={editor.firmwareEditBlocker()}
+      saving={editor.saving}
+      onstage={patch => editor.stageUnderglow(patch)}
+      onclose={() => colorAnimationsOpen = false}
+    />
+  {/key}
+{/if}
+
 <!-- Inside the Svelte mount so portaled dialogs still receive delegated clicks. -->
 <div id="modal-root"></div>
 

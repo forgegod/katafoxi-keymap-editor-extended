@@ -1,6 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { lightPoints } from '@keymap-editor/keymap-core'
+import { EditorState } from '../editor.svelte.js'
+import sofleGeometry from '../../../../../packages/keymap-core/fixtures/demo/sofle_choc_pro/info.json'
 import { API } from './api.svelte.js'
 
 vi.mock('../config', () => ({
@@ -201,6 +204,29 @@ describe('API', () => {
     expect(result.layout).toHaveLength(4)
     expect(result.layout[0]).toMatchObject({ row: 0, col: 0, x: 0, y: 0 })
     expect(result.layout[3]).toMatchObject({ row: 0, col: 3, x: 3, y: 0 })
+  })
+
+  it('carries GitHub layout identity through editor selection into the exact split LED order', async () => {
+    const api = new API()
+    const editor = new EditorState()
+    const repository = 'acme/board'
+    api.repoInstallationMap = { [repository]: '42' }
+    const info = { ...sofleGeometry, id: 'sofle_choc_pro_de_art' }
+    const layers = [info.layouts.default_layout.layout.map(() => ({ value: '&none', params: [] }))]
+    fetchMock.mockResolvedValue(jsonResponse(200, {
+      info, keymap: { keyboard: 'unknown', layers }, headSha: 'abc123'
+    }))
+
+    const result = await api.fetchLayoutAndKeymap(repository, 'main')
+    await editor.selectKeyboard({ source: 'github', github: { repository, branch: 'main' }, ...result })
+    expect(editor.layoutKeyboard).toBe('sofle_choc_pro_de_art')
+    expect(editor.draftKeymap?.keyboard).toBe('unknown')
+    const points = lightPoints(editor.layout!, editor.layoutKeyboard)
+    expect(points[42]).toMatchObject({ x: 95 / 224, y: 48 / 224, ledIndex: 0, stripLength: 30 })
+    expect(points[43]).toMatchObject({ x: 129 / 224, y: 48 / 224, ledIndex: 0, stripLength: 30 })
+    expect(points[36].ledIndex).toBe(29)
+    expect(points[49].ledIndex).toBe(29)
+    editor.clearLoadedKeymap()
   })
 
   it('fetchLayoutAndKeymap rejects when info.json is null and keymap is empty', async () => {

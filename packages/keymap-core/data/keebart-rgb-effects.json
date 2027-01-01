@@ -1,0 +1,245 @@
+{
+  "rgbSlots": 4,
+  "kconfig": {
+    "enable": "CONFIG_KEEBART_SPATIAL_RGB",
+    "slots": [
+      "CONFIG_KEEBART_RGB_SLOT_0",
+      "CONFIG_KEEBART_RGB_SLOT_1",
+      "CONFIG_KEEBART_RGB_SLOT_2",
+      "CONFIG_KEEBART_RGB_SLOT_3"
+    ]
+  },
+  "defaultEffects": [
+    2,
+    6,
+    13,
+    14
+  ],
+  "effects": [
+    {
+      "id": 0,
+      "label": "OFF",
+      "reactive": false
+    },
+    {
+      "id": 1,
+      "label": "NONE",
+      "reactive": false
+    },
+    {
+      "id": 2,
+      "label": "SOLID",
+      "reactive": false
+    },
+    {
+      "id": 3,
+      "label": "ACCENT",
+      "reactive": false
+    },
+    {
+      "id": 4,
+      "label": "GRAD Y",
+      "reactive": false
+    },
+    {
+      "id": 5,
+      "label": "GRAD X",
+      "reactive": false
+    },
+    {
+      "id": 6,
+      "label": "BREATHE",
+      "reactive": false
+    },
+    {
+      "id": 7,
+      "label": "BAND S",
+      "reactive": false
+    },
+    {
+      "id": 8,
+      "label": "BAND V",
+      "reactive": false
+    },
+    {
+      "id": 9,
+      "label": "PIN S",
+      "reactive": false
+    },
+    {
+      "id": 10,
+      "label": "PIN V",
+      "reactive": false
+    },
+    {
+      "id": 11,
+      "label": "SPIRL S",
+      "reactive": false
+    },
+    {
+      "id": 12,
+      "label": "SPIRL V",
+      "reactive": false
+    },
+    {
+      "id": 13,
+      "label": "CYC ALL",
+      "reactive": false
+    },
+    {
+      "id": 14,
+      "label": "CYC X",
+      "reactive": false
+    },
+    {
+      "id": 15,
+      "label": "CYC Y",
+      "reactive": false
+    },
+    {
+      "id": 16,
+      "label": "CYC OUT",
+      "reactive": false
+    },
+    {
+      "id": 17,
+      "label": "CYC RAD",
+      "reactive": false
+    },
+    {
+      "id": 18,
+      "label": "CYC DUAL",
+      "reactive": false
+    },
+    {
+      "id": 19,
+      "label": "PINWHEEL",
+      "reactive": false
+    },
+    {
+      "id": 20,
+      "label": "SPIRAL",
+      "reactive": false
+    },
+    {
+      "id": 21,
+      "label": "BEACON",
+      "reactive": false
+    },
+    {
+      "id": 22,
+      "label": "RAIN BCN",
+      "reactive": false
+    },
+    {
+      "id": 23,
+      "label": "DUAL PIN",
+      "reactive": false
+    },
+    {
+      "id": 24,
+      "label": "TWINKLE",
+      "reactive": false
+    },
+    {
+      "id": 25,
+      "label": "C TWINKL",
+      "reactive": false
+    },
+    {
+      "id": 26,
+      "label": "HUE WAVE",
+      "reactive": false
+    },
+    {
+      "id": 27,
+      "label": "HUE PULS",
+      "reactive": false
+    },
+    {
+      "id": 28,
+      "label": "HUE FLOW",
+      "reactive": false
+    },
+    {
+      "id": 29,
+      "label": "HEATMAP",
+      "reactive": true
+    },
+    {
+      "id": 30,
+      "label": "RAIN",
+      "reactive": false
+    },
+    {
+      "id": 31,
+      "label": "REACT",
+      "reactive": true
+    },
+    {
+      "id": 32,
+      "label": "REACT H",
+      "reactive": true
+    },
+    {
+      "id": 33,
+      "label": "WIDE",
+      "reactive": true
+    },
+    {
+      "id": 34,
+      "label": "M WIDE",
+      "reactive": true
+    },
+    {
+      "id": 35,
+      "label": "CROSS",
+      "reactive": true
+    },
+    {
+      "id": 36,
+      "label": "M CROSS",
+      "reactive": true
+    },
+    {
+      "id": 37,
+      "label": "NEXUS",
+      "reactive": true
+    },
+    {
+      "id": 38,
+      "label": "M NEXUS",
+      "reactive": true
+    },
+    {
+      "id": 39,
+      "label": "SPLASH",
+      "reactive": true
+    },
+    {
+      "id": 40,
+      "label": "M SPLASH",
+      "reactive": true
+    },
+    {
+      "id": 41,
+      "label": "SOL SPL",
+      "reactive": true
+    },
+    {
+      "id": 42,
+      "label": "M SOL SP",
+      "reactive": true
+    },
+    {
+      "id": 43,
+      "label": "JELLY BN",
+      "reactive": false
+    },
+    {
+      "id": 44,
+      "label": "SHIMMER",
+      "reactive": false
+    }
+  ]
+}
