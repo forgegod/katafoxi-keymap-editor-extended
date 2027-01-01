@@ -54,7 +54,7 @@ Before committing, the subject should complete “This commit will ___”, say w
 - Add non-English UI strings; the SPA chrome is English-only for now (see invariant 8).
 - Start host edits on hover or move the inline symbol picker out of `KeyEditor`.
 - Put **Show empty row** or blank-top-row auto-hide back; default view hides only `absent` slots, and **Scheme** is the board disclosure for the full matrix.
-- Put **Stack** or **Differences** back in **View** or the Layer drawer. They live in the **Host** lane.
+- Move **Stack** or **Differences** out of the **Host** lane. Keep **Scheme** with the Layer controls and **Combos** with the workspace panels.
 
 ## Docs map
 

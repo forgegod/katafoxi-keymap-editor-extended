@@ -14,7 +14,8 @@ export type CoachTourStepId =
   | 'macros'
   | 'behaviors'
   | 'displays'
-  | 'view-controls'
+  | 'scheme'
+  | 'combos'
   | 'bring-own'
 
 export type CoachTourStep = {
@@ -94,10 +95,16 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
     selector: '[data-tour="displays-tool"]'
   },
   {
-    id: 'view-controls',
-    title: 'View: Scheme & Combos',
-    body: 'Toggle Scheme to inspect matrix positions, or Combos to edit multi-key chords on the board. Encoder boards also show Sensor bindings below the keys.',
-    selector: '[data-tour="view-controls"]'
+    id: 'scheme',
+    title: 'Scheme',
+    body: 'Turn on Scheme beside the layer colors to see the full matrix with row and column numbers.',
+    selector: '[data-tour="scheme-tool"]'
+  },
+  {
+    id: 'combos',
+    title: 'Combos',
+    body: 'Open Combos beside Behaviors to edit multi-key chords on the board. Encoder boards also show Sensor bindings below the keys.',
+    selector: '[data-tour="combos-tool"]'
   },
   {
     id: 'bring-own',

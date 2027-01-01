@@ -31,13 +31,12 @@ describe('HostLegendView', () => {
     return found
   }
 
-  it('keeps only Scheme and Combos in View', () => {
+  it('toggles the Scheme overlay independently of the workspace', () => {
     mountView()
     const modes = [...target.querySelectorAll('.view-toggle')]
     const scheme = button('Show matrix scheme')
     expect(modes.map(el => el.getAttribute('aria-label'))).toEqual([
-      'Show matrix scheme',
-      'Edit ZMK combos: pick key positions on the board'
+      'Show matrix scheme'
     ])
     expect(modes[0]).toBe(scheme)
     expect(scheme.classList.contains('on')).toBe(false)
@@ -52,19 +51,5 @@ describe('HostLegendView', () => {
     expect(scheme.getAttribute('aria-pressed')).toBe('true')
     expect(scheme.classList.contains('on')).toBe(true)
     expect(scheme.querySelector('.view-label')?.textContent).toBe('Scheme')
-  })
-
-  it('toggles combo mode from the Combos control', () => {
-    mountView()
-    const combos = button('Edit ZMK combos: pick key positions on the board')
-    expect(combos.querySelector('.view-label')?.textContent).toBe('Combos')
-    expect(combos.getAttribute('aria-pressed')).toBe('false')
-
-    combos.click()
-    flushSync()
-    expect(editor.comboMode).toBe(true)
-    expect(editor.schemeMode).toBe(false)
-    expect(combos.getAttribute('aria-label')).toBe('Exit combo editing')
-    expect(combos.getAttribute('aria-pressed')).toBe('true')
   })
 })

@@ -34,7 +34,7 @@ test.describe('Demo source', () => {
     await expect(page.getByTestId('source-menu-trigger')).toHaveAccessibleName(
       'Start with layout: Corne'
     )
-    await expect(page.getByText('Start — not saved to a repo')).toBeVisible()
+    await expect(page.locator('.chrome-lane').getByText('Browser only')).toBeVisible()
     const tour = page.getByRole('dialog', { name: 'Edit a key' })
     await expect(tour).toBeVisible()
     await tour.getByRole('button', { name: 'Skip' }).click()

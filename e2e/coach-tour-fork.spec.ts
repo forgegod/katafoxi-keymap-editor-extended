@@ -44,7 +44,7 @@ async function checkContrast(element: Locator, focus = false) {
   expect(ratio).toBeGreaterThanOrEqual(focus ? 3 : 4.5)
 }
 
-const viewports = [{ width: 360, height: 640 }, { width: 1280, height: 720 }]
+const viewports = [{ width: 360, height: 640 }, { width: 412, height: 915 }, { width: 1280, height: 720 }]
 const cases = viewports.flatMap(viewport => ['light', 'dark'].map(scheme => ({ viewport, scheme })))
 
 for (const { viewport, scheme } of cases) {

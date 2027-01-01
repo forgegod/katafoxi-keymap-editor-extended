@@ -135,7 +135,7 @@ async function expectSingleHeaderRow(lane: Locator) {
       return Math.round(top + height / 2)
     })).size
   })
-  expect(rows, 'ZMKee, Undo/Redo and View sit on one row').toBe(1)
+  expect(rows, 'ZMKee, workspace panels and Undo/Redo sit on one row').toBe(1)
 }
 
 function columnPositions(table: Locator) {
@@ -161,7 +161,8 @@ async function expectReadableLayerBadge(slot: Locator) {
     const canvas = button.closest('.keyboard-canvas')!
     const scale = new DOMMatrix(getComputedStyle(canvas).transform).a
     const size = (el: Element) => parseFloat(getComputedStyle(el).fontSize) * scale
-    const neighbor = canvas.querySelector('.key[data-u="1"] .layer-slot:not([aria-label^="&mo "]) .zmk-row')!
+    // A fitted row can use fractional key units. Compare to another firmware legend.
+    const neighbor = canvas.querySelector('.key .layer-slot:not([aria-label^="&mo "]) .zmk-row')!
     const row = button.querySelector('.zmk-row')!
     const behavior = row.querySelector('.zmk-beh')!
     const code = row.querySelector('.code')!
@@ -451,19 +452,24 @@ for (const theme of ['light', 'dark'] as const) {
         await expectReadableLayerBadge(badge)
       }
 
-      await expect(page.locator('.site-intro .demo-status')).toHaveAttribute('title', /stay in this browser/)
+      const demoStatus = page.locator('.chrome-lane .demo-status')
+      await expect(demoStatus).toHaveText('Browser only')
+      await expectReadable(demoStatus)
+      if (viewport.width <= 768) {
+        await expectAccessibleTarget(page.getByRole('button', { name: 'Zoom', exact: true }))
+        await expectReadable(page.locator('.board-tools span'))
+      }
       await expect(page.locator('.app-top').getByRole('region', { name: 'Layer', exact: true })).toHaveCount(1)
       await expect(page.locator('.board-stack').getByRole('region', { name: 'Layer', exact: true })).toHaveCount(0)
       const host = page.getByRole('group', { name: 'What the OS types' })
       await expect(host.getByRole('button', { name: 'Stack languages' })).toHaveCount(0)
       await expectReachable(host.getByRole('button', { name: 'Highlight symbol differences' }))
       await expectAccessibleTarget(legend.getByRole('button', { name: 'Layer colors' }))
-      for (const name of ['Show matrix scheme', /^Edit ZMK combos/]) {
-        const control = page.locator('.chrome-lane').getByRole('button', { name })
-        await expectReachable(control)
-        const box = (await control.boundingBox())!
-        expect(box.width).toBeGreaterThanOrEqual(24)
-        expect(box.height).toBeGreaterThanOrEqual(24)
+      for (const control of [
+        legend.getByRole('button', { name: 'Show matrix scheme' }),
+        page.locator('.chrome-lane').getByRole('button', { name: /^Edit ZMK combos/ })
+      ]) {
+        await expectAccessibleTarget(control)
       }
       const unfold = legend.getByRole('button', { name: 'Manage layers & rules', expanded: false })
       await expect(unfold).toHaveAttribute('aria-expanded', 'false')
@@ -593,12 +599,11 @@ for (const theme of ['light', 'dark'] as const) {
       await fold.click()
       if (viewport.width <= 480) {
         const scroller = page.locator('.keyboard-column')
-        expect(await scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0)
-        await scroller.evaluate(el => { el.scrollLeft = 0 })
+        expect(await scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
         const code = badges[1].locator('.code')
         await code.scrollIntoViewIfNeeded()
         await expect(code).toBeInViewport({ ratio: 1 })
-        expect(await scroller.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+        expect(await scroller.evaluate(el => el.scrollLeft)).toBe(0)
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
       }
     })

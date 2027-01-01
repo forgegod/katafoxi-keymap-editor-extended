@@ -238,6 +238,33 @@ test('Piantor Pro BT fits two Sharp MiP screens between all 42 keys', async ({ p
 })
 
 for (const [board, scheme, count] of [['Corne', 'light', 42], ['Sofle', 'dark', 60]] as const) {
+  test(`Wired ${board} OLEDs share the stacked board without covering keys`, async ({ page }) => {
+    await page.setViewportSize({ width: 412, height: 915 })
+    await skipCoachAndOpenEditor(page)
+    await openSource(page, 'Start')
+    await page.getByRole('option', { name: new RegExp(`^${board} Choc Pro layout`) }).click()
+    const fit = page.locator('.keyboard-fit')
+    const displays = fit.locator('[data-display-driver="oled_64x128"]')
+    await expect(displays.locator('canvas')).toHaveCount(2)
+    await expect(fit.locator('.key')).toHaveCount(count)
+    for (const width of [412, 700]) {
+      await page.setViewportSize({ width, height: 915 })
+      await expect.poll(() => fit.evaluate(board => {
+        const rect = board.getBoundingClientRect()
+        const boxes = [...board.querySelectorAll('.key, .display-slot-overlay')].map(el => el.getBoundingClientRect())
+        return rect.width <= innerWidth && boxes.every((box, i) =>
+          box.left >= rect.left - 0.1 && box.right <= rect.right + 0.1 &&
+          box.top >= rect.top && box.bottom <= rect.bottom &&
+          !boxes.slice(i + 1).some(other => box.left < other.right && box.right > other.left &&
+            box.top < other.bottom && box.bottom > other.top))
+      })).toBe(true)
+      for (const canvas of await displays.locator('canvas').all()) {
+        await canvas.scrollIntoViewIfNeeded()
+        await expect(canvas).toBeInViewport({ ratio: 0.99 })
+      }
+    }
+  })
+
   test(`Wired ${board} Choc Pro previews OLED themes without ZMK output`, async ({ page }) => {
     await page.addInitScript(value => localStorage.setItem('color-scheme-preference', value), scheme)
     await page.emulateMedia({ reducedMotion: board === 'Corne' ? 'no-preference' : 'reduce' })

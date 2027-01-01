@@ -323,8 +323,25 @@
     font-size: var(--font-md);
   }
 
-  .host-pipeline :global(.pairs) {
-    margin-inline-start: auto;
+  @media (min-width: 75rem) {
+    .host-pipeline :global(.pairs) {
+      margin-inline-start: auto;
+    }
+  }
+
+  @media (max-width: 24rem) {
+    .host-pipeline :global(.lang-head) {
+      gap: 2px;
+      padding-inline: 2px;
+    }
+
+    .host-pipeline :global(.col-toggle) {
+      padding-inline: 3px;
+    }
+
+    .host-pipeline :global(.add-language) {
+      padding-inline: 3px;
+    }
   }
 
   .host-pipeline :global(.chrome-status) {

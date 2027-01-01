@@ -89,11 +89,11 @@
         }}
       >
         <title>{seg.title}</title>
-        <circle class="dot-hit" cx={seg.midX} cy={seg.midY} r="11" />
+        <circle class="dot-hit" cx={seg.midX} cy={seg.midY} r="12" />
         <circle class="dot" cx={seg.midX} cy={seg.midY} r="4.5" />
         {#if hoverId === seg.comboId}
           {@const tipBelow = seg.midY - minY < 22}
-          {@const tipW = Math.max(seg.label.length * 6.4, 36)}
+          {@const tipW = Math.max(seg.label.length * 7 + 6, 36)}
           <g class="tip" transform="translate({seg.midX}, {seg.midY})">
             <rect
               class="tip-bg"
@@ -169,7 +169,7 @@
 
   .tip-text {
     fill: var(--text, #eee);
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 650;
     text-anchor: middle;
     dominant-baseline: middle;

@@ -32,7 +32,7 @@ for (const viewport of viewports) {
         const start = header.getByTestId('source-menu-trigger')
         await expect(start).toHaveAccessibleName(/^Start with layout:/)
         await expect(start).toBeVisible()
-        for (const name of ['Macros', 'Behaviors', 'Displays', 'Undo', 'Redo']) {
+        for (const name of ['Undo', 'Redo']) {
           await expect(header.getByRole('button', { name, exact: true })).toBeVisible()
         }
 
@@ -40,13 +40,17 @@ for (const viewport of viewports) {
         const host = tools.getByRole('group', { name: 'What the OS types' })
         await expect(host.locator('.host-pipeline')).toBeVisible()
         await expect(host.getByRole('button', { name: /^Install host layout on / })).toHaveCount(3)
-        await expect(host.locator('.legend-view')).toHaveCount(0)
-        await expect(header.locator('.chrome-lane .legend-view button')).toHaveCount(2)
+        await expect(header.getByRole('group', { name: 'View', exact: true })).toHaveCount(0)
+        const panels = header.getByRole('group', { name: 'Workspace panels' })
+        for (const name of ['Macros', 'Behaviors', /^Edit ZMK combos/, 'Displays', 'Board settings', 'Color animations', 'Export PDF']) {
+          await expect(panels.getByRole('button', { name })).toBeVisible()
+        }
         await expect(host.getByRole('button', { name: 'Add language' })).toBeVisible()
         await expect(host.getByRole('button', { name: 'Highlight symbol differences' })).toBeDisabled()
         await expect(host.getByRole('button', { name: 'Stack languages' })).toHaveCount(0)
         await expect(host.getByRole('button', { name: /^Pairs:/ })).toBeVisible()
         const layer = tools.getByRole('region', { name: 'Layer', exact: true })
+        await expect(layer.getByRole('button', { name: 'Show matrix scheme' })).toBeVisible()
         await expect(layer.getByRole('button', { name: 'Layer colors' })).toBeVisible()
         await expect(layer.getByRole('button', { name: 'Manage layers & rules' })).toHaveAttribute('aria-expanded', 'false')
         expect(await header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
@@ -227,3 +231,197 @@ test('both header rows follow the fitted keyboard on an ultrawide screen', async
     })).toEqual({ heightLimited: expanded, fullStage: true, aligned: true, overflow: false })
   }
 })
+
+for (const viewport of [{ width: 320, height: 640 }, { width: 360, height: 640 }, { width: 412, height: 915 }, { width: 1280, height: 720 }]) {
+  for (const theme of ['light', 'dark']) {
+    test(`workspace and keyboard reflow · ${theme} ${viewport.width}×${viewport.height}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await page.addInitScript(value => {
+        localStorage.setItem('coachTourDone', '1')
+        localStorage.setItem('color-scheme-preference', value)
+      }, theme)
+      await page.goto('/')
+      await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
+      await expect(page.locator('.keyboard-fit .key').first()).toBeVisible()
+      await page.evaluate(() => document.fonts.ready)
+      const mobile = viewport.width <= 768
+      const zoom = page.getByRole('button', { name: 'Zoom', exact: true })
+      const column = page.getByRole('region', { name: 'Keyboard layout', exact: true })
+      const checkFit = () => expect.poll(() => column.evaluate(el => {
+        const board = el.querySelector('.keyboard-fit')!.getBoundingClientRect()
+        const port = el.getBoundingClientRect()
+        const keys = [...el.querySelectorAll('.key')].map(key => key.getBoundingClientRect())
+        const left = Math.min(...keys.map(k => k.left))
+        const right = Math.max(...keys.map(k => k.right))
+        return {
+          fullWidth: Math.abs(board.width - port.width + (innerWidth <= 768 ? 16 : 40)) < 1,
+          centered: Math.abs(left - port.left - (port.right - right)) < 1,
+          contained: left >= port.left && right <= port.right && el.scrollWidth <= el.clientWidth,
+          pageFits: document.documentElement.scrollWidth <= document.documentElement.clientWidth
+        }
+      })).toEqual({ fullWidth: true, centered: true, contained: true, pageFits: true })
+
+      await checkFit()
+      await expect.poll(() => page.evaluate(() => {
+        const issues: string[] = []
+        for (const el of document.querySelectorAll('#app-root *')) {
+          if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue
+          const { width, height } = el.getBoundingClientRect()
+          if (!width || !height) continue
+          if (el.matches('button, a[href], [role="button"], select, input, summary') && Math.min(width, height) < 24) {
+            issues.push(`${el.getAttribute('aria-label') || el.textContent}: ${width}×${height}`)
+          }
+          if ([...el.childNodes].some(n => n instanceof Text && n.data.trim()) && parseFloat(getComputedStyle(el).fontSize) < 11) {
+            issues.push(`${el.textContent}: ${getComputedStyle(el).fontSize}`)
+          }
+        }
+        return issues
+      })).toEqual([])
+
+      if (mobile) {
+        const layout = await page.evaluate(() => {
+          const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+          const diff = box('.host-pipeline .view-toggle')
+          const pairs = box('.pairs')
+          const history = box('.history-publish')
+          return {
+            gap: pairs.left - diff.right,
+            rows: new Set([...document.querySelectorAll('.layer-strip button')].map(el => el.getBoundingClientRect().top)).size,
+            historyRight: innerWidth - history.right,
+            historyTop: history.top - box('.source-trigger').top
+          }
+        })
+        expect(layout.rows).toBeLessThanOrEqual(2)
+        expect(layout.gap).toBeGreaterThanOrEqual(0)
+        expect(layout.gap).toBeLessThanOrEqual(6)
+        expect(layout.historyRight).toBeLessThanOrEqual(16)
+        expect(layout.historyTop).toBe(0)
+        await expect(zoom).toHaveAttribute('aria-pressed', 'false')
+        await zoom.press('Space')
+        await expect(zoom).toHaveAttribute('aria-pressed', 'true')
+        await expect(page.getByText('Pan keyboard')).toBeVisible()
+        const panRight = page.getByRole('button', { name: 'Pan right' })
+        await expectPointerTarget(panRight)
+        await panRight.press('Enter')
+        await expect.poll(() => column.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+        await column.focus()
+        await expect(column).toHaveCSS('outline-style', 'solid')
+        await column.press('ArrowRight')
+        await expect.poll(() => column.evaluate(el => el.scrollLeft)).toBeGreaterThan(viewport.width * 0.8 + 1)
+        for (let i = 0; i < 4; i++) await panRight.click()
+        await expect.poll(() => column.evaluate(el => {
+          const board = el.querySelector('.keyboard-fit')!.getBoundingClientRect()
+          return board.right <= el.getBoundingClientRect().right + 1
+        })).toBe(true)
+        await page.getByRole('button', { name: 'Pan left' }).press('Enter')
+        await zoom.click()
+        await checkFit()
+      } else {
+        await expect(zoom).toBeHidden()
+      }
+
+      const trigger = page.getByTestId('source-menu-trigger')
+      await trigger.press('Enter')
+      await page.keyboard.press('Tab')
+      for (const source of ['Start', 'Clipboard', 'USB', 'Local', 'GitHub', 'Filesystem']) {
+        if (source !== 'Start') await page.keyboard.press('ArrowRight')
+        const choice = page.getByRole('radio', { name: new RegExp('^' + source) })
+        await expect(choice).toBeChecked()
+        await expect(choice).toBeFocused()
+        await expect(choice).toBeInViewport()
+      }
+      await page.keyboard.press('Home')
+      await expect(page.getByRole('radio', { name: /^Start/ })).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(trigger).toBeFocused()
+    })
+  }
+}
+
+for (const viewport of [{ width: 320, height: 640 }, { width: 360, height: 640 }, { width: 412, height: 915 }]) {
+  test.describe(`Mobile workspace at ${viewport.width}×${viewport.height}`, () => {
+    test.use({ viewport, hasTouch: true })
+
+    test('keeps rails physical, combo picking usable and multilingual drafts readable', async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem('coachTourDone', '1'))
+      await page.goto('/')
+      const column = page.locator('.keyboard-column')
+      const fit = () => expect.poll(() => page.evaluate(() => {
+        const chrome = document.querySelectorAll('.app-top, .chrome-draft, .host-pipeline, .combo-panel, .keyboard-root, .layer-switch')
+        return [document.documentElement, ...chrome].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className)
+      })).toEqual([])
+      const status = page.getByRole('button', { name: 'Browser only' })
+      await status.tap()
+      await expect(page.locator('#demo-storage')).toContainText('Start keeps edits in this browser')
+      await expect(page.locator('#demo-storage')).toContainText('GitHub')
+      await page.keyboard.press('Escape')
+      await expect(page.locator('#demo-storage')).toBeHidden()
+
+      await expect(column).not.toHaveAttribute('tabindex', '0')
+      await page.locator('.combo-bead').first().focus()
+      await expect.poll(() => page.locator('.tip-text').evaluate(el =>
+        parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(11)
+      const scheme = page.getByRole('button', { name: /matrix scheme/ })
+      await scheme.tap()
+      const rails = page.locator('.matrix-scheme .rail.row')
+      await expect(rails).toHaveCount(4)
+      await expect.poll(() => rails.evaluateAll(rows =>
+        rows.every(row => (row as SVGPathElement).getBBox().height < 70))).toBe(true)
+      expect(await page.locator('.matrix-scheme text').evaluateAll(labels =>
+        labels.every(label => parseFloat(getComputedStyle(label).fontSize) >= 11))).toBe(true)
+      await expect(column).toHaveAttribute('tabindex', '0')
+      await page.getByRole('button', { name: 'Pan right' }).tap()
+      await expect.poll(() => column.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+      await fit()
+      await scheme.tap()
+      await expect(column).not.toHaveAttribute('tabindex', '0')
+
+      await page.getByRole('button', { name: /^Edit ZMK combos/ }).tap()
+      const panel = page.locator('.combo-panel')
+      await expect(panel).toBeVisible()
+      expect(await column.evaluate(el => {
+        const tools = document.querySelector('.board-tools')!
+        const panel = document.querySelector('.combo-panel')!
+        return tools.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING &&
+          el.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING &&
+          el.clientHeight > 176 && el.getBoundingClientRect().bottom <= panel.getBoundingClientRect().top + 1
+      })).toBe(true)
+      await fit()
+      await panel.getByRole('button', { name: 'Done editing combos' }).tap()
+
+      const manage = page.getByRole('button', { name: 'Manage layers & rules' })
+      await manage.click()
+      for (const [index, title] of ['Navigation', 'Symbols'].entries()) {
+        await page.getByRole('button', { name: /^Rename layer / }).nth(index + 1).click()
+        const input = page.getByRole('textbox', { name: 'Layer name', exact: true })
+        await input.fill(title)
+        await input.press('Enter')
+      }
+      await page.getByRole('button', { name: /^Duplicate layer Navigation / }).click()
+      await manage.click()
+      await expect(page.locator('.layer-switch')).toHaveCount(4)
+      await expect(page.locator('.chrome-draft')).toContainText('Changed')
+      await expect(page.locator('.layer-switch .switch-name').nth(1)).toHaveText('Navigation')
+      await page.getByTestId('source-menu-trigger').focus()
+      await page.keyboard.press('Tab')
+      await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(page.locator('.firmware-tools button').first()).toBeFocused()
+      await fit()
+
+      for (const pill of (await page.locator('.layer-switch').all()).slice(1)) {
+        if (await pill.getAttribute('aria-pressed') === 'true') await pill.click()
+      }
+      const host = page.locator('.host-pipeline')
+      for (const language of ['German', 'Ukrainian', 'French']) {
+        await host.getByRole('button', { name: 'Add language' }).click()
+        await host.getByRole('option', { name: language, exact: true }).click()
+      }
+      await host.getByRole('button', { name: 'Stack languages' }).click()
+      await expect(page.locator('.multilang-face').first().locator('.lang-line')).toHaveCount(4)
+      await expect.poll(() => column.evaluate(el => [...el.querySelectorAll('.lang-line, .zmk-row')].every(line =>
+        line.clientHeight >= 11 && line.scrollHeight <= line.clientHeight + 1))).toBe(true)
+      await fit()
+    })
+  })
+}

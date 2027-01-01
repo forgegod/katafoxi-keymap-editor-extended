@@ -208,6 +208,21 @@ for (const theme of ['light', 'dark']) {
       await expect(button).toBeDisabled()
       await expect(button).toHaveAccessibleDescription(/individual compiled layer bindings.*reflash/)
     }
+    const desktop = page.viewportSize()!
+    await page.setViewportSize({ width: 412, height: 915 })
+    const scheme = page.getByRole('region', { name: 'Layer', exact: true }).getByRole('button', { name: /matrix scheme/ })
+    await scheme.press('Space')
+    await expect(scheme).toHaveAccessibleName('Hide matrix scheme')
+    await expect(scheme).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.matrix-scheme .rail.row').first()).toBeVisible()
+    await expect(page.locator('.matrix-scheme .tag')).toHaveCount(15)
+    await page.getByRole('button', { name: 'Pan right' }).press('Enter')
+    await expect.poll(() => page.locator('.keyboard-column').evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+    await scheme.click()
+    await expect(scheme).toHaveAccessibleName('Show matrix scheme')
+    await expect(manage).toBeDisabled()
+    await expect(page.locator('.matrix-scheme')).toHaveCount(0)
+    await page.setViewportSize(desktop)
     const key = (position: number, layer = 0) => page.locator(`.key[data-label="${position}"] .layer-slot[data-layer="${layer}"]`)
     for (const [i, label] of [
       'aA', 'LS(B)', 'C_VOL_UP', 'mo Raise', 'BT_CLR', '▽', '✕', '^ °',

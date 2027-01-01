@@ -532,7 +532,11 @@ test('two encoder cards fit side by side when a four-row board shrinks below the
   for (const viewport of [{ width: 1280, height: 720 }, { width: 360, height: 640 }]) {
     await page.setViewportSize(viewport)
     const board = page.locator('.keyboard-fit')
-    await expect.poll(() => board.evaluate(el => el.clientWidth)).toBeLessThan(308)
+    if (viewport.width <= 768) {
+      await expect.poll(() => board.evaluate(el => el.clientWidth)).toBe(viewport.width - 16)
+    } else {
+      await expect.poll(() => board.evaluate(el => el.clientWidth)).toBeLessThan(308)
+    }
     await dock.scrollIntoViewIfNeeded()
     await expect.poll(() => dock.evaluate(el => {
       const [left, right] = Array.from(el.querySelectorAll('.sensor-card'), card => card.getBoundingClientRect())

@@ -29,7 +29,8 @@ describe('coach-tour', () => {
       'macros',
       'behaviors',
       'displays',
-      'view-controls',
+      'scheme',
+      'combos',
       'bring-own'
     ])
     expect(COACH_TOUR_STEPS.filter(step => step.expandLegend).map(s => s.id)).toEqual([
@@ -67,7 +68,8 @@ describe('coach-tour', () => {
     expect(COACH_TOUR_STEPS[7].selector).toBe('[data-tour="macros-tool"]')
     expect(COACH_TOUR_STEPS[8].selector).toBe('[data-tour="behaviors-tool"]')
     expect(COACH_TOUR_STEPS[9].selector).toBe('[data-tour="displays-tool"]')
-    expect(COACH_TOUR_STEPS[10].selector).toBe('[data-tour="view-controls"]')
+    expect(COACH_TOUR_STEPS[10].selector).toBe('[data-tour="scheme-tool"]')
+    expect(COACH_TOUR_STEPS[11].selector).toBe('[data-tour="combos-tool"]')
     expect(COACH_TOUR_STEPS.at(-1)?.finish).toBe(true)
     expect(COACH_TOUR_STEPS.filter(step => step.keebartStarter).map(step => step.id)).toEqual(['bring-own'])
     expect(COACH_TOUR_STEPS.at(-1)?.keebartStarter).toBe(

@@ -533,7 +533,7 @@ describe('App chrome', () => {
     expect(dock.style.getPropertyValue('--fit-width')).toBe('100%')
   })
 
-  it('keeps the Demo status in the site intro and symbol marks above the keys', async () => {
+  it('keeps the Demo status in the editor header and symbol marks above the keys', async () => {
     target.id = 'app-root'
     const intro = document.createElement('main')
     intro.className = 'site-intro'
@@ -541,8 +541,8 @@ describe('App chrome', () => {
     await renderApp()
     const { layout, keymap } = localSelection()
     await loadKeyboard({ source: 'demo', layout, keymap })
-    expect(intro.querySelector('.demo-status')?.getAttribute('title')).toContain('stay in this browser')
-    expect(target.querySelector('.chrome-lane .demo-status')).toBeNull()
+    expect(intro.querySelector('.demo-status')).toBeNull()
+    expect(target.querySelector('.chrome-lane .demo-status')?.textContent).toBe('Browser only')
 
     await editor.commitHostMap(addHostLanguage(editor.hostLegend, 'de'))
     editor.symbolAlignOn = true
@@ -554,7 +554,24 @@ describe('App chrome', () => {
     expect(marks?.querySelector('.compared')?.textContent).toBe('EN ↔ DE')
 
     await loadKeyboard(localSelection())
-    expect(intro.querySelector('.demo-status')).toBeNull()
+    expect(target.querySelector('.demo-status')).toBeNull()
+  })
+
+  it('switches between combo editing in the workspace and Scheme in Layer', async () => {
+    await renderApp()
+    await loadKeyboard(localSelection())
+    const combos = target.querySelector<HTMLButtonElement>('[aria-label="Workspace panels"] [data-tour="combos-tool"]')!
+    expect(combos.getAttribute('aria-pressed')).toBe('false')
+    combos.click()
+    flushSync()
+    expect(editor.comboMode).toBe(true)
+    expect(combos.getAttribute('aria-label')).toBe('Exit combo editing')
+    expect(combos.getAttribute('aria-pressed')).toBe('true')
+    target.querySelector<HTMLButtonElement>('.layer-strip [aria-label="Show matrix scheme"]')!.click()
+    flushSync()
+    expect(editor.schemeMode).toBe(true)
+    expect(editor.comboMode).toBe(false)
+    expect(combos.getAttribute('aria-pressed')).toBe('false')
   })
 
   it('keeps short pipeline statuses and a stable Discard control', async () => {
@@ -563,12 +580,12 @@ describe('App chrome', () => {
     await loadKeyboard(localSelection())
     const lane = target.querySelector('.chrome-lane')
     expect(target.querySelectorAll('.chrome-lane')).toHaveLength(1)
-    expect(lane?.querySelector('[aria-label="View"]')).not.toBeNull()
+    expect(lane?.querySelector('[aria-label="View"]')).toBeNull()
     expect(lane?.querySelector('.chrome-host')).toBeNull()
     const tools = target.querySelector('[role="region"][aria-label="Legend tools"]')
     expect(tools?.querySelector('.chrome-host[aria-label="What the OS types"] .host-pipeline')).toBeInstanceOf(HTMLElement)
     expect(tools?.querySelector('.host-legend-strip')).toBeInstanceOf(HTMLElement)
-    expect(tools?.querySelector('.legend-view')).toBeNull()
+    expect(tools?.querySelector('.layer-strip [aria-label="Show matrix scheme"]')).toBeInstanceOf(HTMLButtonElement)
     const source = target.querySelector('.chrome-source')
     const statusEl = target.querySelector('.publish-status')
     expect(source).not.toBeNull()

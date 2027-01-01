@@ -1,7 +1,10 @@
 <script lang="ts">
   import { setContext, tick } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
+  import Button from '../Common/Button.svelte'
   import { boardKeyContext, type BoardKey } from '../KeyEditor/KeyEditor.svelte'
   import { schemeKeyCenters } from '../../matrix-scheme'
+  import { stackedKeyHeight, stackLayout } from '../../stacked-layout'
   import SymbolAlignKey from '../SymbolAlignKey.svelte'
   import {
     absentLayoutIndexes,
@@ -35,7 +38,7 @@
   import { editor } from '../../editor.svelte.js'
   import { buildSearchContext } from '../../search-context'
   import type { ActiveDisplayPreviews } from '../../display-combinations'
-  import { getKeyBoundingBox } from '../../key-units'
+  import { getComputedParams, getKeyBoundingBox } from '../../key-units'
   import KeyboardLayout from './KeyboardLayout.svelte'
   import MatrixSchemeOverlay from './MatrixSchemeOverlay.svelte'
   import ComboArcsOverlay from './ComboArcsOverlay.svelte'
@@ -70,7 +73,7 @@
     hostView,
     layerView,
     legendHover = null,
-    displaySlots = null,
+    displaySlots: firmwareSlots = null,
     displayPreviews = null,
     schemeMode = false
   }: Props = $props()
@@ -183,6 +186,10 @@
     if (comboId) openComboFromBoard(comboId)
   }
 
+  // Demo OLED previews have no firmware declaration. Resolve their positions
+  // before filtering keys, measuring bounds, projecting rows or handling clicks.
+  const displaySlots = $derived(schemeMode ? null : firmwareSlots ??
+    (editor.source === 'demo' ? editor.displayConfig?.preview?.slots ?? null : null))
   const hiddenKeys = $derived.by(() => {
     if (schemeMode) return new Set<number>()
     const merged = new Set(absentLayoutIndexes(layout))
@@ -196,7 +203,31 @@
     return merged
   })
 
-  const bounds = $derived.by(() => {
+  const narrow = new MediaQuery('(max-width: 48rem)')
+  let zoom = $state(false)
+  $effect(() => {
+    if (!narrow.current) zoom = false
+  })
+  const stageId = $props.id()
+  let fitWidth = $state(0)
+  const layerCount = $derived(editor.multilangViewOn ? 1 :
+    effectiveShownLayers(layerView ?? standardLayerView(), keymap.layers.length).length)
+  const languageCount = $derived(editor.multilangViewOn ? hostView?.columns.length ?? 1 : 0)
+  const keyHeight = $derived(stackedKeyHeight(layerCount, languageCount))
+  const unit = getComputedParams({ x: 1, y: 1 }, { u: 1, h: 1 })
+
+  // Matrix rails always follow physical coordinates. Pan that layout just
+  // like Zoom, then restore the user's fit preference when Scheme closes.
+  const physicalMode = $derived(narrow.current && (zoom || schemeMode))
+  const presentation = $derived.by(() => {
+    if (!narrow.current || physicalMode || !fitWidth || !physicalBounds.width ||
+        fitWidth / physicalBounds.width * unit.h >= keyHeight) {
+      return { keys: layout, displays: displaySlots }
+    }
+    return stackLayout(layout, displaySlots, hiddenKeys, fitWidth, keyHeight)
+  })
+
+  function measureBounds(layout: LayoutKey[], displaySlots?: DisplaySlot[] | null) {
     let minX = Infinity
     let minY = Infinity
     let maxX = 0
@@ -238,8 +269,12 @@
       width: Math.max(0, maxX - minX),
       height: Math.max(0, maxY - minY)
     }
-  })
+  }
 
+  const physicalBounds = $derived(measureBounds(layout, displaySlots))
+  const bounds = $derived(presentation.keys === layout
+    ? physicalBounds
+    : measureBounds(presentation.keys, presentation.displays))
   const KEY_SHADOW = 10
   const boardHeight = $derived(bounds.height + KEY_SHADOW)
   let columnEl = $state<HTMLDivElement>()
@@ -269,18 +304,30 @@
     const dock = dockEl
     const dictionary = dictionaryEl
     const height = boardHeight
+    const mobile = narrow.current
+    const minimumScale = physicalMode ? keyHeight / unit.h : 0
+    const magnification = zoom && !schemeMode ? 1.35 : 1
     if (!column || !stage || typeof ResizeObserver === 'undefined') return
 
     const measure = () => {
       const styles = getComputedStyle(stage)
       const padX = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0)
       const padY = (parseFloat(styles.paddingTop) || 0) + (parseFloat(styles.paddingBottom) || 0)
-      const availableWidth = stage.getBoundingClientRect().width - padX
+      const availableWidth = (mobile ? stage.clientWidth : stage.getBoundingClientRect().width) - padX
+      if (!(availableWidth > 0)) return
+      const across = availableWidth / width
+      if (mobile) {
+        fitWidth = availableWidth
+        scale = minimumScale ? Math.max(minimumScale, across * magnification) : across
+        chromeScale = across
+        minimumStack = 0
+        encoderLimit = 1
+        return
+      }
       const availableHeight = column.getBoundingClientRect().height - padY -
         (dictionary?.getBoundingClientRect().height ?? 0)
-      if (!(availableWidth > 0) || !(availableHeight > 0)) return
+      if (!(availableHeight > 0)) return
       const marksHeight = marks ? marks.getBoundingClientRect().height + 6 : 0
-      const across = availableWidth / width
       // Reserve the original 112px stage (including padding) on short scrollports.
       const minimum = Math.min(across, (112 - padY) / height)
       const base = dock ? measureDock(dock, 1, width) : 0
@@ -315,7 +362,7 @@
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(measure)
     })
-    for (const element of [column, marks, dock, dictionary]) {
+    for (const element of [column, stage, marks, dock, dictionary]) {
       if (element) observer.observe(element)
     }
     measure()
@@ -341,6 +388,7 @@
   }
 
   const boardWidth = $derived(bounds.width * scale)
+  const canPan = $derived(physicalMode && boardWidth > fitWidth + 0.5)
   const dockWidth = $derived(bounds.width > 0 ? dockWidthAt(bounds.width, scale) : undefined)
   $effect(() => {
     if (isReady && bounds.width > 0) onBoardWidth?.(bounds.width * chromeScale)
@@ -417,7 +465,7 @@
 
     const points = schemeKeyCenters(layout)
     const point = points[index]
-    const center = bounds.minX + bounds.width / 2
+    const center = physicalBounds.minX + physicalBounds.width / 2
     const side = Math.abs(point.x - center) < 0.5 ? 'Center' : point.x < center ? 'Left' : 'Right'
     const position = verticalPosition(layout[index], visible)
     const row = layout[index].row ?? Math.round(layout[index].y)
@@ -442,18 +490,48 @@
 </script>
 
 <div class="keyboard-root" class:with-combos={comboMode}>
-  {#if comboMode}
-    <ComboPanel bind:this={panel} {usedKeycodes} {usedRevision} {usedLayerLabels} />
+  {#if narrow.current && isReady}
+    <div class="board-tools">
+      {#if !schemeMode}
+        <Button
+          aria-pressed={zoom}
+          aria-controls={stageId}
+          onclick={() => {
+            zoom = !zoom
+            columnEl?.scrollTo(0, 0)
+          }}
+        >Zoom</Button>
+      {:else if !canPan}
+        <span>Matrix scheme</span>
+      {/if}
+      {#if canPan}
+        <Button aria-label="Pan left" aria-controls={stageId} onclick={() => columnEl?.scrollBy(-columnEl.clientWidth * 0.8, 0)}>←</Button>
+        <span>Pan keyboard</span>
+        <Button aria-label="Pan right" aria-controls={stageId} onclick={() => columnEl?.scrollBy(columnEl.clientWidth * 0.8, 0)}>→</Button>
+      {:else if presentation.keys !== layout}
+        <span>Stacked rows ↕</span>
+      {/if}
+    </div>
   {/if}
-  <div class="keyboard-column" class:with-sensors={hasEncoders} bind:this={columnEl}>
-    <div class="keyboard-stage" bind:this={stageEl}>
+  <!-- The named scroll region needs its own tab stop for native arrow-key panning. -->
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    class="keyboard-column"
+    class:with-sensors={hasEncoders}
+    class:zoom={canPan}
+    bind:this={columnEl}
+    role="region"
+    aria-label="Keyboard layout"
+    tabindex={canPan ? 0 : undefined}
+  >
+    <div class="keyboard-stage" id={stageId} bind:this={stageEl}>
       <SymbolAlignKey bind:element={marksEl} />
       <div class="keyboard-fit" style={fitStyle}>
         <div class="keyboard-canvas" style={canvasStyle} onclickcapture={captureKey}>
           {#if isReady}
             <KeyboardLayout
-              {layout}
-              displaySlots={schemeMode ? null : displaySlots}
+              layout={presentation.keys}
+              displaySlots={presentation.displays}
               displayPreviews={schemeMode ? null : displayPreviews}
               hidden={hiddenKeys}
               hideReplaced={false}
@@ -475,7 +553,7 @@
             />
             {#if !comboMode && boardCombos.length > 0 && !dictionaryOpen}
               <ComboArcsOverlay
-                {layout}
+                layout={presentation.keys}
                 combos={boardCombos}
                 shownLayers={shownLayersForCombos}
                 hidden={hiddenKeys}
@@ -549,6 +627,9 @@
       </div>
     {/if}
   </div>
+  {#if comboMode}
+    <ComboPanel bind:this={panel} {usedKeycodes} {usedRevision} {usedLayerLabels} />
+  {/if}
 </div>
 
 <style>
@@ -598,34 +679,85 @@
     flex: none;
   }
 
-  @media (max-width: 40rem) {
+  .board-tools {
+    --border: var(--text-muted);
+    flex: none;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    padding: 4px;
+    color: var(--text);
+    background: var(--stage-bg);
+    font-size: var(--font-sm);
+  }
+
+  .board-tools :global(button[aria-pressed='true']) {
+    border-color: var(--accent);
+    box-shadow: inset 0 -2px var(--accent);
+  }
+
+  .keyboard-column:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  /* Preserve the desktop container-relative sizes above the text floor. */
+  @media (width > 48rem) {
+    .keyboard-canvas :global(.key .layer-stack .face) {
+      font-size: clamp(var(--font-xs), 18cqw, 1em);
+    }
+
+    .keyboard-canvas :global(.key .layer-stack .zmk-row) {
+      font-size: clamp(calc(var(--font-xs) / 0.91), 16cqw, 1em);
+    }
+  }
+
+  @media (max-width: 48rem) {
+    .keyboard-root {
+      flex-direction: column;
+      gap: 0;
+    }
+
+    .keyboard-column {
+      flex: 1 1 0;
+      overflow: auto;
+      scrollbar-color: var(--border-strong) var(--stage-bg);
+    }
+
     .keyboard-stage {
+      flex: none;
+      overflow: visible;
       padding-inline: 8px;
     }
 
-    /* Keep the sticky inset relative to the column across the 30rem stage-width breakpoint. */
-    .keyboard-column:has(.keyboard-stage > :global(.align-key)) {
-      overflow: auto;
+    .zoom .keyboard-fit {
+      align-self: flex-start;
     }
 
-    .keyboard-stage:has(> :global(.align-key)) {
-      overflow: visible;
-      flex-shrink: 0;
+    /* Leave room for the smaller behavior prefix on a firmware row. */
+    .keyboard-canvas :global(.key .layer-stack .zmk-row) {
+      font-size: max(1em, calc(var(--font-xs) / 0.91));
+      white-space: normal;
+      line-height: 1;
+      gap: 1px;
+    }
+
+    .keyboard-canvas :global(.key .layer-stack .face),
+    .keyboard-canvas :global(.key .layer-empty) {
+      font-size: var(--font-xs);
+    }
+
+    .keyboard-canvas :global(.dot-hit) {
+      r: 12.5px;
     }
 
     .keyboard-root.with-combos {
-      flex-direction: column;
       overflow: auto;
     }
 
     .with-combos .keyboard-column {
-      flex: 0 0 11rem;
-      order: -1;
-    }
-
-    .with-combos .keyboard-column.with-sensors {
-      flex: 0 0 auto;
-      overflow: visible;
+      flex: 0 0 max(14rem, 70%);
     }
 
     .with-combos :global(.combo-panel) {

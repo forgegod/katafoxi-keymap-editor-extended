@@ -79,7 +79,8 @@
   const frames = $derived(custom && customFrames(custom, editor.hostLegendLayerNames, elapsed))
 
 
-  const wired = $derived(editor.source === 'demo' && !editor.schemeMode && !firmwareSlots
+  const wired = $derived(editor.source === 'demo' && !editor.schemeMode &&
+    (!firmwareSlots || firmwareSlots[0]?.driver === 'oled_64x128')
     ? editor.displayConfig?.preview : null)
   const displaySlots = $derived(firmwareSlots ?? wired?.slots)
   const oledTheme = $derived(wired?.themes.find(theme => preview?.kind === 'paired' && theme.id === preview.presetId) ?? wired?.themes[0])
@@ -87,8 +88,9 @@
   const BLANK: KeyBindingNode = { value: '&none', params: [] }
 
   const effectiveHidden = $derived.by((): ReadonlySet<number> | undefined => {
-    // The parent pre-hides firmware positions only. Wired slots are resolved here.
-    if ((!hideReplaced && !wired) || !displaySlots?.length) return hidden
+    // A standalone layout can still resolve its own preview. The board
+    // passes the projected slots and has already hidden their positions.
+    if ((!hideReplaced && firmwareSlots) || !displaySlots?.length) return hidden
     const merged = new Set<number>(hidden ?? [])
     for (const slot of displaySlots) {
       if (slot.replaces_positions) {

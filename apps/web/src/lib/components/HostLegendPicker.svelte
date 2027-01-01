@@ -10,6 +10,7 @@
   import { editor } from '../editor.svelte.js'
   import { legendHoverTargetsLayer } from '../editor/helpers'
   import { clickOutside } from '../actions/click-outside'
+  import HostLegendView from './HostLegendView.svelte'
   import PressToggle from './Common/PressToggle.svelte'
   import HostLegendLayerRow, {
     type HostLegendLayerRowModel
@@ -338,11 +339,13 @@
       </svg>
       <span class="view-label">Colors</span>
     </PressToggle>
+    <HostLegendView />
     <Button
       class="fold-details"
       aria-expanded={open}
       aria-controls="layer-details-area"
-      disabled={forceOpen}
+      disabled={forceOpen || editor.source === 'usb'}
+      aria-describedby={editor.source === 'usb' ? 'usb-limits' : undefined}
       onclick={toggleDetails}
     >
       Manage layers &amp; rules
@@ -456,6 +459,34 @@
     gap: 4px 6px;
   }
 
+  @media (max-width: 48rem) {
+    .layer-strip {
+      justify-content: flex-start;
+      gap: 4px;
+    }
+
+    .layer-pills {
+      display: contents;
+      margin-inline-end: 0;
+    }
+
+    .layer-strip .layer-switch {
+      gap: 3px;
+      padding-inline: 4px;
+      font-size: var(--font-xs);
+    }
+
+    .layer-strip :global(.view-toggle) {
+      padding-inline: 4px;
+    }
+
+    .layer-strip :global(.fold-details) {
+      flex-grow: 1;
+      padding-inline: 4px;
+      font-size: var(--font-sm);
+    }
+  }
+
   .layer-switch {
     display: inline-flex;
     align-items: center;
@@ -470,6 +501,30 @@
     font: inherit;
     text-align: left;
     cursor: pointer;
+  }
+
+  @media (max-width: 24rem) {
+    .layer-strip .layer-switch {
+      display: inline-grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      justify-content: center;
+      justify-items: center;
+      row-gap: 0;
+      min-width: 0;
+      white-space: normal;
+      width: calc((100% - 3.5rem) / 3);
+    }
+
+    .layer-pills:has(.layer-switch:nth-of-type(4)) .layer-switch {
+      width: calc((100% - 4rem) / 4);
+    }
+
+    .switch-name {
+      grid-column: 1 / -1;
+      min-width: 0;
+      max-width: 100%;
+      text-align: center;
+    }
   }
 
   .layer-switch[aria-pressed='true'] {
@@ -524,7 +579,7 @@
   }
 
   .layer-strip :global(.fold-details) {
-    flex: none;
+    flex-shrink: 0;
     border-color: var(--text-muted);
   }
 

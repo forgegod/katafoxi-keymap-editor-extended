@@ -24,7 +24,6 @@
   import FeedbackMenu from './lib/components/FeedbackMenu.svelte'
   import ThemeToggle from './lib/components/ThemeToggle.svelte'
   import HostLegendPicker from './lib/components/HostLegendPicker.svelte'
-  import HostLegendView from './lib/components/HostLegendView.svelte'
   import HostPipeline from './lib/components/HostPipeline.svelte'
   import CoachTour from './lib/components/CoachTour.svelte'
   import Loader from './lib/components/Common/Loader.svelte'
@@ -73,25 +72,6 @@
     openSourceRequest = 'usb'
     usbPicker.select?.(Number(slot.dataset.layer), Number(position))
   }
-
-  // Keep the shared layer strip's visibility and color controls interactive.
-  // Its management button can be replaced or have its attributes reset by
-  // a render. Observe only the USB strip, which remounts on source changes.
-  let layerStrip = $state<HTMLDivElement>()
-  $effect(() => {
-    const strip = layerStrip
-    if (!usb || !strip) return
-    const restrict = () => {
-      const manage = strip.querySelector<HTMLButtonElement>('[aria-controls="layer-details-area"]')
-      if (!manage) return
-      if (!manage.disabled) manage.disabled = true
-      if (manage.getAttribute('aria-describedby') !== 'usb-limits') manage.setAttribute('aria-describedby', 'usb-limits')
-    }
-    restrict()
-    const observer = new MutationObserver(restrict)
-    observer.observe(strip, { subtree: true, childList: true, attributeFilter: ['disabled', 'aria-describedby'] })
-    return () => observer.disconnect()
-  })
 
   let tourExpandLegend = $state(false)
   let tourRestartKey = $state(0)
@@ -162,10 +142,6 @@
     root.style.setProperty('--board-width', `${boardWidth}px`)
     return () => root.style.removeProperty('--board-width')
   })
-
-  function placeDemoStatus(node: HTMLElement) {
-    document.querySelector('#app-root > .site-intro')?.appendChild(node)
-  }
 
   async function initialize() {
     editor.initCatalogs()
@@ -326,13 +302,6 @@
 </script>
 
 <Loader load={initialize}>
-  {#if editor.source === 'demo'}
-    <span
-      class="demo-status"
-      use:placeDemoStatus
-      title="Starter layout edits stay in this browser. Connect GitHub or Local to save a real config."
-    >Start — not saved to a repo</span>
-  {/if}
   <div class="chrome-corner">
     {#if editor.source === 'demo' && editor.draftKeymap}
       <Button
@@ -371,6 +340,15 @@
               aria-busy={zmkBusy || undefined}
               title="What the firmware sends — source, edit history, and publish"
             ><img class="brand-logo" src="/favicon.svg" alt="" width="18" height="18" />ZMKee</span>
+
+            {#if editor.source === 'demo'}
+              <button type="button" class="demo-status" popovertarget="demo-storage">Browser only</button>
+              <div id="demo-storage" popover="auto">
+                Start keeps edits in this browser. To load your own configuration, open
+                Start and choose GitHub to commit changes, Filesystem to save files,
+                or Clipboard to paste and copy a .keymap.
+              </div>
+            {/if}
 
             {#if editor.draftKeymap && (canDiscard || editor.source !== 'demo')}
               <div class="chrome-group chrome-draft">
@@ -434,49 +412,6 @@
                 onLogout={() => editor.clearLoadedKeymap()}
               />
             </div>
-
-            {#if editor.draftKeymap}
-              <div class="chrome-group firmware-tools">
-                {#if usb}
-                  {#each ['Macros', 'Behaviors', 'Combos', 'Displays', 'Encoders'] as tool}
-                    <Button disabled aria-describedby="usb-limits">{tool}</Button>
-                  {/each}
-                {:else}
-                  <MacroPanel />
-                  <BehaviorPanel />
-                  <LayoutDiscovery />
-                  {#key editor.source}
-                    {#key editor.displayConfig}
-                      <DisplayCombinationsPanel
-                        catalog={getSharpMipDisplayCatalog()}
-                        declared={editor.declaredDisplay}
-                        source={editor.source}
-                        exportName={editor.draftKeymap.keyboard ?? editor.draftKeymap.layout}
-                        unavailableReason={editor.displayUnavailableReason}
-                        currentKconfigLines={editor.displayConfLines}
-                        staged={editor.stagedDisplayConfig}
-                        stageBlocker={editor.firmwareEditBlocker()}
-                        keymap={editor.draftKeymap}
-                        previewOnly={editor.source !== 'github' || !editor.displayConfig?.confPath}
-                        saving={editor.saving}
-                        onStage={staged => editor.stageDisplayConfig(staged)}
-                        onCancel={() => editor.stageDisplayConfig(null)}
-                      />
-                    {/key}
-                  {/key}
-                {/if}
-              </div>
-            {/if}
-
-            {#if editor.draftKeymap && editor.layout?.length}
-              <div class="chrome-group">
-                {#if !usb}
-                  <Button aria-haspopup="dialog" onclick={() => settingsOpen = true}>Board settings</Button>
-                {/if}
-                <Button aria-haspopup="dialog" onclick={openPdf}>Export PDF</Button>
-                <Button aria-haspopup="dialog" onclick={() => colorAnimationsOpen = true}>Color animations</Button>
-              </div>
-            {/if}
 
             <div class="chrome-group history-publish">
               {#if editor.draftKeymap}
@@ -564,17 +499,53 @@
                 {/if}
               </div>
             </div>
-          </div>
 
-          {#if editor.draftKeymap}
-            {#if usb}
-              <Button class="usb-scheme" aria-pressed={editor.schemeMode} onclick={() => editor.schemeMode = !editor.schemeMode}>
-                {editor.schemeMode ? 'Hide matrix scheme' : 'Show matrix scheme'}
-              </Button>
-            {:else}
-              <HostLegendView />
+            {#if editor.draftKeymap}
+              <div class="chrome-group firmware-tools" role="group" aria-label="Workspace panels">
+                {#if usb}
+                  {#each ['Macros', 'Behaviors', 'Combos', 'Displays', 'Encoders'] as tool}
+                    <Button disabled aria-describedby="usb-limits">{tool}</Button>
+                  {/each}
+                {:else}
+                  <MacroPanel />
+                  <BehaviorPanel />
+                  <Button
+                    data-tour="combos-tool"
+                    aria-pressed={editor.comboMode}
+                    aria-label={editor.comboMode ? 'Exit combo editing' : 'Edit ZMK combos: pick key positions on the board'}
+                    onclick={() => editor.toggleComboMode()}
+                  >Combos</Button>
+                  <LayoutDiscovery />
+                  {#if editor.layout?.length}
+                    <Button aria-haspopup="dialog" onclick={() => settingsOpen = true}>Board settings</Button>
+                  {/if}
+                  {#key editor.source}
+                    {#key editor.displayConfig}
+                      <DisplayCombinationsPanel
+                        catalog={getSharpMipDisplayCatalog()}
+                        declared={editor.declaredDisplay}
+                        source={editor.source}
+                        exportName={editor.draftKeymap.keyboard ?? editor.draftKeymap.layout}
+                        unavailableReason={editor.displayUnavailableReason}
+                        currentKconfigLines={editor.displayConfLines}
+                        staged={editor.stagedDisplayConfig}
+                        stageBlocker={editor.firmwareEditBlocker()}
+                        keymap={editor.draftKeymap}
+                        previewOnly={editor.source !== 'github' || !editor.displayConfig?.confPath}
+                        saving={editor.saving}
+                        onStage={staged => editor.stageDisplayConfig(staged)}
+                        onCancel={() => editor.stageDisplayConfig(null)}
+                      />
+                    {/key}
+                  {/key}
+                {/if}
+                {#if editor.layout?.length}
+                  <Button aria-haspopup="dialog" onclick={() => colorAnimationsOpen = true}>Color animations</Button>
+                  <Button aria-haspopup="dialog" onclick={openPdf}>Export PDF</Button>
+                {/if}
+              </div>
             {/if}
-          {/if}
+          </div>
         </div>
 
         {#if editor.source === 'filesystem'}
@@ -626,7 +597,7 @@
             <HostPipeline />
           </div>
           {#key usb}
-            <div class="host-legend-wrap" bind:this={layerStrip}>
+            <div class="host-legend-wrap">
               <HostLegendPicker forceOpen={!usb && tourExpandLegend} />
             </div>
           {/key}
@@ -745,10 +716,6 @@
     cursor: not-allowed;
   }
 
-  .app-body :global(.usb-scheme) {
-    border-color: var(--text-muted);
-  }
-
   .board-stack.usb :global(.layer-slot .code) {
     color: var(--key-ink);
   }
@@ -821,7 +788,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 10px;
-    max-width: 100%;
+    width: 100%;
     box-sizing: border-box;
     padding: 4px 8px;
     background: var(--surface);
@@ -840,11 +807,6 @@
       column-gap: 4px;
     }
 
-    .chrome-lane :global(.legend-view) {
-      padding-inline-start: 6px;
-      border-inline-start: 1px solid var(--border-soft);
-    }
-
     .chrome-lane.loaded :global(.ui-btn:not([data-variant='icon']):not(.source-trigger)) {
       padding-inline: 6px;
     }
@@ -854,11 +816,6 @@
     .chrome-lane.loaded,
     .chrome-lane.loaded .chrome-group {
       column-gap: 3px;
-    }
-
-    .chrome-lane.loaded :global(.view-toggle) {
-      padding-inline: 4px;
-      gap: 3px;
     }
   }
 
@@ -932,9 +889,23 @@
     max-width: 100%;
   }
 
+  .chrome-firmware {
+    width: 100%;
+  }
+
+  .firmware-tools {
+    margin-inline-start: auto;
+    --border: var(--border-strong);
+  }
+
+  .firmware-tools > :global(button[aria-pressed='true']) {
+    border-color: var(--accent);
+    box-shadow: inset 0 -2px var(--accent);
+  }
+
   .actions-publish,
   .history-publish {
-    flex-wrap: nowrap;
+    justify-content: flex-end;
     gap: 4px;
   }
 
@@ -951,18 +922,73 @@
     align-items: flex-end;
   }
 
-  .demo-status {
-    display: block;
-    margin-top: 2px;
-    color: var(--text-muted);
-    font-size: var(--font-xs);
+  #demo-storage {
+    max-width: min(22rem, 90vw);
+    box-sizing: border-box;
+    padding: 1rem;
+    color: var(--text);
+    background: var(--surface);
+    font-size: var(--font-md);
+    line-height: 1.5;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
   }
 
-  @media (max-width: 26rem) {
-    :global(.site-intro) {
-      padding: 4px 8px;
+  .demo-status {
+    min-height: 24px;
+    font: inherit;
+    border: 0;
+    cursor: pointer;
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+    padding: 3px 6px;
+    border-radius: 999px;
+    background: var(--surface-sunken);
+    color: var(--text);
+    font-size: var(--font-xs);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 48rem) {
+    .chrome-lane,
+    .chrome-tools {
+      padding-inline: 5px;
+    }
+
+    .chrome-group {
+      column-gap: 4px;
+    }
+
+    .history-publish {
+      margin-inline-start: auto;
+    }
+
+    .firmware-tools {
+      flex-basis: 100%;
+    }
+
+    .firmware-tools > :global(.ui-btn) {
+      flex-grow: 1;
+      padding-inline: 4px;
+    }
+  }
+
+  @media (max-width: 22rem) {
+    .firmware-tools {
+      --font-md: var(--font-sm);
+    }
+
+    .chrome-source :global(.source-trigger) {
       font-size: var(--font-xs);
-      line-height: 1.2;
+    }
+
+    .brand-logo {
+      display: none;
+    }
+
+    .demo-status {
+      padding-inline: 3px;
     }
   }
 
@@ -988,16 +1014,10 @@
     min-height: 0;
   }
 
-  @media (max-width: 30rem) {
-    /* Keep the width measured by the board fitter inside a local scrollport. */
-    .board-stack :global(.keyboard-column) {
-      overflow-x: auto;
-      scrollbar-width: thin;
-      scrollbar-color: var(--border-strong) var(--stage-bg);
-    }
-
-    .board-stack :global(.keyboard-stage) {
-      min-width: 38rem;
+  @media (max-width: 48rem) {
+    /* Reserve the zoom controls above the sensor cards' scrollport. */
+    .board-stack:has(:global(.with-sensors)) {
+      min-height: min(18rem, 46dvh);
     }
   }
 

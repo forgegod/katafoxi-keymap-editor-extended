@@ -19,7 +19,7 @@
   const colLines = $derived(lines.filter(line => line.kind === 'col'))
 
   /** Rough chip width so labels stay readable over keycap glyphs. */
-  function chipWidth(text: string, size = 9) {
+  function chipWidth(text: string, size = 11) {
     return Math.max(text.length * size * 0.62 + 6, 14)
   }
 </script>
@@ -41,7 +41,7 @@
   {/each}
   {#each points as point (point.index)}
     {@const tw = chipWidth(point.label)}
-    {@const th = 12}
+    {@const th = 15}
     <circle class="node" cx={point.x} cy={point.y} r="3.5" />
     <g class="tag-chip" transform="translate({point.x}, {point.y - 10})">
       <rect class="tag-bg" x={-tw / 2} y={-th + 2} width={tw} height={th} rx="2" />
@@ -53,7 +53,7 @@
     {@const th = 13}
     <g class="axis-chip" transform="translate({line.labelX - 8}, {line.labelY})">
       <rect class="axis-bg" x={-tw} y={-th / 2} width={tw} height={th} rx="2" />
-      <text class="axis" x={-3} y="0" fill={line.color}>{line.label}</text>
+      <text class="axis" x={-3} y="0">{line.label}</text>
     </g>
   {/each}
 </svg>
@@ -98,12 +98,13 @@
 
   .tag {
     fill: var(--text, #e8e8e8);
-    font-size: 9px;
+    font-size: 11px;
     font-weight: 700;
     text-anchor: middle;
   }
 
   .axis {
+    fill: var(--text, #e8e8e8);
     font-size: 11px;
     font-weight: 700;
     text-anchor: end;

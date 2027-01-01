@@ -41,7 +41,8 @@ describe('CoachTour', () => {
       <button type="button" data-tour="macros-tool">Macros</button>
       <button type="button" data-tour="behaviors-tool">Behaviors</button>
       <button type="button" data-tour="displays-tool">Displays</button>
-      <div data-tour="view-controls">Scheme Combos</div>
+      <button data-tour="scheme-tool">Scheme</button>
+      <button data-tour="combos-tool">Combos</button>
       <div class="chrome-host">
         <span class="lane-label">Host</span>
         <div class="lang-head"><button type="button" data-tour="language-eye">lang</button></div>
@@ -148,7 +149,7 @@ describe('CoachTour', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
     await flushTour()
     expect(dialog()?.textContent).toContain(`${total - 1} / ${total}`)
-    expect(dialog()?.textContent).toContain('View: Scheme & Combos')
+    expect(dialog()?.textContent).toContain('Combos')
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     await flushTour()
