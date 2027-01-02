@@ -1,4 +1,4 @@
-import { diffKeymaps, type ParsedKeymap } from '@keymap-editor/keymap-core'
+import { diffKeymaps, rebasePublishedDefinitions, type ParsedKeymap } from '@keymap-editor/keymap-core'
 import { formatKeymapSaveWarnings } from '../keymap-save-warnings.js'
 import { writeClipboardOriginalSource } from '../clipboard/session.js'
 import { extractErrorMessages } from './helpers'
@@ -71,7 +71,7 @@ export function applyPublished(
   const liveLayer = this.layerOperationSnapshot
   const publishedLayer = (sentDraft ? this._layerHistory.get(sentDraft) : liveLayer) ?? initialLayerSnapshot(reloaded, this.clipboardOriginalSource)
   this._baselineLayerIds = [...publishedLayer.ids]
-  this._baselineClipboardSource = this.source === 'clipboard' ? this.clipboardOriginalSource : null
+  if (this.source === 'clipboard') this._baselineClipboardSource = this.clipboardOriginalSource
   this.refreshSensorMetadata(reloaded)
   this.baselineKeymap = cloneParsedKeymap(reloaded)
   // Copy publishes firmware only; optional discovery must not replace the loaded rectangle.
@@ -92,6 +92,24 @@ export function applyPublished(
     this.clearHistory()
     void this.clearPersistedDraft()
   } else {
+    // Ordinary history entries borrow the accepted source. A reordered layer
+    // or authored definition instead owns a source in its own logical order.
+    if (!publishedLayer.identityAware) {
+      const rebase = (entry: ParsedKeymap) => {
+        const snapshot = this._layerHistory.get(entry)
+        if (snapshot?.identityAware) return entry
+        const next = rebasePublishedDefinitions(entry, sentDraft, reloaded)
+        if (snapshot) this._layerHistory.set(next, {
+          ...snapshot,
+          source: this._baselineClipboardSource,
+          sourceModel: cloneParsedKeymap(reloaded)
+        })
+        return next
+      }
+      this.undoStack = this.undoStack.map(rebase)
+      this.redoStack = this.redoStack.map(rebase)
+      if (!liveLayer?.identityAware) this.draftKeymap = rebase(this.draftKeymap!)
+    }
     if (liveLayer && JSON.stringify(liveLayer.ids) === JSON.stringify(publishedLayer.ids)) {
       this.layerOperationSnapshot = {
         ...cloneLayerSnapshot(liveLayer),

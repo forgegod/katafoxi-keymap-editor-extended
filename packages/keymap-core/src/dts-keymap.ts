@@ -15,8 +15,8 @@ import {
 } from './dts-combos.js'
 import { parseDtsConditionalLayersDetailed } from './dts-conditional-layers.js'
 import { detectRgbLayerRecipeFromDts } from './behavior-recipes.js'
-import { parseDtsHoldTapsDetailed } from './dts-behaviors.js'
-import { macroDefinitionsFingerprint, parseDtsMacros } from './zmk-macros.js'
+import { holdTapPresetFor, parseDtsHoldTapsDetailed } from './dts-behaviors.js'
+import { macroDefinitionsFingerprint, parseDtsMacros, sourceCoverageComplete } from './zmk-macros.js'
 import { behaviorDefinitionsFingerprint, parseDtsBehaviorDefinitions } from './behavior-definitions.js'
 import {
   findAngleProp,
@@ -35,7 +35,7 @@ import {
 import { KeymapValidationError } from './errors.js'
 import type { ZmkBehaviorDefinition, ZmkConditionalLayer, ZmkHoldTap, ZmkMacroDefinition } from './types.js'
 
-const DEFINE_RE = /^#define[ \t]+(\w+)(?:[ \t]+(.+))?$/gm
+const DEFINE_RE = /^[ \t]*#define[ \t]+(\w+)(?:[ \t]+(.+))?$/gm
 const MAX_MACRO_EXPAND_DEPTH = 32
 
 /** Compiled `#define` table: patterns built once per parse/save. */
@@ -150,6 +150,14 @@ export function findKeymapLayerNodes(
   return nodes
 }
 
+/** Expand only literal numeric constants in already isolated cell lists. */
+export function numericCells(text: string, defines: Record<string, string>): string {
+  return text.replace(/\b[A-Z_]\w*\b/g, token => {
+    const value = defines[token]
+    return value && /^(0|[1-9]\d*|0[xX][\da-fA-F]+)$/.test(value) && Number(value) <= 0xffffffff ? String(Number(value)) : token
+  })
+}
+
 function expandMacros(
   text: string,
   compiled: CompiledMacros,
@@ -174,6 +182,16 @@ function expandMacros(
     if (!changed) break
   }
   return out
+}
+
+// Before indented directives were supported, saved bindings retained these
+// aliases. Only expand a binding that still contains one of those names.
+export function indentedAliasExpander(source: string) {
+  const names = new Set(Array.from(maskDts(joinBackslashEol(source)).matchAll(/^[ \t]+#define[ \t]+(\w+)/gm), m => m[1]))
+  if (!names.size) return undefined
+  const compiled = compileMacros(parseDefines(source))
+  return (text: string) => text.match(/\w+/g)?.some(token => names.has(token))
+    ? expandMacros(text, compiled, []) : text
 }
 
 /** True if any #define name appears as a whole word in `text`. */
@@ -250,10 +268,13 @@ function joinBackslashEol(text: string): string {
  * (comments already spaces). `[ \t]+` does not steal the next line.
  */
 export function parseDefines(source: string): Record<string, string> {
+  return readDefines(source, new RegExp(DEFINE_RE))
+}
+
+function readDefines(source: string, re: RegExp): Record<string, string> {
   const masked = maskDts(joinBackslashEol(source))
   const macros: Record<string, string> = {}
   let match: RegExpExecArray | null
-  const re = new RegExp(DEFINE_RE)
   while ((match = re.exec(masked)) !== null) {
     const raw = match[2]
     if (raw == null) continue
@@ -284,10 +305,11 @@ export interface DtsKeymapJson {
    */
   conditionalLayers?: ZmkConditionalLayer[]
   /**
-   * Omitted when the file has no hold-tap nodes, or when timing is not fully
-   * numeric (`hold_tap_timing_unparsed`).
+   * Only unconditionally readable nodes. Symbolic timings stay in source
+   * (`hold_tap_timing_unparsed`).
    */
   holdTaps?: ZmkHoldTap[]
+  readOnlyHoldTapCodes?: string[]
   /** Named macro definitions, including read-only definitions with diagnostics. */
   macros?: ZmkMacroDefinition[]
   macroSourceFingerprint?: string
@@ -303,15 +325,22 @@ export interface DtsKeymapJson {
   warnings: string[]
 }
 
-export function parseDtsKeymap(
-  source: string,
-  meta: { keyboard?: string; keymap?: string; layout?: string } = {}
-): DtsKeymapJson {
-  const compiled = compileMacros(parseDefines(source))
+/** Compare binding positions with and without indented directives. The
+ * earlier parser may have replaced a shadowed alias with an ordinary key. */
+export function parseAliasBindingVersions(source: string) {
+  if (!/^[ \t]+#define[ \t]+/m.test(maskDts(joinBackslashEol(source)))) return undefined
+  const scan = scanDts(source)
+  const legacy = readDefines(source, /^#define[ \t]+(\w+)(?:[ \t]+(.+))?$/gm)
+  return {
+    before: parseBindingBlocks(source, scan, compileMacros(legacy)),
+    after: parseBindingBlocks(source, scan, compileMacros(parseDefines(source)))
+  }
+}
+
+function parseBindingBlocks(source: string, scan: DtsScan, compiled: CompiledMacros) {
   const layers: string[][] = []
   const layer_names: string[] = []
   const warnings: string[] = []
-  const scan = scanDts(source)
   const { masked } = scan
 
   const keymapBlocks = findNamedBlocks(source, scan, 'keymap', ZMK_KEYMAP_BLOCK)
@@ -403,7 +432,19 @@ export function parseDtsKeymap(
     }
   }
 
-  const conditionalParsed = parseDtsConditionalLayersDetailed(source, scan)
+  return { layers, layer_names, warnings, combos: ownedCombos, sensorBindings: anySensor ? sensorRows : undefined }
+}
+
+export function parseDtsKeymap(
+  source: string,
+  meta: { keyboard?: string; keymap?: string; layout?: string } = {}
+): DtsKeymapJson {
+  const compiled = compileMacros(parseDefines(source))
+  const scan = scanDts(source)
+  const { layers, layer_names, warnings, combos, sensorBindings } = parseBindingBlocks(source, scan, compiled)
+  const conditionalSource = compiled.entries.length && sourceCoverageComplete(scan, source) ? source.replace(/\b(?:if-layers|then-layer)\s*=\s*<[^<>]+>/g,
+    cells => numericCells(cells, compiled.macros)) : source
+  const conditionalParsed = parseDtsConditionalLayersDetailed(conditionalSource, conditionalSource === source ? scan : undefined)
   let ownedConditional: ZmkConditionalLayer[] | undefined
   if (conditionalParsed.unparsed) {
     addWarning(warnings, 'conditional_layers_unparsed')
@@ -412,13 +453,21 @@ export function parseDtsKeymap(
   }
 
   const holdParsed = parseDtsHoldTapsDetailed(source, scan)
-  let ownedHoldTaps: ZmkHoldTap[] | undefined
+  const ownedHoldTaps = holdParsed.holdTaps.filter(node => !holdParsed.protectedCodes.has(node.code))
   if (holdParsed.preprocessorConditional) {
     addWarning(warnings, 'preprocessor_conditional')
   } else if (holdParsed.unparsed) {
     addWarning(warnings, 'hold_tap_timing_unparsed')
-  } else if (holdParsed.holdTaps.length > 0) {
-    ownedHoldTaps = holdParsed.holdTaps
+  }
+
+  // An existing call without a local node may be provided by an include.
+  const readOnly = new Set(holdParsed.protectedCodes)
+  const bindings = [...layers.flat(), ...(sensorBindings ?? []).flat(), ...(combos ?? []).map(combo => combo.binding)]
+  for (const binding of bindings) {
+    const code = binding.split(/\s+/, 1)[0]
+    if (holdTapPresetFor(code) && !holdParsed.holdTaps.some(node => !node.override && node.code === code)) {
+      readOnly.add(code)
+    }
   }
 
   const rgbLayerRecipe = detectRgbLayerRecipeFromDts(source, layers)
@@ -431,9 +480,10 @@ export function parseDtsKeymap(
     layout: meta.layout ?? 'LAYOUT',
     layer_names,
     layers,
-    ...(ownedCombos !== undefined ? { combos: ownedCombos } : {}),
+    ...(combos !== undefined ? { combos } : {}),
     ...(ownedConditional !== undefined ? { conditionalLayers: ownedConditional } : {}),
-    ...(ownedHoldTaps !== undefined ? { holdTaps: ownedHoldTaps } : {}),
+    ...(readOnly.size ? { readOnlyHoldTapCodes: [...readOnly] } : {}),
+    ...(ownedHoldTaps.length > 0 ? { holdTaps: ownedHoldTaps } : {}),
     ...(behaviorParsed.definitions.length ? {
       behaviorDefinitions: behaviorParsed.definitions,
       behaviorSourceFingerprint: behaviorDefinitionsFingerprint(behaviorParsed.definitions)
@@ -442,8 +492,52 @@ export function parseDtsKeymap(
     ...(macroParsed.definitions.length > 0
       ? { macroSourceFingerprint: macroDefinitionsFingerprint(macroParsed.definitions) }
       : {}),
-    ...(anySensor ? { sensorBindings: sensorRows } : {}),
+    ...(sensorBindings ? { sensorBindings } : {}),
     ...(rgbLayerRecipe ? { rgbLayerRecipe: true } : {}),
     warnings
   }
+}
+
+/** Read template constraints without interpreting layer placeholders. */
+export function withTemplateHoldTapProtection<T extends object>(
+  model: T & { readOnlyHoldTapCodes?: string[] }, template?: string
+): T & { readOnlyHoldTapCodes?: string[] } {
+  if (!template) return model
+  const codes = parseDtsHoldTapsDetailed(template).protectedCodes
+  if (!codes.size) return model
+  return { ...model, readOnlyHoldTapCodes: [...new Set([...(model.readOnlyHoldTapCodes ?? []), ...codes])] }
+}
+
+/** JSON layers keep precedence. Named definitions always belong to the paired
+ * source. Absence preserves unmanaged nodes and must never request deletion. */
+type SourceDefinitions = Pick<DtsKeymapJson,
+  'macros' | 'macroSourceFingerprint' | 'behaviorDefinitions' | 'behaviorSourceFingerprint' | 'holdTaps' | 'readOnlyHoldTapCodes'>
+
+export function hydrateDtsDefinitions<T extends object>(model: T, raw: SourceDefinitions, template?: string): T & SourceDefinitions {
+  const result: T & SourceDefinitions = { ...model }
+  delete result.macros
+  delete result.macroSourceFingerprint
+  delete result.behaviorDefinitions
+  delete result.behaviorSourceFingerprint
+  if (raw.macros) {
+    result.macros = raw.macros
+    result.macroSourceFingerprint = raw.macroSourceFingerprint
+  }
+  if (raw.behaviorDefinitions) {
+    result.behaviorDefinitions = raw.behaviorDefinitions
+    result.behaviorSourceFingerprint = raw.behaviorSourceFingerprint
+  }
+  delete result.readOnlyHoldTapCodes
+  if (raw.readOnlyHoldTapCodes) result.readOnlyHoldTapCodes = raw.readOnlyHoldTapCodes
+  if (result.holdTaps === undefined) result.holdTaps = raw.holdTaps
+  else if (Array.isArray(result.holdTaps)) {
+    // The full timing scan sees nodes outside a single behaviors root.
+    const owned = new Set(raw.readOnlyHoldTapCodes)
+    for (const node of raw.behaviorDefinitions ?? []) owned.add(node.code)
+    // Explicit JSON retains ownership of stock overrides on the splice path.
+    const timings = (raw.holdTaps ?? []).filter(node => template || !node.override || owned.has(node.code))
+    for (const node of timings) owned.add(node.code)
+    result.holdTaps = [...result.holdTaps.filter(item => !owned.has(item.code)), ...timings]
+  }
+  return result
 }

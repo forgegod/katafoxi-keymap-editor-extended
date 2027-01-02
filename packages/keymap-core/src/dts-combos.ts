@@ -12,7 +12,7 @@ import {
   hasBoolProp,
   hasPreprocessorConditional,
   iterateChildNodes,
-  matchBrace,
+  rootBlock,
   scanDts,
   readUintAngleProp,
   readUintAngleScalar,
@@ -218,15 +218,10 @@ export function spliceCombosIntoDts(original: string, combos: DtsComboJson[]): s
     return original.slice(0, block.keywordStart) + formatted + original.slice(to)
   }
 
-  const { masked } = scan
-  const root = /\/\s*\{/.exec(masked)
+  const root = rootBlock(scan)
   if (root) {
-    const openBrace = root.index + root[0].length - 1
-    const closeBrace = matchBrace(scan, openBrace)
-    if (closeBrace >= 0) {
-      const insertion = `${eol}${formatted}${eol}`
-      return original.slice(0, closeBrace) + insertion + original.slice(closeBrace)
-    }
+    const insertion = eol + formatted + eol
+    return original.slice(0, root.close) + insertion + original.slice(root.close)
   }
 
   return `${original.trimEnd()}${eol}${eol}/ {${eol}${formatted}${eol}};${eol}`

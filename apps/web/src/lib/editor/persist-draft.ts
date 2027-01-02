@@ -1,5 +1,17 @@
 import {
   assertLayerKeyCounts,
+  authoredKeymapFields,
+  encodeKeymap,
+  expandStoredAliases,
+  legacyBehaviorBaseline,
+  macroDefinitionsFingerprint,
+  protectedTimingResets,
+  upgradeLegacyDefinitions,
+  migrateParsedDraft,
+  parseDtsKeymap,
+  parseKeymap,
+  restoreProtectedTimings,
+  behaviorDefinitionsFingerprint,
   diffKeymaps,
   type LayoutKey,
   type ParsedKeymap
@@ -13,16 +25,16 @@ import {
   type DraftIdentity,
   type StoredDraft
 } from '../draft-storage'
-import { adoptHoldTaps, adoptSensorBindings, cloneParsedKeymap, cloneLayout } from './keymap-clone'
+import { sameStoredValue, timingResetNotice, adoptHoldTaps, adoptSensorBindings, cloneParsedKeymap, cloneLayout } from './keymap-clone'
 import { PERSIST_DEBOUNCE_MS } from './types'
 import type { EditorState } from './state.svelte'
-import { cloneLayerSnapshot, layerBaselineFingerprint, type StoredLayerOperationState } from './layer-operation-state'
+import { initialLayerSnapshot, cloneLayerSnapshot, layerBaselineFingerprint, type StoredLayerOperationState } from './layer-operation-state'
 
 const MISMATCHED_DRAFT_NOTICE =
-  'The unpublished draft in this browser does not match the current keyboard layout. It was not restored.'
+  'The unpublished draft in this browser does not match the current keyboard layout, source, or definitions. It was not restored.'
 
 const MISMATCHED_DRAFT_CONFIRM =
-  'An unpublished draft was saved in this browser, but it no longer matches this keyboard layout. Discard it?\n\nOK = Discard · Cancel = Keep stored'
+  'An unpublished draft was saved in this browser, but it no longer matches this keyboard layout, source, or definitions. Discard it?\n\nOK = Discard · Cancel = Keep stored'
 
 function isParsedKeymapShape(value: unknown): value is ParsedKeymap {
   if (!value || typeof value !== 'object') return false
@@ -106,7 +118,7 @@ export async function _flushPersist(this: EditorState, token: number) {
     const layer = this._storedLayerOperation()
     const dirty = this.isFirmwareDirty()
     const baseline = this.baselineKeymap && this.baselineLayout && this.githubMeta?.headSha
-      ? { headSha: this.githubMeta.headSha, keymap: cloneParsedKeymap(this.baselineKeymap), layout: cloneLayout(this.baselineLayout)! }
+      ? { source: this._baselineClipboardSource, headSha: this.githubMeta.headSha, keymap: cloneParsedKeymap(this.baselineKeymap), layout: cloneLayout(this.baselineLayout)! }
       : undefined
     const write = this._draftWrites.then(async () => {
       if (token !== this._persistGeneration) return
@@ -267,7 +279,7 @@ export async function restorePendingFirmwareDraft(this: EditorState): Promise<bo
       if ((identity.keymapPath && (!base?.headSha || base.headSha !== this.githubMeta?.headSha || !Array.isArray(base.layout) ||
           !draftMatchesLayout(base.layout, base.keymap))) ||
           !draftMatchesLayout(this.layout, stored.draftKeymap) ||
-          (stored.layerOperation && !validStoredLayerOperation.call(this, stored.layerOperation, stored.draftKeymap))) {
+          !matchesStoredSource.call(this, stored)) {
         this.saveNotice = { kind: 'warning', messages: [MISMATCHED_DRAFT_NOTICE] }
         return false
       }
@@ -326,17 +338,20 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
       this.loadDisplayConfig()
       // The fetched info.json still describes the restored board if the layout matches.
       if (JSON.stringify(this.baselineLayout) !== JSON.stringify(base.layout)) this.layoutKeyboard = undefined
+      this._baselineClipboardSource = base.source ?? null
+      this.layerOperationSnapshot = initialLayerSnapshot(base.keymap, this._baselineClipboardSource)
+      this.layoutDiscoveryInput = null
+      this.baselineKeymap = cloneParsedKeymap(base.keymap)
+      this.baselineLayout = cloneLayout(base.layout)
+      this.layout = cloneLayout(base.layout)
+      this.draftKeymap = cloneParsedKeymap(base.keymap)
+      if (this.githubMeta) this.githubMeta = { ...this.githubMeta, headSha: base.headSha }
     }
-    this.baselineKeymap = cloneParsedKeymap(base.keymap)
-    this.baselineLayout = cloneLayout(base.layout)
-    this.layout = cloneLayout(base.layout)
-    this.draftKeymap = cloneParsedKeymap(base.keymap)
-    if (this.githubMeta) this.githubMeta = { ...this.githubMeta, headSha: base.headSha }
   }
 
   try {
     if (!draftMatchesLayout(this.layout, stored.draftKeymap) ||
-      (stored.layerOperation && !validStoredLayerOperation.call(this, stored.layerOperation, stored.draftKeymap))) {
+      !matchesStoredSource.call(this, stored)) {
       await offerDiscardMismatchedDraft.call(
         this,
         identity,
@@ -400,21 +415,58 @@ export async function _maybeRestorePersistedDraft(this: EditorState, selectToken
 }
 
 function applyStoredFirmwareDraft(this: EditorState, stored: StoredDraft, baseline: ParsedKeymap) {
-  this.draftKeymap = adoptSensorBindings(adoptHoldTaps(cloneParsedKeymap(stored.draftKeymap), baseline), baseline)
-  if (stored.layerOperation) {
-    this.layerOperationSnapshot = cloneLayerSnapshot(stored.layerOperation.snapshot)
-    this._baselineLayerIds = [...stored.layerOperation.baselineIds]
-    this.layerView = { ...stored.layerOperation.view, shown: [...stored.layerOperation.view.shown] }
-    if (this.source === 'clipboard') this.clipboardOriginalSource = stored.layerOperation.snapshot.source
+  let draft = cloneParsedKeymap(stored.draftKeymap)
+  const state = stored.layerOperation
+  const snapshot = state && cloneLayerSnapshot(state.snapshot)
+  // Reparse an authored source in its own logical layer order. Ordinary
+  // drafts borrow the loaded baseline and keep only their unpublished edits.
+  const github = stored.githubBaseline
+  if (state && snapshot && this.source === 'demo' && state.baselineSource === null) {
+    // A source-free Demo snapshot can already contain authored layer and
+    // definition edits. Refresh those nodes without replacing its layer order.
+    draft = upgradeLegacyDefinitions(draft, baseline)
+    snapshot.sourceModel = cloneParsedKeymap(upgradeLegacyDefinitions(snapshot.sourceModel, baseline))
+  } else if (state && snapshot && state.baselineFingerprint !== layerBaselineFingerprint(baseline)) {
+    const previous = snapshot.sourceModel
+    const fresh = snapshot.identityAware && snapshot.source && snapshot.source !== state.baselineSource
+      ? parseKeymap(parseDtsKeymap(snapshot.source, previous)) : baseline
+    draft = migrateParsedDraft(draft, previous, fresh, snapshot.source ?? state.baselineSource)
+    snapshot.sourceModel = cloneParsedKeymap(fresh)
+  } else if (!state && github && stored.keymapPath) {
+    draft = migrateParsedDraft(draft, github.keymap, baseline, github.source ?? this._baselineClipboardSource)
+  } else if (!state) {
+    draft = upgradeLegacyDefinitions(draft, baseline)
+    if ((this.source === 'local' || this.source === 'clipboard') && this._baselineClipboardSource) {
+      draft = expandStoredAliases(draft, this._baselineClipboardSource, { baseline, unpaired: true })
+    }
+  }
+  if (!snapshot?.identityAware) {
+    draft.readOnlyHoldTapCodes = baseline.readOnlyHoldTapCodes
+    if (draft.macros === undefined && baseline.macros) {
+      draft.macros = baseline.macros
+      draft.macroSourceFingerprint = baseline.macroSourceFingerprint
+    }
+    if (draft.behaviorDefinitions === undefined && baseline.behaviorDefinitions) {
+      draft.behaviorDefinitions = baseline.behaviorDefinitions
+      draft.behaviorSourceFingerprint = baseline.behaviorSourceFingerprint
+    }
+  }
+  const adopted = adoptSensorBindings(adoptHoldTaps(cloneParsedKeymap(draft), baseline), baseline)
+  this.draftKeymap = restoreProtectedTimings(adopted, baseline)
+  if (state && snapshot) {
+    this.layerOperationSnapshot = snapshot
+    this._baselineLayerIds = [...state.baselineIds]
+    this.layerView = { ...state.view, shown: [...state.view.shown] }
+    if (this.source === 'clipboard') this.clipboardOriginalSource = state.snapshot.source
   }
   this.clearHistory()
   this.hasPendingFirmwareRecovery = false
+  const messages = timingResetNotice(protectedTimingResets(stored.draftKeymap, baseline))
   if (this.source === 'github' && this.hasStaleGithubBaseline) {
-    this.saveNotice = {
-      kind: 'warning',
-      recovery: 'stale-github-base',
-      messages: ['Restored draft is based on an older GitHub commit. Committing directly may conflict with newer changes on GitHub.']
-    }
+    messages.push('Restored draft is based on an older GitHub commit. Committing directly may conflict with newer changes on GitHub.')
+    this.saveNotice = { kind: 'warning', recovery: 'stale-github-base', messages }
+  } else if (messages.length) {
+    this.saveNotice = { kind: 'warning', messages: [...(this.saveNotice?.messages ?? []), ...messages] }
   }
 }
 
@@ -460,7 +512,13 @@ export function _draftIdentityMatches(this: EditorState, identityKey: string): b
 }
 
 export function _storedLayerOperation(this: EditorState): StoredLayerOperationState | undefined {
-  if (!this.baselineKeymap || !this.layerOperationSnapshot || (!this.layerOperationSnapshot.identityAware && this.source !== 'filesystem')) return undefined
+  if (!this.baselineKeymap || !this.layerOperationSnapshot) return undefined
+  // A first definition has no fingerprint on the baseline. Compare the
+  // original model and source on recovery, never the authored fingerprint.
+  const sourceBound = [this.baselineKeymap, this.draftKeymap].some(model =>
+    model?.macros !== undefined || model?.behaviorDefinitions !== undefined ||
+    model?.macroSourceFingerprint !== undefined || model?.behaviorSourceFingerprint !== undefined)
+  if (!this.layerOperationSnapshot.identityAware && this.source !== 'filesystem' && !sourceBound) return undefined
   return {
     version: 1,
     baselineFingerprint: layerBaselineFingerprint(this.baselineKeymap),
@@ -471,17 +529,60 @@ export function _storedLayerOperation(this: EditorState): StoredLayerOperationSt
   }
 }
 
+function matchesStoredSource(this: EditorState, stored: StoredDraft): boolean {
+  const draft = stored.draftKeymap
+  if (stored.layerOperation) return validStoredLayerOperation.call(this, stored.layerOperation, draft)
+  const github = stored.githubBaseline
+  const baseline = this.baselineKeymap
+  if (!baseline) return false
+  if (github && stored.keymapPath) {
+    // Older selected-file rows retained the exact revision and model only.
+    if (this.source !== 'github' || stored.keymapPath !== this.githubMeta?.keymapPath ||
+        !github.headSha || github.headSha !== this.githubMeta.headSha ||
+        (github.source != null && github.source !== this._baselineClipboardSource)) return false
+    const source = github.source ?? this._baselineClipboardSource
+    const previous = source ? expandStoredAliases(github.keymap, source, { baseline }) : github.keymap
+    return sameStoredValue(authoredKeymapFields(encodeKeymap(previous)), authoredKeymapFields(encodeKeymap(baseline)))
+  }
+  // Old Demo editors also fingerprinted generated, authored definitions.
+  if (draft.macroSourceFingerprint !== undefined && draft.macroSourceFingerprint !== baseline.macroSourceFingerprint &&
+    !(this.source === 'demo' && draft.macros && draft.macroSourceFingerprint === macroDefinitionsFingerprint(draft.macros))) return false
+  const fingerprint = draft.behaviorSourceFingerprint
+  if (fingerprint === undefined || fingerprint === baseline.behaviorSourceFingerprint) return true
+  if (this.source === 'demo' && draft.behaviorDefinitions &&
+    fingerprint === behaviorDefinitionsFingerprint(draft.behaviorDefinitions)) return true
+  const previous = legacyBehaviorBaseline(draft, baseline)
+  return !!previous && fingerprint === behaviorDefinitionsFingerprint(previous)
+}
+
 function validStoredLayerOperation(this: EditorState, state: StoredLayerOperationState, draft: ParsedKeymap): boolean {
   const idsValid = (ids: unknown, count: number): ids is string[] =>
     Array.isArray(ids) && ids.length === count && ids.every(id => typeof id === 'string') && new Set(ids).size === count
   return state.version === 1 && this.baselineKeymap !== null &&
-    state.baselineFingerprint === layerBaselineFingerprint(this.baselineKeymap) &&
-    state.baselineSource === this._baselineClipboardSource &&
+    (state.baselineSource === this._baselineClipboardSource ||
+      (this.source === 'demo' && state.baselineSource === null)) &&
+    matchesLayerBaseline(state, this.baselineKeymap, this.source === 'demo') &&
     idsValid(state.baselineIds, this.baselineKeymap.layers.length) &&
-    state.snapshot?.identityAware === true && idsValid(state.snapshot.ids, draft.layers.length) &&
+    (state.snapshot?.identityAware === true ||
+      (state.snapshot?.identityAware === false && state.snapshot.source === state.baselineSource)) &&
+    idsValid(state.snapshot.ids, draft.layers.length) &&
     (state.snapshot.source === null || typeof state.snapshot.source === 'string') &&
     draftMatchesLayout(this.layout, state.snapshot.sourceModel) &&
     Array.isArray(state.view?.shown) && state.view.shown.every(index => Number.isInteger(index) && index >= 0) &&
     typeof state.view.layer0Raw === 'boolean'
 }
 
+function matchesLayerBaseline(state: StoredLayerOperationState, baseline: ParsedKeymap, demo: boolean): boolean {
+  if (state.baselineFingerprint === layerBaselineFingerprint(baseline)) return true
+  // The bundled Demo previously had no source snapshot. It must still
+  // match every authored field and cannot use file alias expansion.
+  if (!state.baselineSource?.trim() && !(demo && state.baselineSource === null)) return false
+  try {
+    const stored = JSON.parse(state.baselineFingerprint)
+    if (!isParsedKeymapShape(stored)) return false
+    const previous = state.baselineSource ? expandStoredAliases(stored, state.baselineSource, { baseline }) : stored
+    return sameStoredValue(authoredKeymapFields(previous), authoredKeymapFields(encodeKeymap(baseline)))
+  } catch {
+    return false
+  }
+}

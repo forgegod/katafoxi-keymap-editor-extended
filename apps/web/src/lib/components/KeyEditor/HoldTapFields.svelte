@@ -16,6 +16,7 @@
 
   interface Props {
     behaviourCode: string
+    readOnlyReason?: string
     timingFields: readonly HoldTapField[]
     timingList: ZmkHoldTap[] | undefined
     defaults?: TimingDefaults
@@ -26,6 +27,7 @@
   let {
     behaviourCode,
     timingFields,
+    readOnlyReason,
     timingList,
     defaults,
     autoshift,
@@ -74,7 +76,7 @@
   }
 
   function commitTiming() {
-    if (timingFields.length === 0) return
+    if (readOnlyReason || timingFields.length === 0) return
     const patch: {
       tappingTermMs?: number
       flavor?: string
@@ -121,6 +123,7 @@
               inputmode="numeric"
               data-hold-tap-term
               bind:value={termDraft}
+              disabled={!!readOnlyReason}
               onchange={commitTiming}
             />
             <span>ms</span>
@@ -132,6 +135,7 @@
             <select
               data-hold-tap-flavor
               bind:value={flavorDraft}
+              disabled={!!readOnlyReason}
               onchange={commitTiming}
             >
               {#if isStockHoldTap(behaviourCode)}
@@ -153,6 +157,7 @@
               inputmode="numeric"
               data-hold-tap-quick
               bind:value={quickDraft}
+              disabled={!!readOnlyReason}
               onchange={commitTiming}
             />
             <span>ms</span>
@@ -168,6 +173,7 @@
               inputmode="numeric"
               data-hold-tap-idle
               bind:value={idleDraft}
+              disabled={!!readOnlyReason}
               onchange={commitTiming}
             />
             <span>ms</span>
@@ -176,7 +182,9 @@
       </div>
     </div>
     <p class="key-editor-note" data-hold-tap-note>
-      {#if autoshift}
+      {#if readOnlyReason}
+        Timing is read-only for {behaviourCode}. {readOnlyReason}
+      {:else if autoshift}
         Hold sends the shifted key. Changes every key that uses {behaviourCode}.
       {:else}
         Changes every key that uses {behaviourCode}.

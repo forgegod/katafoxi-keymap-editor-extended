@@ -534,3 +534,23 @@ export function uniqueDtsNodeId(stem: string, used: Set<string>): string {
   used.add(id)
   return id
 }
+
+/** Locate the unique content root, skipping independent physical layout selections. */
+export function rootBlock(scan: DtsScan): { open: number; close: number } | null {
+  const roots = [...scan.masked.matchAll(/\/\s*\{/g)].map(match => {
+    const open = match.index! + match[0].length - 1
+    return { open, close: matchBrace(scan, open) }
+  })
+  if (roots.some(root => root.close < 0)) return null
+  const main = roots.filter(root => !chosenRoot.test(scan.masked.slice(root.open + 1, root.close)))
+  return main.length === 1 ? main[0] : null
+}
+
+// A separate root merges into the same devicetree without choosing an
+// arbitrary insertion point among independent roots.
+export function formatBehaviorRoot(source: string, nodes: string, eol: string): string {
+  const prefix = source.endsWith('\n') ? '' : eol
+  return prefix + ['/ {', '    behaviors {', nodes, '    };', '};', ''].join(eol)
+}
+
+export const chosenRoot = /^\s*chosen\s*\{\s*zmk,physical-layout\s*=\s*&[A-Za-z_]\w*\s*;\s*\}\s*;\s*$/

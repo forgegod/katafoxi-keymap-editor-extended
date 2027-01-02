@@ -219,3 +219,23 @@ export function hostLevelLabels(osTag?: 'macos') {
     ? ['tap', '⇧', '⌥', '⇧⌥'] as const
     : ['tap', '⇧', ALT_GR_COLUMN_LABEL, ALT_GR_SHIFT_COLUMN_LABEL] as const
 }
+
+/** ZMK v0.3.0, dt-bindings/zmk/modifiers.h */
+export const ZMK_MOD_FLAGS = Object.freeze({
+  MOD_LCTL: 1, MOD_LSFT: 2, MOD_LALT: 4, MOD_LGUI: 8,
+  MOD_RCTL: 16, MOD_RSFT: 32, MOD_RALT: 64, MOD_RGUI: 128
+})
+
+/** One byte, or a bitwise OR of pinned names. Never evaluate C expressions. */
+export function parseModifierMask(input: string): number | null {
+  const text = input.trim()
+  if (/^(0|[1-9]\d*)$/.test(text)) return Number(text) <= 255 ? Number(text) : null
+  const body = text.startsWith('(') && text.endsWith(')') ? text.slice(1, -1) : text
+  let mask = 0
+  for (const token of body.split('|')) {
+    const name = token.trim()
+    if (!Object.hasOwn(ZMK_MOD_FLAGS, name)) return null
+    mask |= ZMK_MOD_FLAGS[name as keyof typeof ZMK_MOD_FLAGS]
+  }
+  return mask
+}

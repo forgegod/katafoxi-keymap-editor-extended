@@ -7,7 +7,7 @@ import {
   assertLayerKeyCounts,
   encodeKeymap,
   loadKeyboardBundle,
-  parseDtsKeymap,
+  parseDtsKeymap, hydrateDtsDefinitions,
   parseKeymap,
   pickInfoLayout,
   validateKeymapJson,
@@ -48,17 +48,6 @@ export function parseClipboardInfo(text: string): {
   return pickInfoLayout(parsed, { fallbackKeyboard: 'clipboard' })
 }
 
-/** Validate pasted `.keymap` text for splice on Copy (does not parse layers). */
-function parseClipboardExportSource(text: string): string {
-  const trimmed = text.trim()
-  if (!trimmed) throw new Error('Export .keymap is empty')
-  if (trimmed.startsWith('{')) {
-    throw new Error('Export source must be ZMK .keymap text, not keymap.json')
-  }
-  parseDtsKeymap(trimmed, { keyboard: 'clipboard', keymap: 'clipboard', layout: 'LAYOUT' })
-  return trimmed
-}
-
 /**
  * Parse pasted keymap text: `.keymap` DTS, or `keymap.json`.
  * When the paste is JSON, pass `exportKeymapText` (a `.keymap` file) to preserve preamble on Copy.
@@ -88,15 +77,16 @@ export function parseClipboardKeymap(
     if (!keymap.keyboard) keymap.keyboard = meta.keyboard
     if (!keymap.layout) keymap.layout = meta.layoutName
     if (!keymap.keymap) keymap.keymap = 'clipboard'
-    const exportTrimmed = exportKeymapText?.trim() ?? ''
-    const originalSource = exportTrimmed
-      ? parseClipboardExportSource(exportTrimmed)
-      : null
-    const warnings: string[] = []
-    if (!originalSource) {
-      warnings.push('clipboard_json_no_export_source')
+    const originalSource = exportKeymapText?.trim()
+    if (originalSource && !originalSource.startsWith('{')) {
+      try {
+        const raw = parseDtsKeymap(originalSource)
+        return { keymap: hydrateDtsDefinitions(keymap, raw), originalSource, warnings: [] }
+      } catch {
+        // An unusable optional export cannot establish ownership for Copy.
+      }
     }
-    return { keymap, originalSource, warnings }
+    return { keymap, originalSource: null, warnings: ['clipboard_json_no_export_source'] }
   }
 
   const raw = parseDtsKeymap(trimmed, {

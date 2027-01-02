@@ -1,3 +1,4 @@
+import { holdTapTemplateCases, sourcePresetCases } from '../../../../../packages/keymap-core/src/testing/hold-tap-templates.js'
 import * as core from '@keymap-editor/keymap-core'
 import { parseKeymap, validateKeymapJson, HOST_KEYMAP_SNAPSHOT_PATH, type DisplayConfigPatch } from '@keymap-editor/keymap-core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -388,11 +389,13 @@ describe('fetchKeyboardFiles', () => {
     expect(requestUrls(request).some(url => url.endsWith(`/${KEYMAP_PATH}`))).toBe(true)
   })
 
-  it('does not download .keymap when keymap.json already lists holdTaps', async () => {
+  it('hydrates definitions even when keymap.json already lists holdTaps', async () => {
+    const source = DTS.replace('/ {', '/ { behaviors { sample: saved_name { compatible = "zmk,behavior-tap-dance"; #binding-cells = <0>; bindings = <&kp A>; }; };')
     const request = mockGithub(
       {
         'config/info.json': JSON.stringify(INFO),
         config: LISTING,
+        [KEYMAP_PATH]: source,
         'config/keymap.json': JSON.stringify({
           ...KEYMAP_JSON,
           holdTaps: [],
@@ -404,8 +407,10 @@ describe('fetchKeyboardFiles', () => {
 
     const result = await fetchKeyboardFiles('1', REPO, 'main')
 
-    expect(result.keymap).toEqual({ ...KEYMAP_JSON, holdTaps: [], sensorBindings: [] })
-    expect(requestUrls(request).some(url => url.endsWith(`/${KEYMAP_PATH}`))).toBe(false)
+    expect(result.layoutSource).toBe(source)
+    expect(result.keymap).toMatchObject({ ...KEYMAP_JSON, sensorBindings: [], behaviorDefinitions: [{code: '&sample'}], behaviorSourceFingerprint: expect.any(String) })
+    expect(result.keymap).not.toHaveProperty('macros')
+    expect(requestUrls(request).some(url => url.endsWith(`/${KEYMAP_PATH}`))).toBe(true)
   })
 
   it('lists config once and downloads .keymap only once when keymap.json is missing', async () => {
@@ -486,7 +491,7 @@ describe('fetchKeyboardFiles', () => {
     ).toHaveLength(1)
   })
 
-  it('falls back to .keymap when keymap.json is not primary and skips the template', async () => {
+  it('falls back to .keymap when JSON is not primary and checks template timing constraints', async () => {
     const request = mockGithub(
       {
         'config/info.json': JSON.stringify(INFO),
@@ -503,7 +508,7 @@ describe('fetchKeyboardFiles', () => {
     expect(
       requestUrls(request).filter(url => url.endsWith(`/${KEYMAP_PATH}`))
     ).toHaveLength(1)
-    expect(requestUrls(request).some(url => url.endsWith(`/${TEMPLATE_PATH}`))).toBe(false)
+    expect(requestUrls(request).some(url => url.endsWith(`/${TEMPLATE_PATH}`))).toBe(true)
   })
 
   it('rethrows a non-404 keymap.json error without downloading .keymap', async () => {
@@ -1131,6 +1136,138 @@ describe('commitChanges', () => {
     const request = mockGithub({ ...displayFiles, 'build.yaml': build })
     await expect(commitDisplay({ confPath: path, presetId })).rejects.toThrow(/display/i)
     expect(requestOptions(request).every(opts => requestMethod(opts) === 'GET')).toBe(true)
+  })
+
+  it('keeps JSON layers usable without exposing an unparseable source as a baseline', async () => {
+    mockGithub({ config: LISTING_NO_TEMPLATE, 'config/info.json': INFO,
+      'config/keymap.json': KEYMAP_JSON, [KEYMAP_PATH]: NO_KEYMAP_BLOCK, ...gitCommitEndpoints('main') })
+    const loaded = await fetchKeyboardFiles('1', REPO, 'main')
+    expect(loaded.layoutSource).toBeNull()
+    expect(loaded.keymap).toMatchObject(KEYMAP_JSON)
+  })
+
+  it.each(sourcePresetCases)('retains GitHub JSON names for $kind $code (template $useTemplate)', async row => {
+    const { json, source } = row.initial(1)
+    const files: Record<string, unknown> = {
+      config: row.template ? LISTING : LISTING_NO_TEMPLATE, 'config/info.json': INFO,
+      'config/keymap.json': json, [KEYMAP_PATH]: source, ...gitCommitEndpoints('main')
+    }
+    if (row.template) files[TEMPLATE_PATH] = row.template
+    const request = mockGithub(files)
+    for (const key of ['C', 'D', 'E']) {
+      request.mockClear()
+      const loaded = await fetchKeyboardFiles('1', REPO, 'main')
+      const draft = parseKeymap(loaded.keymap as { layers: string[][] })
+      expect(draft.layer_names).toEqual(row.names)
+      draft.layers[0][0] = core.parseKeyBinding(row.binding(key))
+      await commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, draft, null, null, loaded.headSha)
+      for (const blob of treeBlobs(request).tree!) files[blob.path] = blob.content
+      const saved = JSON.parse(String(files['config/keymap.json']))
+      expect(core.isPrimaryKeymapJson(saved)).toBe(true)
+      expect(saved.layer_names).toEqual(row.names)
+      expect(files[KEYMAP_PATH]).not.toContain('layer_layer_')
+    }
+    expect((await fetchKeyboardFiles('1', REPO, 'main')).keymap).toMatchObject({ layer_names: row.names })
+  })
+
+  it.each(holdTapTemplateCases)('keeps $name through three GitHub commits (JSON $withJson)', async row => {
+    const files: Record<string, unknown> = {
+      config: LISTING, 'config/info.json': INFO, [TEMPLATE_PATH]: row.template,
+      [KEYMAP_PATH]: row.original([row.initial]), ...gitCommitEndpoints('main')
+    }
+    if (row.withJson) files['config/keymap.json'] = {
+      layers: [[row.initial]], holdTaps: row.initial.startsWith('&hm') ? core.ensureHoldTapPreset([], '&hm') : row.legacy
+    }
+    const request = mockGithub(files)
+    for (const key of ['B', 'C', 'D']) {
+      request.mockClear()
+      if (!row.withJson) delete files['config/keymap.json']
+      const loaded = await fetchKeyboardFiles('1', REPO, 'main')
+      const draft = parseKeymap(loaded.keymap as { layers: string[][] })
+      if (row.name === 'stock becomes symbolic') expect(draft.readOnlyHoldTapCodes).toContain('&mt')
+      draft.layers[0][0] = core.parseKeyBinding(row.binding(key))
+      await commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, draft, null, null, loaded.headSha)
+      for (const blob of treeBlobs(request).tree!) files[blob.path] = blob.content
+      const saved = String(files[KEYMAP_PATH])
+      expect(saved).toContain(row.keep)
+      expect(saved).toContain(row.binding(key))
+      expect(saved.split('hm:')).toHaveLength(row.template.split('hm:').length)
+    }
+  })
+
+  const opaque = 'opaque: opaque { compatible = "zmk,behavior-hold-tap"; #binding-cells = <2>; bindings = <&kp>, <&kp>; tapping-term-ms = <TERM>; };'
+  const editable = opaque.replaceAll('opaque', 'dual').replace('<TERM>', '<200>')
+  const variants = [
+    { name: 'plain', preamble: '', behaviors: '' },
+    { name: 'conditional', preamble: '#ifdef OPTIONAL\n#include <optional.dtsi>\n#endif\n', behaviors: '' },
+    { name: 'stock', preamble: '#define TERM 220\n&mt { tapping-term-ms = <TERM>; flavor = "balanced"; };\n', behaviors: '' },
+    { name: 'named', preamble: '#define TERM 220\n', behaviors: 'behaviors { ' + opaque + ' ' + editable + ' };' }
+  ]
+  it.each(variants.flatMap(row => [false, true].map(withJson => ({ ...row, withJson }))))(
+    'retains hold-taps across GitHub template saves ($name, JSON $withJson)', async ({ preamble, behaviors, withJson }) => {
+      const template = preamble + '#include <dt-bindings/zmk/keys.h>\n' + KEYMAP_TEMPLATE.replace('/ {', '/ { ' + behaviors)
+      const files: Record<string, unknown> = {
+        config: LISTING, 'config/info.json': INFO, [TEMPLATE_PATH]: template,
+        [KEYMAP_PATH]: template.replace('{{rendered_layers}}', 'base { bindings = <&kp A>; };'), ...gitCommitEndpoints('main')
+      }
+      if (withJson) files['config/keymap.json'] = KEYMAP_JSON
+      const request = mockGithub(files)
+      for (const key of ['A', 'B', 'C']) {
+        if (!withJson) delete files['config/keymap.json']
+        request.mockClear()
+        const loaded = await fetchKeyboardFiles('1', REPO, 'main')
+        let draft = parseKeymap(loaded.keymap as { layers: string[][] })
+        if (key === 'A') {
+          draft.holdTaps = core.ensureHoldTapPreset(draft.holdTaps, '&hm')
+          if (behaviors) draft = core.withHoldTapEdits(draft, core.replaceHoldTapTiming(draft.holdTaps, '&dual', { tappingTermMs: 150 }))
+        } else {
+          expect(draft.holdTaps?.some(node => node.code === '&hm')).toBe(true)
+        }
+        draft.layers[0][0] = core.parseKeyBinding('&hm LSHFT ' + key)
+        expect((await commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, draft, null, null, loaded.headSha)).mode).toBe('template')
+        for (const blob of treeBlobs(request).tree!) files[blob.path] = blob.content
+        const saved = String(files[KEYMAP_PATH])
+        expect(saved).toContain(preamble)
+        if (behaviors) {
+          expect(saved).toContain(opaque)
+          expect(saved).toContain('tapping-term-ms = <150>;')
+          expect(saved).not.toContain('tapping-term-ms = <200>;')
+        }
+        expect(saved.split('hm:')).toHaveLength(2)
+        expect(saved).toContain('&hm LSHFT ' + key)
+        expect(files[TEMPLATE_PATH]).toBe(template)
+      }
+    })
+
+  it('accepts a GitHub template that adds a macro to an unchanged loaded graph', async () => {
+    const original = KEYMAP_TEMPLATE.replace('    keymap {', '    macros { first: first { compatible = "zmk,behavior-macro"; #binding-cells = <0>; bindings = <&kp A>; }; };\n    keymap {')
+    const template = original.replace('macros {', 'macros { second: second { compatible = "zmk,behavior-macro"; #binding-cells = <0>; bindings = <&kp B>; };')
+    const request = mockGithub({ config: LISTING, 'config/info.json': INFO, 'config/keymap.json': KEYMAP_JSON,
+      [TEMPLATE_PATH]: template, [KEYMAP_PATH]: original.replace('{{rendered_layers}}', 'base { bindings = <&kp A>; };'),
+      ...gitCommitEndpoints('main') })
+    const loaded = await fetchKeyboardFiles('1', REPO, 'main')
+    const draft = parseKeymap(loaded.keymap as { layers: string[][] })
+    expect(draft.macros).toHaveLength(1)
+    await commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, draft, null, null, loaded.headSha)
+    expect(treeBlobs(request).tree?.find(blob => blob.path === KEYMAP_PATH)?.content).toContain('second: second')
+  })
+
+  it('publishes JSON layers with an unchanged template-owned macro and refuses definition edits', async () => {
+    const template = KEYMAP_TEMPLATE.replace('    keymap {', '    macros { type_a: stable { compatible = "zmk,behavior-macro"; #binding-cells = <0>; bindings = <&kp A>; }; };\n    keymap {')
+    const request = mockGithub({ config: LISTING, 'config/info.json': INFO, 'config/keymap.json': KEYMAP_JSON,
+      [TEMPLATE_PATH]: template, [KEYMAP_PATH]: template.replace('{{rendered_layers}}', 'base { bindings = <&kp A>; };'),
+      ...gitCommitEndpoints('main') })
+    const loaded = await fetchKeyboardFiles('1', REPO, 'main')
+    const draft = parseKeymap(loaded.keymap as { layers: string[][] })
+    expect(draft.macros?.[0].code).toBe('&type_a')
+    const commit = () => commitChanges('1', REPO, 'main', ONE_KEY_LAYOUT, draft, null, null, loaded.headSha)
+    draft.layers[0][0] = core.parseKeyBinding('&kp B')
+    expect((await commit()).mode).toBe('template')
+    const content = treeBlobs(request).tree?.find(blob => blob.path === KEYMAP_PATH)?.content ?? ''
+    expect(content.split('type_a:')).toHaveLength(2)
+    expect(content).toContain('&kp B')
+    draft.macros = []
+    await expect(commit()).rejects.toThrow(/template/i)
   })
 
   it('uses .keymap.template when listed and commits the user keymap path plus keymap.json', async () => {

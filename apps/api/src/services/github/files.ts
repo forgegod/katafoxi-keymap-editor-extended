@@ -19,7 +19,7 @@ import {
   type RepositoryKeymapSelection,
   isPrimaryKeymapJson,
   matchingInfoJsonFilename,
-  parseDtsKeymap,
+  parseDtsKeymap, hydrateDtsDefinitions, withTemplateHoldTapProtection,
   parseHostKeymapSnapshot,
   planBoardPatch,
   planUnderglowPatch,
@@ -260,80 +260,45 @@ async function findCodeKeymapTemplate(
   }
 }
 
-async function fetchKeymapFromDts(
-  installationToken: string,
-  repository: string,
-  originalCodeKeymap: ConfigDirEntry,
-  ref?: string
-) {
-  const { data: source } = await fetchFile(
-    installationToken,
-    repository,
-    originalCodeKeymap.path,
-    { raw: true, ref }
-  )
-  const text = typeof source === 'string' ? source : String(source)
-  const keymapName = originalCodeKeymap.name.replace(/\.keymap$/i, '')
-  return parseDtsKeymap(text, {
-    keyboard: 'unknown',
-    keymap: keymapName,
-    layout: 'LAYOUT'
-  })
-}
-
 async function fetchKeymap(
   installationToken: string,
   repository: string,
   originalCodeKeymap: ConfigDirEntry,
   ref?: string,
   jsonPath = 'config/keymap.json',
-  cachedPrimary?: unknown
+  cachedPrimary?: unknown,
+  template?: string
 ) {
+  let primary: Record<string, unknown> | undefined
   try {
     const data = cachedPrimary === undefined ? (await fetchFile(installationToken, repository, jsonPath, {
-      raw: true,
-      ref
+      raw: true, ref
     })).data : cachedPrimary
     try {
       const parsed = parseJsonBody(data)
-      if (isPrimaryKeymapJson(parsed)) {
-        const record =
-          parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
-        // Older keymap.json files omit holdTaps and sensorBindings. Read them
-        // from the .keymap once; a later save records the arrays and skips this.
-        const needsHoldTaps =
-          record != null && !Object.prototype.hasOwnProperty.call(record, 'holdTaps')
-        const needsSensors =
-          record != null && !Object.prototype.hasOwnProperty.call(record, 'sensorBindings')
-        if (needsHoldTaps || needsSensors) {
-          try {
-            const fromDts = await fetchKeymapFromDts(
-              installationToken,
-              repository,
-              originalCodeKeymap,
-              ref
-            )
-            return {
-              ...record,
-              ...(needsHoldTaps ? { holdTaps: fromDts.holdTaps ?? [] } : {}),
-              ...(needsSensors ? { sensorBindings: fromDts.sensorBindings ?? [] } : {})
-            }
-          } catch {
-            // JSON layers still load when the .keymap cannot be read.
-          }
-        }
-        return parsed
-      }
-    } catch {
-      /* unparsable or invalid — fall through to .keymap */
-    }
-  } catch (err) {
-    if (!(err instanceof MissingRepoFile)) {
-      throw err
-    }
+      if (isPrimaryKeymapJson(parsed)) primary = parsed as Record<string, unknown>
+    } catch { /* Invalid JSON falls through to the selected source. */ }
+  } catch (error) {
+    if (!(error instanceof MissingRepoFile)) throw error
   }
-
-  return fetchKeymapFromDts(installationToken, repository, originalCodeKeymap, ref)
+  try {
+    const { data } = await fetchFile(installationToken, repository, originalCodeKeymap.path, { raw: true, ref })
+    const source = String(data)
+    const raw = withTemplateHoldTapProtection(parseDtsKeymap(source, {
+      keyboard: 'unknown', keymap: originalCodeKeymap.name.replace(/\.keymap$/i, ''), layout: 'LAYOUT'
+    }), template)
+    if (!primary) return { keymap: raw, layoutSource: source }
+    const keymap = hydrateDtsDefinitions(primary, raw, template)
+    return { keymap: {
+      ...keymap,
+      holdTaps: keymap.holdTaps ?? [],
+      sensorBindings: primary.sensorBindings ?? raw.sensorBindings ?? []
+    }, layoutSource: source }
+  } catch (error) {
+    if (!primary) throw error
+    // A JSON-first load remains usable when its source is unavailable.
+    return { keymap: primary, layoutSource: null }
+  }
 }
 
 async function fetchHostKeymapSnapshot(
@@ -521,19 +486,16 @@ export async function fetchKeyboardFiles(
   }
   const host = await ownedHostSnapshot(installationToken, repository, ref, inventory, paths.snapshot, mode)
   validateGeometryPaths(inventory, originalCodeKeymap, mode)
-  const [info, keymap] = await Promise.all([
+  const [info, { keymap, layoutSource }] = await Promise.all([
     fetchInfoJson(installationToken, repository, originalCodeKeymap, ref, mode),
-    fetchKeymap(installationToken, repository, originalCodeKeymap, ref, useLegacy ? 'config/keymap.json' : paths.firmwareJson, useLegacy ? undefined : json)
+    findCodeKeymapTemplate(listing, installationToken, repository, ref, originalCodeKeymap.path, mode, inventory)
+      .catch(error => {
+        if (!(error instanceof MissingRepoFile)) throw error
+        return undefined
+      })
+      .then(template => fetchKeymap(installationToken, repository, originalCodeKeymap, ref,
+        useLegacy ? 'config/keymap.json' : paths.firmwareJson, useLegacy ? undefined : json, template))
   ])
-  // Discovery must inspect the exact selected source, never a generated stand-in.
-  // Failure disables this optional preview, not an otherwise usable JSON load.
-  let layoutSource: string | null = null
-  if (info === null) {
-    try {
-      const raw = await fetchFile(installationToken, repository, originalCodeKeymap.path, { raw: true, ref })
-      if (typeof raw.data === 'string') layoutSource = raw.data
-    } catch { /* The browser reports source-unavailable; no discovery on missing proof. */ }
-  }
   const { displayConfig, readBoardDefconfigs } = await readDisplayConfig(
     installationToken, repository, ref, inventory, originalCodeKeymap.path, info
   )
@@ -612,6 +574,7 @@ export async function commitChanges(
   const mode = await ownershipMode(installationToken, repository, ref, inventory, selection.expectedMode)
   const paths = repositoryKeymapPaths(originalCodeKeymap.path, mode)
   requireRegularPath(inventory, paths.firmwareJson)
+  let validateSelectedDts = false
   if (mode !== 'legacy' && inventory.entries.has('config/keymap.json') && !await readFirmwareJson(installationToken, repository, paths.firmwareJson, ref)) {
     const choice = selection.jsonChoice
     if (!choice || choice.repository !== repository || choice.branch !== branch || choice.keymapPath !== originalCodeKeymap.path || choice.headSha !== ref || !['dts', 'legacy'].includes(choice.input)) {
@@ -621,7 +584,7 @@ export async function commitChanges(
       requireRegularPath(inventory, 'config/keymap.json')
       if (!await readFirmwareJson(installationToken, repository, 'config/keymap.json', ref)) throw new RepositorySelectionError('Legacy firmware JSON is invalid')
     } else {
-      await fetchKeymapFromDts(installationToken, repository, originalCodeKeymap, ref)
+      validateSelectedDts = true
     }
   }
   const remoteHost = await ownedHostSnapshot(installationToken, repository, ref, inventory, paths.snapshot, mode)
@@ -641,6 +604,7 @@ export async function commitChanges(
   const originalSource =
     typeof originalSourceRaw === 'string' ? originalSourceRaw : String(originalSourceRaw)
 
+  if (validateSelectedDts) parseDtsKeymap(originalSource)
   const built = buildKeymapCode(layout, keymap, { template, originalSource })
   const sha = head.sha
   const treeSha = head.treeSha

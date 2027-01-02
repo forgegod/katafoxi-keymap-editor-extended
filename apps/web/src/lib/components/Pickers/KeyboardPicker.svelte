@@ -218,6 +218,7 @@
       const demo = 'demo' in event ? event.demo : undefined
       return {
         source: 'demo',
+        originalSource: event.originalSource,
         info: event.info,
         layout,
         keymap,
@@ -284,7 +285,7 @@
       }
     }
 
-    return { source: 'local', layout, layoutKeyboard: localLayoutKeyboard(event.info), keymap, warnings, info: event.info }
+    return { source: 'local', originalSource: event.originalSource, layout, layoutKeyboard: localLayoutKeyboard(event.info), keymap, warnings, info: event.info }
   }
 
   async function handleKeyboardSelected(event: KeymapPickerPayload): Promise<boolean> {
@@ -327,10 +328,11 @@
 
     let cancelled = false
     void (async () => {
-      const [layout, keymap] = await Promise.all([loadLayout(), loadKeymap()])
+      const [layout, { originalSource, ...keymap }] = await Promise.all([loadLayout(), loadKeymap()])
       if (cancelled) return
       handleKeyboardSelected({
         ...(Array.isArray(layout) ? { layout } : layout),
+        originalSource,
         keymap: keymap as ParsedKeymap
       })
     })()

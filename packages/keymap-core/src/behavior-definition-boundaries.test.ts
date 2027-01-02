@@ -171,7 +171,7 @@ describe('CHG-006 domain boundaries', () => {
     const source = '&mt { tapping-term-ms = <180>; };\n&lt { tapping-term-ms = <190>; };\n' + recipe
     const draft = model(source)
     expect(draft.behaviorDefinitions!.map(item => item.code)).toEqual(['&first'])
-    expect(draft.behaviorDefinitions![0]!.editable).toBe(false)
+    expect(draft.behaviorDefinitions![0]!.editable).toBe(true)
     expect(save(source).code).toBe(source)
     draft.holdTaps = core.replaceHoldTapTiming(draft.holdTaps, '&mt', { tappingTermMs: 0 })
     draft.holdTaps = core.replaceHoldTapTiming(draft.holdTaps, '&lt', { tappingTermMs: 201 })
@@ -179,7 +179,7 @@ describe('CHG-006 domain boundaries', () => {
     expect(written.code).toBe(source.replace('<180>', '<0>').replace('<190>', '<201>'))
     reloadPair(written)
     draft.behaviorDefinitions![0]!.properties['tapping-term-ms'] = 10
-    expect(() => save(source, draft)).toThrow(/coverage/i)
+    expect(save(source, draft).code).toContain('tapping-term-ms = <10>')
   })
 
   it('saves independent macro and behavior edits together and reconciles both metadata baselines', () => {
@@ -253,7 +253,7 @@ describe('CHG-006 domain boundaries', () => {
   })
 
   it.each([
-    '#include <unknown.dtsi>\n', '#include "local.dtsi"\n', '#define TERM 10\n', '#undef TERM\n',
+    '#include <unknown.dtsi>\n', '#include "local.dtsi"\n', '#define TERM (10+1)\n', '#undef TERM\n',
     '#if ENABLED\n#endif\n', '&external { value = <1>; };\n', '/ { other {}; };\n', 'unaccounted\n'
   ])('refuses edits with incomplete closed-source coverage: %s', (prefix) => {
     const source = prefix + document(dance('first'))

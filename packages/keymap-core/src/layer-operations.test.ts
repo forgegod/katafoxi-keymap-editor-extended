@@ -36,9 +36,9 @@ describe('immutable layer operations', () => {
       expect(core.parseDtsBehaviorDefinitions(saved.generatedDefinitionSource!).definitions).toEqual(result.keymap.behaviorDefinitions)
       expect(core.buildKeymapCode(layout, core.parseKeymap(JSON.parse(saved.json)), options).code).toBe(saved.code)
       expect(draft).toEqual(before)
-      // Exporting the owned recipe does not grant imported RGB source ownership.
+      // The canonical recipe remains verifiable after export.
       const imported = core.parseKeymap(core.parseDtsKeymap(saved.code))
-      expect(core.operateLayers({ keymap: imported, layout, operation: { kind: 'duplicate', index: 1 }, provenance: { kind: 'source', originalSource: saved.code, baseline: imported } }).ok).toBe(false)
+      expect(core.operateLayers({ keymap: imported, layout, operation: { kind: 'duplicate', index: 1 }, provenance: { kind: 'source', originalSource: saved.code, baseline: imported } }).ok).toBe(true)
     }
   )
 
@@ -246,7 +246,7 @@ describe('immutable layer operations', () => {
     if (absent.ok) expect(absent.keymap.sensorBindings).toBeUndefined()
   })
 
-  it.each(['#include "custom.dtsi"\n', '#include <custom.dtsi>\n', '#define LOWER 1\n', '#if OPTION\n', '&mo { bindings = <&kp>; };\n'])('rejects unproven preamble %s', prefix => {
+  it.each(['#include "custom.dtsi"\n', '#include <custom.dtsi>\n', '#define LOWER (1+1)\n', '#if OPTION\n', '&mo { bindings = <&kp>; };\n'])('rejects unproven preamble %s', prefix => {
     const source = prefix + sourceFixture()
     const keymap = core.parseKeymap(core.parseDtsKeymap(source))
     expect(core.operateLayers({ keymap, layout, operation: { kind: 'duplicate', index: 1 }, provenance: { kind: 'source', originalSource: source, baseline: keymap } }).ok).toBe(false)

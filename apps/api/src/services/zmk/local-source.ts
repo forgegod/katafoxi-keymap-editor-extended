@@ -6,7 +6,7 @@ import {
   isPrimaryKeymapJson,
   isUserKeymapFilename,
   matchingInfoJsonFilename,
-  parseDtsKeymap,
+  parseDtsKeymap, hydrateDtsDefinitions, withTemplateHoldTapProtection,
   parseKeymap,
   pickInfoLayout,
   validateLayoutInfoJson,
@@ -93,7 +93,14 @@ function findKeymapTemplateFile(): string | null {
   )
 }
 
-function loadKeymapFromDts(): ParsedKeymap | null {
+type LocalKeymap = ParsedKeymap & { originalSource?: string }
+
+function readTemplate(): string | undefined {
+  const file = findKeymapTemplateFile()
+  return file ? fs.readFileSync(path.join(config.ZMK_CONFIG_PATH, 'config', file), 'utf8') : undefined
+}
+
+function loadKeymapFromDts(template?: string): LocalKeymap | null {
   const keymapFile = findKeymapFile()
   if (!keymapFile) return null
   const source = fs.readFileSync(
@@ -112,32 +119,33 @@ function loadKeymapFromDts(): ParsedKeymap | null {
     keymap: keymapFile.replace(/\.keymap$/i, ''),
     layout: 'LAYOUT'
   })
-  return parseKeymap(raw)
+  return { ...parseKeymap(withTemplateHoldTapProtection(raw, template)), originalSource: source }
 }
 
-export function loadKeymap(): ParsedKeymap {
+export function loadKeymap(): LocalKeymap {
+  const template = readTemplate()
   const keymapPath = path.join(config.ZMK_CONFIG_PATH, 'config', 'keymap.json')
   if (fs.existsSync(keymapPath)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(keymapPath, 'utf8'))
       if (isPrimaryKeymapJson(parsed)) {
         const keymap = parseKeymap(parsed)
-        if (keymap.holdTaps === undefined || keymap.sensorBindings === undefined) {
-          const fromDts = loadKeymapFromDts()
-          if (keymap.holdTaps === undefined) {
-            keymap.holdTaps = fromDts?.holdTaps ?? []
+        try {
+          const fromDts = loadKeymapFromDts(template)
+          if (fromDts) {
+            const hydrated = hydrateDtsDefinitions(keymap, fromDts, template)
+            hydrated.holdTaps ??= []
+            hydrated.sensorBindings ??= fromDts.sensorBindings ?? []
+            return { ...hydrated, originalSource: fromDts.originalSource }
           }
-          if (keymap.sensorBindings === undefined) {
-            keymap.sensorBindings = fromDts?.sensorBindings ?? []
-          }
-        }
+        } catch { /* A missing or unreadable companion cannot supply source proof. */ }
         return keymap
       }
     } catch {
       /* fall through to .keymap */
     }
   }
-  const fromDts = loadKeymapFromDts()
+  const fromDts = loadKeymapFromDts(template)
   if (fromDts) return fromDts
   return parseKeymap(EMPTY_KEYMAP)
 }
@@ -145,6 +153,11 @@ export function loadKeymap(): ParsedKeymap {
 export function saveLocalKeymap(
   keymap: ParsedKeymap
 ): Pick<BuildKeymapCodeResult, 'mode' | 'warnings'> {
+  // The raw baseline is transport metadata and must never enter keymap.json.
+  if ('originalSource' in keymap) {
+    const { originalSource: _source, ...model } = keymap
+    keymap = model
+  }
   const keymapDir = path.join(config.ZMK_CONFIG_PATH, 'config')
   const keymapFile = findKeymapFile()
   if (!keymapFile) {
@@ -157,13 +170,7 @@ export function saveLocalKeymap(
     ? fs.readFileSync(keymapPath, 'utf8')
     : undefined
 
-  const templateFile = findKeymapTemplateFile()
-  const template =
-    templateFile != null
-      ? fs.readFileSync(path.join(keymapDir, templateFile), 'utf8')
-      : undefined
-
-  const built = buildKeymapCode(layout, keymap, { template, originalSource })
+  const built = buildKeymapCode(layout, keymap, { template: readTemplate(), originalSource })
 
   if (!fs.existsSync(keymapDir)) fs.mkdirSync(keymapDir, { recursive: true })
   fs.writeFileSync(path.join(keymapDir, 'keymap.json'), built.json)

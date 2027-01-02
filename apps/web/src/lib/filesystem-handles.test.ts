@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { parseKeymap } from '@keymap-editor/keymap-core'
+import { editor } from './editor.svelte'
+import fixtures from './testing/drafts-976cd66e.json'
+import { initialLayerSnapshot } from './editor/layer-operation-state'
+import { parseDtsKeymap, parseKeyBinding, parseKeymap, type ParsedKeymap } from '@keymap-editor/keymap-core'
 import { buildDraftIdentity, loadStoredDraft, saveStoredDraft } from './draft-storage'
 import {
   FilesystemHandles,
@@ -169,6 +172,87 @@ describe('opt-in remembering', () => {
     })
     expect(HandleDouble.permissionCalls).toBe(0)
     expect(HandleDouble.fileReads).toBe(0)
+  })
+
+  it.each([
+    'volume', 'guarded', 'nav', 'shadow', 'spacedParens', 'spacedShadow', 'spacedValue', 'prefixed', 'continued',
+    'chosenCombo', 'chosenPreset', 'include', 'keys', 'preset', 'stock'
+  ] as const)(
+    'restores the original 976cd66e %s row through a remembered handle', async name => {
+      const row = fixtures[name]
+      const old = row.model as ParsedKeymap
+      const { source } = row
+      const layout = [{ x: 0, y: 0 }, { x: 1, y: 0 }]
+      const baseline = { route: { kind: 'file' as const }, source, bytes: Array.from(new TextEncoder().encode(source)),
+        layout, keymap: old }
+      const handles = new FilesystemHandles({ dbName, reviveHandle })
+      const documentId = createFilesystemDocumentId()
+      await handles.accept(documentId, { file: new HandleDouble('old', 'old.keymap') }, true)
+      const identity = buildDraftIdentity({ source: 'filesystem', filesystemDocumentId: documentId })!
+      const snapshot = initialLayerSnapshot(old, source)
+      const layer = { version: 1 as const, baselineFingerprint: row.baselineFingerprint, baselineSource: source,
+        baselineIds: snapshot.ids, snapshot, view: { shown: [0], layer0Raw: false } }
+      const sent = 'sent' in row ? structuredClone(row.sent) as ParsedKeymap : structuredClone(old)
+      sent.layers[0][1] = parseKeyBinding('&kp Z')
+      if ('holdTaps' in row) sent.holdTaps = row.holdTaps as ParsedKeymap['holdTaps']
+      const attempt = 'output' in row ? { version: 1 as const, stage: 'write-possible' as const,
+        id: 'legacy', documentId, session: 1, baseline, sent, layout, layer, code: row.output,
+        bytes: Array.from(new TextEncoder().encode(row.output)) } : undefined
+      await saveStoredDraft(identity, sent, layer, undefined, { expected: null, isCurrent: () => true }, {
+        version: 1, baseline, attempt, display: { version: 1, layerNames: old.layer_names, layerIds: snapshot.ids }
+      })
+      const reopened = new FilesystemHandles({ dbName, reviveHandle })
+      const match = await reopened.identify((await reopened.restore(documentId))!.file)
+      expect(match).toEqual({ documentId, reused: true })
+      const current = parseKeymap(parseDtsKeymap(source, old))
+      try {
+        await editor.selectKeyboard({ source: 'filesystem', filesystem: { documentId: match.documentId, baseline } })
+        expect(editor.baselineKeymap).toEqual(current)
+        expect(await editor.restoreFilesystemDraft()).toBe(true)
+        if ('sent' in row) {
+          expect(old).toEqual(current)
+          expect(editor.draftKeymap).toEqual(row.sent)
+        } else {
+          expect(editor.draftKeymap).toEqual({ ...current, layers: [[current.layers[0][0], parseKeyBinding('&kp Z')]] })
+        }
+        expect(editor.layerOperationSnapshot?.sourceModel).toEqual(current)
+        expect(editor.captureFilesystemSave().code).toContain('&kp Z')
+        if (attempt) {
+          expect((await loadStoredDraft(identity))?.filesystem?.attempt).toBeUndefined()
+          expect(editor.saveNotice?.messages.join(' ')).toMatch(/previous save/i)
+        }
+        if (name === 'include' || name === 'keys') expect(editor.saveNotice?.messages.join(' ')).toMatch(/read-only.*&dual/i)
+      } finally {
+        editor.resetForTests()
+      }
+    })
+
+  it('reopens a remembered pre-upgrade file and restores edits without losing its handle', async () => {
+    const handles = new FilesystemHandles({ dbName, reviveHandle })
+    const documentId = createFilesystemDocumentId()
+    const file = new HandleDouble('old', 'old.keymap')
+    await handles.accept(documentId, { file }, true)
+    const source = '#include "custom.dtsi"\n/ { keymap { compatible = "zmk,keymap"; base { bindings = <&hm LSHFT A>; }; }; };'
+    const old = parseKeymap(parseDtsKeymap(source))
+    delete old.readOnlyHoldTapCodes
+    const baseline = { route: { kind: 'file' as const }, source, bytes: Array.from(new TextEncoder().encode(source)),
+      layout: [{ x: 0, y: 0 }], keymap: old }
+    const identity = buildDraftIdentity({ source: 'filesystem', filesystemDocumentId: documentId })!
+    await saveStoredDraft(identity, { ...old, layers: [[parseKeyBinding('&hm LSHFT Z')]] }, undefined, undefined,
+      { expected: null, isCurrent: () => true }, { version: 1, baseline })
+    const reopened = new FilesystemHandles({ dbName, reviveHandle })
+    const restored = await reopened.restore(documentId)
+    const match = await reopened.identify(restored!.file)
+    expect(match).toEqual({ documentId, reused: true })
+    try {
+      await editor.selectKeyboard({ source: 'filesystem', filesystem: { documentId: match.documentId, baseline } })
+      expect(await editor.restoreFilesystemDraft()).toBe(true)
+      expect(editor.draftKeymap?.readOnlyHoldTapCodes).toEqual(['&hm'])
+      expect(editor.captureFilesystemSave().code).toContain('&hm LSHFT Z')
+      expect(await reopened.identify(file)).toEqual(match)
+    } finally {
+      editor.resetForTests()
+    }
   })
 
   it('warns and keeps the session usable when a handle cannot be cloned', async () => {

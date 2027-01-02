@@ -140,9 +140,9 @@ it('previews and edits Demo behaviors with the editor-owned RGB layer recipe', a
   expect(editor.draftKeymap?.behaviorDefinitions?.map(item => item.code)).toEqual(['&rgb_dance'])
   const built = buildKeymapCode(editor.layout!, editor.draftKeymap!, { allowSourceFreeMacros: true, allowSourceFreeBehaviors: true })
   const imported = parseKeymap(parseDtsKeymap(built.code))
-  expect(imported.behaviorDefinitions?.[0].editable).toBe(false)
+  expect(imported.behaviorDefinitions?.[0].editable).toBe(true)
   imported.behaviorDefinitions![0].bindings = ['&kp C']
-  expect(() => buildKeymapCode(editor.layout!, imported, { originalSource: built.code })).toThrow(/coverage|read-only/i)
+  expect(buildKeymapCode(editor.layout!, imported, { originalSource: built.code }).code).toContain('bindings = <&kp C>')
 })
 
 it.each(['use', 'delete'] as const)('can %s a Demo macro alongside named behaviors and the editor-owned RGB recipe', async action => {
@@ -408,7 +408,7 @@ it('keeps named hold-tap tuning paired with the legacy view', () => {
 })
 
 it('explains incomplete source coverage before creating and preserves stock override bytes', async () => {
-  const source = SOURCE + '\n&mt { tapping-term-ms = <180>; };'
+  const source = SOURCE + '\n&mt { tapping-term-ms = <TERM>; };'
   await load(source)
   click('Behaviors')
   expect(button('New behavior').disabled).toBe(true)

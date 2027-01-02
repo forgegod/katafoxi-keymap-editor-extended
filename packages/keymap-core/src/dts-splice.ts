@@ -6,7 +6,7 @@
 import {
   assertCanSpliceKeymap,
   findKeymapLayerNodes,
-  findZmkKeymapBlock
+  findZmkKeymapBlock, numericCells, parseDefines
 } from './dts-keymap.js'
 import { scanDts, tokenizeBindings, uniqueDtsNodeId } from './dts-scan.js'
 import { dominantEol, type LineEnding } from './eol.js'
@@ -58,12 +58,13 @@ function formatNewLayerNode(
 function bindingInteriorUnchanged(
   source: string,
   node: { bindingsInterior: { start: number; end: number } },
-  layer: string[]
+  layer: string[],
+  defines: Record<string, string>
 ): boolean {
   const tokens = tokenizeBindings(
     source.slice(node.bindingsInterior.start, node.bindingsInterior.end)
   )
-  return tokens.length === layer.length && tokens.every((token, i) => token === layer[i])
+  return tokens.length === layer.length && tokens.every((token, i) => token === layer[i] || numericCells(token, defines) === layer[i])
 }
 
 function inferLayerIndent(source: string, layerNodes: ReturnType<typeof findKeymapLayerNodes>): string {
@@ -94,6 +95,7 @@ export function spliceBindingsIntoDts(
   input: {
     layout: LayoutKey[]
     layers: string[][]
+    warnings?: string[]
   }
 ): string {
   const { layout, layers } = input
@@ -103,9 +105,15 @@ export function spliceBindingsIntoDts(
   const scan = scanDts(original)
   const block = assertCanSpliceKeymap(original, scan)
 
+  const defines = parseDefines(original)
   const existing = findKeymapLayerNodes(original, block, scan)
   const indent = inferLayerIndent(original, existing)
   const columnWidths = bindingColumnWidths(layout, layers, { columnSeparator: ' ' })
+
+  if (existing.some((node, i) => layers[i] && !bindingInteriorUnchanged(original, node, layers[i], defines) &&
+    /\/\*|\/\//.test(original.slice(node.bindingsInterior.start, node.bindingsInterior.end)))) {
+    input.warnings?.push('binding_comments_flattened')
+  }
 
   // Build from the end so earlier absolute indices stay valid
   let result = original
@@ -126,7 +134,7 @@ export function spliceBindingsIntoDts(
     const remaining = findKeymapLayerNodes(result, blockAfter)
     for (let i = remaining.length - 1; i >= 0; i--) {
       const node = remaining[i]
-      if (bindingInteriorUnchanged(result, node, layers[i])) continue
+      if (bindingInteriorUnchanged(result, node, layers[i], defines)) continue
       const interior = renderBindingsInterior(layout, layers[i], columnWidths, eol)
       result =
         result.slice(0, node.bindingsInterior.start) +
@@ -141,7 +149,7 @@ export function spliceBindingsIntoDts(
   // Same or more layers: replace existing interiors, then append new nodes
   for (let i = existing.length - 1; i >= 0; i--) {
     const node = existing[i]
-    if (bindingInteriorUnchanged(result, node, layers[i])) continue
+    if (bindingInteriorUnchanged(result, node, layers[i], defines)) continue
     const interior = renderBindingsInterior(layout, layers[i], columnWidths, eol)
     result =
       result.slice(0, node.bindingsInterior.start) +

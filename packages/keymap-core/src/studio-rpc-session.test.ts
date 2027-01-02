@@ -146,7 +146,7 @@ describe('mapStudioRpcSession', () => {
   })
 
   it.each([
-    [{ behaviorId: 0, param1: 0, param2: 0 }, 'unknown-behavior-id', '.behaviorId'],
+    [{ behaviorId: 0, param1: 0, param2: 0 }, 'orphaned-behavior-id', '.behaviorId'],
     [{ behaviorId: 37, param1: -1, param2: 0 }, 'invalid-response', '.param1'],
     [{ behaviorId: 37, param1: 0, param2: 0, param3: 1 }, 'unsupported-field', '.param3'],
     [{ macros: [] }, 'macro-definitions', '.macros'],

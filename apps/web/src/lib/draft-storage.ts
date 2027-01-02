@@ -63,7 +63,7 @@ export type StoredDraft = DraftIdentity & {
   draftKeymap: ParsedKeymap
   layerOperation?: StoredLayerOperationState
   updatedAt: number
-  githubBaseline?: { headSha: string; keymap: ParsedKeymap; layout: LayoutKey[] }
+  githubBaseline?: { source?: string | null; headSha: string; keymap: ParsedKeymap; layout: LayoutKey[] }
   filesystem?: FilesystemRecovery
 }
 

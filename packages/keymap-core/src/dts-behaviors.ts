@@ -8,9 +8,10 @@
 
 import {
   findNamedBlock,
-  hasPreprocessorConditional,
   maskDts,
   matchBrace,
+  rootBlock,
+  formatBehaviorRoot,
   scanDts,
   readUintAngleScalar,
   type DtsScan
@@ -176,6 +177,7 @@ function readTiming(
   else if (requirePriorIdleMs.kind === 'ok') timing.requirePriorIdleMs = requirePriorIdleMs.value
   const flavor = readFlavor(source, masked, from, to)
   if (flavor) timing.flavor = flavor
+  else if (/\bflavor\s*=/.test(masked.slice(from, to))) unparsed = true
   return { timing, unparsed }
 }
 
@@ -258,15 +260,10 @@ function applyTiming(target: ZmkHoldTap, timing: ZmkHoldTap): ZmkHoldTap {
 
 export interface DtsHoldTapsParse {
   holdTaps: ZmkHoldTap[]
-  /**
-   * True when a timing property was not a decimal integer (e.g. `#define` token)
-   * or a hold-tap node could not be fully read. Save must omit `holdTaps`.
-   */
+  /** A conditional or symbolic timing protects the entire code, including overlays. */
+  protectedCodes: ReadonlySet<string>
+  namedCodes: ReadonlySet<string>
   unparsed: boolean
-  /**
-   * True when `#if` / `#ifdef` / `#else` wrap or sit inside hold-tap nodes.
-   * Save must omit `holdTaps` (`preprocessor_conditional`).
-   */
   preprocessorConditional: boolean
 }
 
@@ -284,8 +281,7 @@ export function parseDtsHoldTapsDetailed(
   scan: DtsScan = scanDts(source)
 ): DtsHoldTapsParse {
   const { masked } = scan
-  const { spans, unparsed: scanUnparsed } = collectHoldTapSpans(source, scan)
-  let unparsed = scanUnparsed
+  const { spans, protectedCodes, unparsed, preprocessorConditional } = collectHoldTapSpans(source, scan)
   const byCode = new Map<string, ZmkHoldTap>()
   const order: string[] = []
   const defined = new Set<string>()
@@ -296,13 +292,7 @@ export function parseDtsHoldTapsDetailed(
     const body = masked.slice(span.open + 1, span.close)
     const bindings = readBindingRefs(body)
     const cells = readBindingCells(body)
-    const { timing, unparsed: timingUnparsed } = readTiming(
-      source,
-      masked,
-      span.open + 1,
-      span.close
-    )
-    if (timingUnparsed) unparsed = true
+    const { timing } = span
     if (!byCode.has(span.code)) order.push(span.code)
     byCode.set(
       span.code,
@@ -318,13 +308,7 @@ export function parseDtsHoldTapsDetailed(
 
   for (const span of spans) {
     if (span.kind !== 'override') continue
-    const { timing, unparsed: timingUnparsed } = readTiming(
-      source,
-      masked,
-      span.open + 1,
-      span.close
-    )
-    if (timingUnparsed) unparsed = true
+    const { timing } = span
     if (!hasTiming(timing)) continue
     const node = pack({
       code: span.code,
@@ -343,7 +327,9 @@ export function parseDtsHoldTapsDetailed(
   return {
     holdTaps: order.map(code => byCode.get(code)!),
     unparsed,
-    preprocessorConditional: holdTapRegionsHavePreprocessor(source, scan, spans)
+    preprocessorConditional,
+    namedCodes: defined,
+    protectedCodes
   }
 }
 
@@ -492,6 +478,7 @@ export function replaceHoldTapTiming(
 }
 
 type HoldTapSpan = {
+  timing: HoldTapTimingFields
   code: string
   kind: 'named' | 'override'
   open: number
@@ -512,10 +499,36 @@ function blockEndAt(source: string, close: number): number {
 function collectHoldTapSpans(
   source: string,
   scan: DtsScan
-): { spans: HoldTapSpan[]; unparsed: boolean } {
+) {
   const { masked } = scan
   const spans: HoldTapSpan[] = []
+  const protectedCodes = new Set<string>()
+  let preprocessorConditional = false
   let unparsed = false
+  // A completed conditional in the preamble has no bearing on later nodes.
+  const directives = [...masked.matchAll(/^[ \t]*#[ \t]*(if|ifdef|ifndef|endif|else|elif)\b/gm)]
+  function isConditional(open: number, close: number) {
+    let depth = 0
+    for (const directive of directives) {
+      if (directive.index > close) break
+      if (directive.index > open) return true
+      if (directive[1] === 'endif') depth--
+      else if (directive[1].startsWith('if')) depth++
+    }
+    return depth !== 0
+  }
+  function timingFor(code: string, open: number, close: number) {
+    const result = readTiming(source, masked, open + 1, close)
+    if (result.unparsed) {
+      unparsed = true
+      protectedCodes.add(code)
+    }
+    if (isConditional(open, close)) {
+      preprocessorConditional = true
+      protectedCodes.add(code)
+    }
+    return result.timing
+  }
   const namedRe = /compatible\s*=\s*"/g
   let match: RegExpExecArray | null
   while ((match = namedRe.exec(masked)) !== null) {
@@ -540,10 +553,10 @@ function collectHoldTapSpans(
       namedRe.lastIndex = close + 1
       continue
     }
-    const { unparsed: timingUnparsed } = readTiming(source, masked, open + 1, close)
-    if (timingUnparsed) unparsed = true
+    const code = '&' + (header.label ?? header.name)
     spans.push({
-      code: `&${header.label ?? header.name}`,
+      code,
+      timing: timingFor(code, open, close),
       kind: 'named',
       nodeName: header.name,
       open,
@@ -566,13 +579,14 @@ function collectHoldTapSpans(
       continue
     }
     const body = masked.slice(open + 1, close)
-    const { timing, unparsed: timingUnparsed } = readTiming(source, masked, open + 1, close)
-    if (timingUnparsed) unparsed = true
+    const code = '&' + match[1]
+    const timing = timingFor(code, open, close)
     if (/compatible\s*=/.test(body) || !hasTiming(timing)) {
       continue
     }
     spans.push({
-      code: `&${match[1]}`,
+      code,
+      timing,
       kind: 'override',
       open,
       close,
@@ -580,43 +594,7 @@ function collectHoldTapSpans(
       blockEnd: blockEndAt(source, close)
     })
   }
-  return { spans, unparsed }
-}
-
-function holdTapRegionsHavePreprocessor(
-  source: string,
-  scan: DtsScan,
-  spans: HoldTapSpan[]
-): boolean {
-  const { masked } = scan
-  const behaviors = findNamedBlock(source, scan, 'behaviors')
-  if (
-    behaviors &&
-    hasPreprocessorConditional(masked, { start: behaviors.bodyStart, end: behaviors.bodyEnd })
-  ) {
-    return true
-  }
-  const byCode = new Map<string, HoldTapSpan[]>()
-  for (const span of spans) {
-    if (hasPreprocessorConditional(masked, { start: span.open + 1, end: span.close })) {
-      return true
-    }
-    const prev = masked.lastIndexOf('}', span.blockStart - 1)
-    const from = prev >= 0 ? prev + 1 : 0
-    if (hasPreprocessorConditional(masked, { start: from, end: span.blockStart })) {
-      return true
-    }
-    const list = byCode.get(span.code) ?? []
-    list.push(span)
-    byCode.set(span.code, list)
-  }
-  for (const list of byCode.values()) {
-    if (list.length < 2) continue
-    const start = Math.min(...list.map(span => span.blockStart))
-    const end = Math.max(...list.map(span => span.blockEnd))
-    if (hasPreprocessorConditional(masked, { start, end })) return true
-  }
-  return false
+  return { spans, unparsed, protectedCodes, preprocessorConditional }
 }
 
 const ASSIGN_STATEMENT_RE = new Map<string, RegExp>()
@@ -741,6 +719,33 @@ function formatNamedHoldTap(node: ZmkHoldTap, indent: string, eol: LineEnding): 
   return lines.join(eol)
 }
 
+export function validHoldTapTiming(field: HoldTapField, value: unknown): boolean {
+  if (value === undefined) return true
+  return field === 'flavor'
+    ? HOLD_TAP_FLAVORS.some(item => item.id === value)
+    : typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffffffff
+}
+
+export const holdTapTimingFields = [
+  ['tappingTermMs', 'tapping-term-ms'], ['quickTapMs', 'quick-tap-ms'],
+  ['requirePriorIdleMs', 'require-prior-idle-ms'], ['flavor', 'flavor']
+] as const
+
+/** Recognize a single literal preset emitted by the timing writer. A
+ * conditional, overlay, duplicate label or custom property defeats this proof. */
+export function isGeneratedHoldTapPreset(source: string, code: string): boolean {
+  const preset = holdTapPresetFor(code)
+  if (!preset) return false
+  const scan = scanDts(source)
+  const { spans, protectedCodes } = collectHoldTapSpans(source, scan)
+  const matches = spans.filter(span => span.code === code)
+  if (protectedCodes.has(code) || matches.length !== 1 || matches[0].kind !== 'named') return false
+  const { timing, blockStart, blockEnd } = matches[0]
+  const expected = formatNamedHoldTap({ code, bindings: preset.bindings, ...timing },
+    indentOfLine(source, blockStart), dominantEol(source))
+  return source.slice(blockStart, blockEnd) === expected.trimStart()
+}
+
 function formatOverrideBlock(node: ZmkHoldTap, indent: string, eol: LineEnding): string {
   const inner = `${indent}    `
   const lines = [`${indent}${node.code} {`]
@@ -774,11 +779,12 @@ function insertAtLine(source: string, closeBrace: number, text: string, eol: Lin
  * Update hold-tap timing in place and insert nodes that are not in the file yet.
  * Other lines in a node stay. An absent field on the keymap skips this entirely.
  */
-export function spliceHoldTapsIntoDts(source: string, holdTaps: readonly ZmkHoldTap[]): string {
+export function spliceHoldTapsIntoDts(source: string, holdTaps: readonly ZmkHoldTap[], managed: ReadonlySet<string> = new Set()): string {
   const eol = dominantEol(source)
   const scan = scanDts(source)
   const { masked } = scan
-  const { spans } = collectHoldTapSpans(source, scan)
+  const { spans, protectedCodes } = collectHoldTapSpans(source, scan)
+  const skip = (code: string) => managed.has(code) || protectedCodes.has(code)
   const byCode = new Map(holdTaps.map(node => [node.code, node]))
   const edits: TextEdit[] = []
   const patchedNamed = new Set<string>()
@@ -786,6 +792,9 @@ export function spliceHoldTapsIntoDts(source: string, holdTaps: readonly ZmkHold
 
   for (const span of spans) {
     const node = byCode.get(span.code)
+    // An explicit low-level timing patch may replace a symbolic scalar.
+    // Absence from the projection can never authorize deleting that node.
+    if (managed.has(span.code) || (!node && protectedCodes.has(span.code))) continue
     if (!node || (span.kind === 'override' && !node.override) || (span.kind === 'named' && node.override)) {
       let start = span.blockStart
       let end = span.blockEnd
@@ -805,9 +814,9 @@ export function spliceHoldTapsIntoDts(source: string, holdTaps: readonly ZmkHold
     else patchedOverride.add(span.code)
   }
 
-  const missingNamed = holdTaps.filter(node => !node.override && !patchedNamed.has(node.code))
+  const missingNamed = holdTaps.filter(node => !node.override && !skip(node.code) && !patchedNamed.has(node.code))
   const missingOverrides = holdTaps.filter(
-    node => node.override && !patchedOverride.has(node.code) && hasTiming(node)
+    node => node.override && !skip(node.code) && !patchedOverride.has(node.code) && hasTiming(node)
   )
 
   if (missingNamed.length > 0) {
@@ -817,9 +826,9 @@ export function spliceHoldTapsIntoDts(source: string, holdTaps: readonly ZmkHold
       const text = missingNamed.map(node => formatNamedHoldTap(node, indent, eol)).join(eol)
       edits.push(insertAtLine(source, found.closeBrace, text, eol))
     } else {
-      const root = /\/\s*\{/.exec(masked)
+      const root = rootBlock(scan)
       if (root) {
-        const open = root.index + root[0].length - 1
+        const { open } = root
         const indent = contentIndent(source, open)
         const text = missingNamed
           .map(node => formatNamedHoldTap(node, `${indent}    `, eol))
@@ -829,6 +838,9 @@ export function spliceHoldTapsIntoDts(source: string, holdTaps: readonly ZmkHold
           end: open + 1,
           text: `${eol}${indent}behaviors {${eol}${text}${eol}${indent}};`
         })
+      } else {
+        const nodes = missingNamed.map(node => formatNamedHoldTap(node, '        ', eol)).join(eol)
+        edits.push({ start: source.length, end: source.length, text: formatBehaviorRoot(source, nodes, eol) })
       }
     }
   }

@@ -34,6 +34,24 @@ describe('parseClipboardKeymap', () => {
     expect(result.keymap.keyboard).toBe('lark')
   })
 
+  it('hydrates definitions from the export source while retaining the JSON layer', () => {
+    const source = [
+      '#include <behaviors.dtsi>',
+      '#include <dt-bindings/zmk/keys.h>',
+      '/ { macros { type_a: type_a { compatible = "zmk,behavior-macro"; #binding-cells = <0>; bindings = <&kp A>; }; };',
+      'behaviors { repeat: stable { compatible = "zmk,behavior-key-repeat"; #binding-cells = <0>; }; };',
+      'keymap { compatible = "zmk,keymap"; base { bindings = <&kp A>; }; }; };'
+    ].join('\n')
+    const json = JSON.stringify({ layers: [['&kp Z']], behaviorDefinitions: [], macros: [] })
+    const { keymap, originalSource } = parseClipboardKeymap(json, { keyboard: 'toy', layoutName: 'LAYOUT' }, source)
+    expect(originalSource).toBe(source)
+    expect(encodeKeyBinding(keymap.layers[0][0])).toBe('&kp Z')
+    expect(keymap.behaviorDefinitions?.[0].nodeName).toBe('stable')
+    expect(keymap.macros?.[0].code).toBe('&type_a')
+    expect(keymap.macroSourceFingerprint).toBeTruthy()
+    expect(keymap.behaviorSourceFingerprint).toBeTruthy()
+  })
+
   it('parses keymap.json that uses an external behavior', () => {
     const json = JSON.stringify({ layers: [['&vendor UC_DE_AE']] })
     const result = parseClipboardKeymap(json, {
@@ -64,6 +82,14 @@ describe('parseClipboardKeymap', () => {
     expect(result.originalSource).toBeNull()
     expect(result.warnings).toContain('clipboard_json_no_export_source')
     expect(result.keymap.layers[0]).toHaveLength(2)
+  })
+
+  it('keeps valid JSON when the optional export source is malformed', () => {
+    const json = JSON.stringify({ layers: [['&kp Z']] })
+    const result = parseClipboardKeymap(json, { keyboard: 'toy', layoutName: 'LAYOUT' }, '/ { broken {')
+    expect(result.originalSource).toBeNull()
+    expect(result.warnings).toContain('clipboard_json_no_export_source')
+    expect(result.keymap.layers[0][0].params[0].value).toBe('Z')
   })
 
   it('uses export .keymap when the load paste is keymap.json', () => {

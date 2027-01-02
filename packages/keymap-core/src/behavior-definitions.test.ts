@@ -121,7 +121,7 @@ describe('bounded behavior definitions', () => {
     expect(reload.behaviorDefinitions?.every(item => item.editable)).toBe(true)
     expect(reload.macros?.some(item => item.code === '&rgblayer')).not.toBe(true)
     expect(core.buildKeymapCode(layout, reload, options).code).toBe(built.code)
-    expect(core.parseDtsBehaviorDefinitions(built.code).referenceCoverageComplete).toBe(false)
+    expect(core.parseDtsBehaviorDefinitions(built.code).referenceCoverageComplete).toBe(true)
     const invalid = core.cloneParsedKeymap(draft)
     invalid.layers[0][0] = core.parseKeyBinding('&home_row UNKNOWN A')
     expect(() => core.buildKeymapCode(layout, invalid, options)).toThrow()
@@ -131,7 +131,10 @@ describe('bounded behavior definitions', () => {
     const draft = core.parseKeymap(core.parseDtsKeymap(definitionSource(holdBody)))
     draft.holdTaps!.push({ code: '&mt', override: true, tappingTermMs: 180 })
     const before = structuredClone(draft)
-    expect(() => core.buildKeymapCode([{ x: 0, y: 0 }], draft, { allowSourceFreeBehaviors: true })).toThrow(/override|coverage/i)
+    const result = core.buildKeymapCode([{ x: 0, y: 0 }], draft, { allowSourceFreeBehaviors: true })
+    expect(result.code).toContain('&mt {')
+    expect(result.code).toContain('tapping-term-ms = <180>')
+    expect(core.parseDtsKeymap(result.code).behaviorDefinitions).toEqual(draft.behaviorDefinitions)
     expect(draft).toEqual(before)
   })
 
@@ -258,11 +261,7 @@ describe('bounded behavior definitions', () => {
     ['tapping_term_ms = <1>;', /tapping_term_ms/],
     ['quick_tap_ms = <1>;', /quick_tap_ms/],
     ['global-quick-tap;', /global-quick-tap/],
-    ['hold-while-undecided;', /hold-while-undecided/],
-    ['hold-while-undecided-linger;', /hold-while-undecided-linger/],
-    ['retro-tap;', /retro-tap/],
-    ['hold-trigger-key-positions = <1 2>;', /hold-trigger-key-positions/],
-    ['hold-trigger-on-release;', /hold-trigger-on-release/],
+    ['hold-trigger-key-positions = <1 -2>;', /uint32/],
     ['tapping-term-ms = <0x10>;', /uint32/],
     ['tapping-term-ms = <-1>;', /uint32/],
     ['tapping-term-ms = <4294967296>;', /uint32/],
@@ -280,14 +279,14 @@ describe('bounded behavior definitions', () => {
   })
 
   it('distinguishes file coverage refusal from isolated opaque-node diagnostics', () => {
-    const original = core.parseDtsBehaviorDefinitions(opaque)
+    const original = core.parseDtsBehaviorDefinitions(opaque.replace('#define EXPR_TERM 280', '#define EXPR_TERM (280+1)'))
     expect(original.referenceCoverageComplete).toBe(false)
     expect(original.definitions.every(item => !item.editable && item.diagnostics.some(reason => /coverage/.test(reason)))).toBe(true)
     expect(core.spliceBehaviorDefinitionsIntoDts(opaque, original.definitions)).toBe(opaque)
     const clean = opaque.replace('#define EXPR_TERM 280', '')
     const isolated = core.parseDtsBehaviorDefinitions(clean)
     expect(isolated.referenceCoverageComplete).toBe(true)
-    for (const [index, reason] of [/uint32/, /binding-cells/, /release-after-ms/, /vendor,extra/, /uint32/, /sensor-binding-cells/].entries()) {
+    for (const [index, reason] of [/uint32/, /binding-cells/, /release-after-ms/, /vendor,extra/, /modifiers include/, /sensor-binding-cells/].entries()) {
       expect(isolated.definitions[index]).toMatchObject({ editable: false, diagnostics: expect.arrayContaining([expect.stringMatching(reason)]) })
     }
   })

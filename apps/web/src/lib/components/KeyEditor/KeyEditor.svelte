@@ -247,12 +247,17 @@
   const onToggleHold = $derived(session?.toggleHold ?? originalOnToggleHold)
   const onActivateSlot = $derived(session?.openEditor ?? originalOnActivateSlot)
 
+  function sourceDefinesPreset(code: string) {
+    return editor.draftKeymap?.readOnlyHoldTapCodes?.includes(code) ||
+      editor.draftKeymap?.behaviorDefinitions?.some(item => item.code === code)
+  }
+
   const timingBase = $derived.by(() => {
     if (!key) return holdTaps
     let list = [...(holdTaps ?? [])]
     for (const row of rows) {
       const code = String(row.session.slots[0]?.value)
-      if (row.session.bindingLabel !== row.baseline && holdTapPresetFor(code)) {
+      if (row.session.bindingLabel !== row.baseline && holdTapPresetFor(code) && !sourceDefinesPreset(code)) {
         list = ensureHoldTapPreset(list, code)
       }
     }
@@ -425,6 +430,15 @@
     (holdTaps ?? []).some(node => node.code === behaviourCode && !node.override) ||
       activeBehaviour?.holdTap === true
   )
+  const timingReadOnlyReason = $derived.by(() => {
+    const definition = editor.draftKeymap?.behaviorDefinitions?.find(item =>
+      item.code === behaviourCode && item.compatible === 'zmk,behavior-hold-tap' && !item.editable)
+    if (definition) return definition.diagnostics.join(' ') || 'Review this definition in the source file.'
+    if (editor.draftKeymap?.readOnlyHoldTapCodes?.includes(behaviourCode)) {
+      return 'The hold-tap definition may be symbolic, conditional, external, or missing. Check the source file or template to edit its timing.'
+    }
+    return undefined
+  })
   const timingFields = $derived(
     preset
       ? preset.fields
@@ -439,9 +453,8 @@
 
   /** A preset the keymap does not have yet stays local until Apply. */
   function stagePreset(code: string) {
-    const list = ensureHoldTapPreset(holdTaps, code)
-    const already = (holdTaps ?? []).some(node => node.code === code)
-    stagedHoldTaps = already ? null : list
+    const already = sourceDefinesPreset(code) || holdTaps?.some(node => node.code === code)
+    stagedHoldTaps = already ? null : ensureHoldTapPreset(holdTaps, code)
   }
 
   function presetTitle(item: HoldTapPreset): string {
@@ -1184,6 +1197,7 @@
         <HoldTapFields
           {behaviourCode}
           {timingFields}
+          readOnlyReason={timingReadOnlyReason}
           {timingList}
           defaults={activeBehaviour}
           {autoshift}

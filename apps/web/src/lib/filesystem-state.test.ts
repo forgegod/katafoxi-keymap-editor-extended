@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { parseKeymap } from '@keymap-editor/keymap-core'
+import gloveSource from '../../../../packages/keymap-core/fixtures/demo/glove80/glove80.keymap?raw'
+import { initialLayerSnapshot, layerBaselineFingerprint } from './editor/layer-operation-state'
+import { behaviorDefinitionsFingerprint, cloneParsedKeymap, parseDtsKeymap, parseKeyBinding, parseKeymap } from '@keymap-editor/keymap-core'
 import { editor } from './editor.svelte'
 import { needsUnpublishedLeaveWarning } from './editor/leave-warning'
 import { buildDraftIdentity, deleteStoredDraft, draftIdentityKey, loadStoredDraft, saveStoredDraft } from './draft-storage'
@@ -189,6 +191,98 @@ describe('filesystem document identity and recovery', () => {
       expect(await loadStoredDraft(identity)).toEqual(stored)
     }
   })
+  const headers = '#include <behaviors.dtsi>\n#include <dt-bindings/zmk/keys.h>\n#include <dt-bindings/zmk/modifiers.h>\n'
+  const legacySource = (node: string, key = '&kp A', prefix = '') => headers + prefix +
+    '/ { behaviors { ' + node + ' }; keymap { compatible = "zmk,keymap"; base { bindings = <' + key + '>; }; }; };'
+  const dual = 'dual: dual { compatible = "zmk,behavior-hold-tap"; #binding-cells = <2>; bindings = <&kp>, <&kp>; tapping-term-ms = <200>; hold-trigger-key-positions = <0>; };'
+  const dance = 'dance: dance { compatible = "zmk,behavior-tap-dance"; #binding-cells = <0>; bindings = <&kp A>; };'
+  const oldFiles = [
+    { name: 'position list', source: legacySource(dual) },
+    { name: 'mask', source: legacySource('morph: morph { compatible = "zmk,behavior-mod-morph"; #binding-cells = <0>; bindings = <&kp A>, <&kp B>; mods = <(MOD_LSFT|MOD_RSFT)>; };') },
+    { name: 'dance', source: legacySource(dance + dual, '&kp A', '#define TERM 220\n&mt { tapping-term-ms = <TERM>; };\n') },
+    { name: 'external', source: legacySource('', '&hm LSHFT A', '#include "custom.dtsi"\n') },
+    { name: 'conditional', source: legacySource('', '&kp A', '#define ONE 1\n').replace('behaviors {  };',
+      'conditional_layers { compatible = "zmk,conditional-layers"; tri { if-layers = <0 ONE>; then-layer = <2>; }; };') },
+    { name: 'glove80', source: gloveSource }
+  ]
+  it.each(oldFiles.flatMap(row => [false, true].map(edited => ({ ...row, edited }))))(
+    'refreshes old $name metadata with display and edited=$edited', async ({ source, name, edited }) => {
+      const current = parseKeymap(parseDtsKeymap(source))
+      const old = cloneParsedKeymap(current)
+      delete old.readOnlyHoldTapCodes
+      if (name === 'dance') delete old.holdTaps
+      if (name === 'conditional') {
+        expect(old.conditionalLayers).toHaveLength(1)
+        delete old.conditionalLayers
+      }
+      for (const def of old.behaviorDefinitions ?? []) {
+        delete def.properties['hold-trigger-key-positions']
+        delete def.properties.mods
+        def.editable = false
+        def.diagnostics = ['Unsupported behavior property']
+      }
+      if (old.behaviorDefinitions) old.behaviorSourceFingerprint = behaviorDefinitionsFingerprint(old.behaviorDefinitions)
+      for (const macro of old.macros ?? []) {
+        macro.editable = false
+        macro.diagnostics = ['Reference coverage is incomplete for this source']
+      }
+      const baseline = { ...base(), bytes: Array.from(new TextEncoder().encode(source)), source,
+        layout: old.layers[0].map((_, x) => ({ x, y: 0, row: 0, col: x })), keymap: old }
+      const documentId = id()
+      const identity = buildDraftIdentity({ source: 'filesystem', filesystemDocumentId: documentId })!
+      const snapshot = initialLayerSnapshot(old, source)
+      const layer = { version: 1 as const, baselineFingerprint: layerBaselineFingerprint(old), baselineSource: source,
+        baselineIds: snapshot.ids, snapshot, view: { shown: [0], layer0Raw: false } }
+      const draft = cloneParsedKeymap(old)
+      if (edited) draft.layers[0][0] = parseKeyBinding('&kp Z')
+      await saveStoredDraft(identity, draft, layer, undefined, { expected: null, isCurrent: () => true }, {
+        version: 1, baseline, display: { version: 1, layerNames: old.layer_names, layerIds: snapshot.ids }
+      })
+      // A remembered selection can carry the same pre-upgrade model as the row.
+      await editor.selectKeyboard({ source: 'filesystem', filesystem: { documentId, baseline } })
+      expect(editor.baselineKeymap).toEqual(current)
+      expect(editor.hasPendingFirmwareRecovery).toBe(edited)
+      const migrated = (await loadStoredDraft(identity))!
+      expect(migrated.filesystem!.baseline.keymap).toEqual(current)
+      expect(migrated.layerOperation!.snapshot.sourceModel).toEqual(current)
+      expect(migrated.layerOperation!.baselineFingerprint).toBe(layerBaselineFingerprint(cloneParsedKeymap(current)))
+      if (edited) {
+        expect(await editor.restoreFilesystemDraft()).toBe(true)
+        expect(editor.draftKeymap!.layers[0][0]).toEqual(parseKeyBinding('&kp Z'))
+        expect(editor.draftKeymap!.behaviorDefinitions).toEqual(current.behaviorDefinitions)
+        expect(editor.draftKeymap!.holdTaps).toEqual(current.holdTaps)
+        expect(editor.draftKeymap!.readOnlyHoldTapCodes).toEqual(current.readOnlyHoldTapCodes)
+        expect(editor.captureFilesystemSave().code).toContain('&kp Z')
+      }
+    })
+
+  it('revalidates an older retained attempt against its bytes after parser migration', async () => {
+    const source = legacySource(dual)
+    const keymap = parseKeymap(parseDtsKeymap(source))
+    const baseline = { ...base(), bytes: Array.from(new TextEncoder().encode(source)), source, keymap }
+    const selection = { source: 'filesystem' as const, filesystem: { documentId: id(), baseline } }
+    await editor.selectKeyboard(selection)
+    editor.updateKeymap({ ...keymap, layers: [[parseKeyBinding('&kp Z')]] })
+    const attempt = editor.captureFilesystemSave()
+    const identity = editor.currentDraftIdentity()!
+    const original = (await loadStoredDraft(identity))!
+    const recovery = structuredClone(original.filesystem!)
+    recovery.attempt = attempt
+    for (const model of [attempt.sent, attempt.baseline.keymap, recovery.baseline.keymap]) {
+      delete model.behaviorDefinitions![0].properties['hold-trigger-key-positions']
+      model.behaviorSourceFingerprint = behaviorDefinitionsFingerprint(model.behaviorDefinitions!)
+    }
+    await saveStoredDraft(identity, attempt.sent, attempt.layer, undefined, { expected: original, isCurrent: () => true }, recovery)
+    editor.resetForTests()
+    await editor.selectKeyboard(selection)
+    expect(await editor.restoreFilesystemDraft()).toBe(true)
+    const retained = editor.captureFilesystemReconciliation().row.filesystem!.attempt!
+    expect(retained.id).toBe(attempt.id)
+    expect(retained.bytes).toEqual(attempt.bytes)
+    expect(retained.code).toBe(attempt.code)
+    expect(retained.sent.behaviorSourceFingerprint).toBe(keymap.behaviorSourceFingerprint)
+  })
+
   it.each(['names-only', 'binding-mismatch', 'storage-failure', 'competing-row'] as const)('narrowly repairs legacy receipt names: %s', async scenario => {
     const selection = { source: 'filesystem' as const, filesystem: { documentId: id(), baseline: base() } }
     await editor.selectKeyboard(selection)

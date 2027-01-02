@@ -90,6 +90,7 @@
         info: bundle.info,
         layout: bundle.layout,
         keymap: bundle.keymap,
+        originalSource: bundle.originalSource,
         demo: { id, name: bundle.entry.name, variantKey },
         demoHost: bundle.hostSeeds,
         ...(userInitiated ? { userInitiated: true } : {})

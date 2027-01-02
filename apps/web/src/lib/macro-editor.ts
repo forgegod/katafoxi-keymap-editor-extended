@@ -1,3 +1,4 @@
+import { formatKeymapSaveWarnings } from './keymap-save-warnings'
 import {
   buildKeymapCode, cloneParsedKeymap, diffKeymaps, macroDefinitionsFingerprint, parseDtsMacros, parseKeymap,
   type ParsedKeymap
@@ -51,10 +52,13 @@ export function buildMacroPreview(document: MacroDocument, keymap: ParsedKeymap)
   // A subsequent invocation must see a newly created definition in its source.
   // Carry the exact writer result with the semantic model in existing history.
   const actual = parseKeymap(JSON.parse(built.json))
-  const definitions = document.kind === 'demo' ? actual.macros ?? [] : parseDtsMacros(built.code).definitions
+  // Only a managed list can explicitly delete the last macro.
+  const definitions = keymap.macros === undefined ? actual.macros
+    : document.kind === 'demo' ? actual.macros ?? [] : parseDtsMacros(built.code).definitions
   const next = cloneParsedKeymap(keymap)
   next.macros = definitions
-  if (document.kind === 'clipboard') next.macroSourceFingerprint = macroDefinitionsFingerprint(definitions)
+  if (definitions) next.macroSourceFingerprint = macroDefinitionsFingerprint(definitions)
+  else delete next.macroSourceFingerprint
   // The shared writer also reconciles the overlapping legacy hold-tap view.
   // Use its metadata, not a second UI serializer or the stale staged model.
   if (keymap.behaviorDefinitions !== undefined) {
@@ -62,7 +66,7 @@ export function buildMacroPreview(document: MacroDocument, keymap: ParsedKeymap)
     next.behaviorSourceFingerprint = actual.behaviorSourceFingerprint
     next.holdTaps = actual.holdTaps
   }
-  return { keymap: next, code: built.code, definitionSource: built.generatedDefinitionSource ?? built.code }
+  return { keymap: next, warnings: formatKeymapSaveWarnings(built.warnings), code: built.code, definitionSource: built.generatedDefinitionSource ?? built.code }
 }
 
 export function confirmMacroPreview(editor: EditorState, document: MacroDocument, preview: ReturnType<typeof buildMacroPreview>) {

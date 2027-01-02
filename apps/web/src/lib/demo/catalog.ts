@@ -36,6 +36,7 @@ export type DemoCatalogEntry = {
 }
 
 export type DemoBundle = {
+  originalSource?: string
   info?: unknown
   entry: DemoCatalogEntry
   displayBadge: string | null
@@ -131,6 +132,7 @@ async function loadDemoUncached(id: string, requestedLayout?: string): Promise<D
   return {
     entry,
     displayBadge,
+    originalSource: files.keymapSource,
     info: files.info,
     layout: bundle.layout,
     keymap: bundle.keymap,

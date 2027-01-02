@@ -1,23 +1,18 @@
-import { pickInfoLayout, assertLayerKeyCounts, buildFilesystemKeymap, isUserKeymapFilename, parseDtsKeymap, parseKeymap } from '@keymap-editor/keymap-core'
+import {
+  assertLayerKeyCounts, authoredKeymapFields, buildFilesystemKeymap, expandStoredAliases, protectedTimingResets, isUserKeymapFilename,
+  migrateParsedDraft, parseDtsKeymap, parseKeymap, pickInfoLayout, refreshParsedFields, restoreProtectedTimings
+} from '@keymap-editor/keymap-core'
 import { buildDraftIdentity, loadStoredDraft, saveStoredDraft, type FilesystemAttempt, type FilesystemBaseline, type FilesystemRecovery, type StoredDraft } from '../draft-storage'
 import { displayConfigFromInfo } from '../display-combinations'
 import { sensorMetadataForKeymap } from '../sensor-metadata'
 import { validateGeometryJson } from '../filesystem-access'
 import { formatKeymapSaveWarnings } from '../keymap-save-warnings'
-import { cloneParsedKeymap, cloneLayout } from './keymap-clone'
+import { sameStoredValue as equal, timingResetNotice, cloneParsedKeymap, cloneLayout } from './keymap-clone'
 import { cloneLayerSnapshot, initialLayerSnapshot, layerBaselineFingerprint, remapLayerIdentityView } from './layer-operation-state'
 import type { EditorState } from './state.svelte'
 import type { FilesystemKeyboardSelection } from './types'
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value))
-const equal = (a: unknown, b: unknown): boolean => {
-  const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)
-    : value && typeof value === 'object'
-      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, item]) => [key, canonical(item)]))
-      : value
-  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b))
-}
-
 function validateBaseline(base: FilesystemBaseline) {
   if (!base?.route || !['file', 'directory'].includes(base.route.kind) ||
       (base.route.kind === 'directory' && (typeof base.route.entryName !== 'string' || /[/\\\0]/.test(base.route.entryName) || !isUserKeymapFilename(base.route.entryName)))) throw new Error('Invalid filesystem route or direct entry provenance')
@@ -25,8 +20,13 @@ function validateBaseline(base: FilesystemBaseline) {
       !base.source?.trim() || new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(new Uint8Array(base.bytes)) !== base.source) throw new Error('Invalid filesystem original source baseline')
   const raw = parseDtsKeymap(base.source, base.keymap)
   const parsed = parseKeymap(raw)
-  // Adapter metadata is not firmware, but every source-derived model field is.
-  if (!equal(parsed, { ...base.keymap, keyboard: parsed.keyboard, keymap: parsed.keymap, layout: parsed.layout })) throw new Error('Filesystem baseline model does not match original source')
+  const firmware = { ...base.keymap, keyboard: parsed.keyboard, keymap: parsed.keymap, layout: parsed.layout }
+  const expected = authoredKeymapFields(parsed)
+  if (!equal(expected, authoredKeymapFields(firmware)) &&
+      !equal(expected, authoredKeymapFields(expandStoredAliases(firmware, base.source)))) {
+    throw new Error('Filesystem baseline model does not match original source')
+  }
+  const keymap = { ...parsed, keyboard: base.keymap.keyboard, keymap: base.keymap.keymap, layout: base.keymap.layout }
   let info: unknown
   if (base.geometry !== undefined) {
     if (!base.geometry || !Array.isArray(base.geometry.bytes) || !base.geometry.bytes.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) throw new Error('Invalid filesystem geometry bytes')
@@ -34,7 +34,7 @@ function validateBaseline(base: FilesystemBaseline) {
   }
   assertLayerKeyCounts(base.layout, parsed.layers.map(layer => layer.map(() => '')))
   assertLayerKeyCounts(base.layout, base.keymap.layers.map(layer => layer.map(() => '')))
-  return { info, conditionalLayersUnparsed: raw.warnings.includes('conditional_layers_unparsed') }
+  return { keymap, info, conditionalLayersUnparsed: raw.warnings.includes('conditional_layers_unparsed') }
 }
 
 function presentedBaseline(recovery: FilesystemRecovery) {
@@ -61,17 +61,35 @@ function receiptRecovery(attempt: FilesystemAttempt, bytes: number[]): Filesyste
   return recovery
 }
 
-function validateAttempt(attempt: FilesystemAttempt, recovery: FilesystemRecovery) {
+function migrateLayerState(
+  layer: StoredDraft['layerOperation'], baseline: FilesystemBaseline, presentation: FilesystemBaseline['keymap']
+) {
+  if (!layer) return undefined
+  const snapshot = layer.snapshot
+  const source = snapshot.source
+  const parsed = source && source !== baseline.source
+    ? parseKeymap(parseDtsKeymap(source, snapshot.sourceModel)) : baseline.keymap
+  return { ...layer, baselineFingerprint: layerBaselineFingerprint(cloneParsedKeymap(presentation)),
+    snapshot: { ...snapshot, sourceModel: refreshParsedFields(expandStoredAliases(snapshot.sourceModel, source ?? baseline.source), parsed) } }
+}
+
+function validateAttempt(attempt: FilesystemAttempt, recovery: FilesystemRecovery): FilesystemAttempt {
   if (!attempt.id || !((attempt.version === undefined && attempt.stage === undefined) ||
       (attempt.version === 1 && ['prepared', 'write-possible'].includes(attempt.stage!)))) throw new Error('Unsupported filesystem attempt stage')
-  // Only the legacy name representation may differ after narrow baseline repair.
-  const parsed = parseKeymap(parseDtsKeymap(attempt.baseline.source, attempt.baseline.keymap))
-  const baseline = { ...copy(attempt.baseline), keymap: { ...copy(attempt.baseline.keymap), layer_names: parsed.layer_names } }
-  validateBaseline(baseline)
+  const baseline = copy(attempt.baseline)
+  // Browser aliases were formerly kept on the captured model itself.
+  baseline.keymap.layer_names = recovery.baseline.keymap.layer_names
+  baseline.keymap = validateBaseline(baseline).keymap
   if (!equal(baseline, recovery.baseline)) throw new Error('Retained attempt baseline changed')
-  const built = buildFilesystemKeymap({ keymap: attempt.sent, layout: attempt.layout, originalSource: baseline.source })
+  const previous = attempt.baseline.keymap
+  const migrated = equal(previous, baseline.keymap) ? attempt : {
+    ...attempt, baseline, sent: migrateParsedDraft(attempt.sent, previous, baseline.keymap, baseline.source),
+    layer: migrateLayerState(attempt.layer, baseline, presentedBaseline(recovery))
+  }
+  const built = buildFilesystemKeymap({ keymap: migrated.sent, layout: attempt.layout, originalSource: baseline.source })
   if (built.code !== attempt.code || !equal(Array.from(new TextEncoder().encode(attempt.code)), attempt.bytes)) throw new Error('Retained output does not match captured firmware')
-  receiptRecovery(attempt, attempt.bytes)
+  receiptRecovery(migrated, attempt.bytes)
+  return migrated
 }
 
 /** Internal domain selection; the access controller proves file identity first. */
@@ -93,24 +111,41 @@ export async function selectFilesystemKeyboard(this: EditorState, event: Filesys
   try {
     validated = validateBaseline(recovery.baseline)
   } catch (error) {
-    // Candidate-version migration only: names are the sole repairable field.
-    // The unchanged bytes, every other firmware field and geometry still pass
-    // the normal reopen validator before any guarded replacement is attempted.
+    // Older receipts kept browser-local names in the firmware model.
     if (!stored || recovery.display) throw error
     const names = recovery.baseline.keymap.layer_names
     const parsed = parseKeymap(parseDtsKeymap(recovery.baseline.source, recovery.baseline.keymap))
-    const repaired = { ...copy(recovery.baseline), keymap: { ...copy(recovery.baseline.keymap), layer_names: parsed.layer_names } }
-    validated = validateBaseline(repaired)
+    recovery.baseline.keymap.layer_names = parsed.layer_names
+    validated = validateBaseline(recovery.baseline)
     recovery.display = { version: 1, layerNames: names && [...names],
-      layerIds: [...(stored.layerOperation?.baselineIds ?? initialLayerSnapshot(repaired.keymap, repaired.source).ids)] }
-    recovery.baseline = repaired
-    presentedBaseline(recovery)
-    await saveStoredDraft(identity, stored.draftKeymap, stored.layerOperation, undefined, {
+      layerIds: [...(stored.layerOperation?.baselineIds ?? initialLayerSnapshot(parsed, recovery.baseline.source).ids)] }
+  }
+  const previous = recovery.baseline.keymap
+  recovery.baseline.keymap = validated.keymap
+  const presentation = presentedBaseline(recovery)
+  const changed = !equal(previous, validated.keymap)
+  const messages = stored ? timingResetNotice(protectedTimingResets(stored.draftKeymap, validated.keymap)) : []
+  const attempt = recovery.attempt
+  if (attempt) {
+    try {
+      recovery.attempt = validateAttempt(attempt, recovery)
+    } catch {
+      // Never adopt unverified output as a receipt. Keep the original file
+      // baseline for disk conflict checks and the independently saved draft.
+      delete recovery.attempt
+      messages.push('The previous save could not be verified. Its draft was retained. Check the file on disk before saving again.')
+    }
+  }
+  if (stored && !equal(stored.filesystem, recovery)) {
+    const restored = changed
+      ? migrateParsedDraft(stored.draftKeymap, previous, validated.keymap, recovery.baseline.source)
+      : stored.draftKeymap
+    const layer = changed ? migrateLayerState(stored.layerOperation, recovery.baseline, presentation) : stored.layerOperation
+    await saveStoredDraft(identity, restored, layer, undefined, {
       expected: stored, isCurrent: () => token === this._transitionGeneration && this.draftKeymap === draft,
       accepted: row => { stored = row }
     }, recovery)
   }
-  presentedBaseline(recovery)
   if (!stored) {
     await saveStoredDraft(identity, recovery.baseline.keymap, undefined, undefined, {
       expected: null, isCurrent: () => token === this._transitionGeneration && this.draftKeymap === draft
@@ -148,7 +183,8 @@ export async function selectFilesystemKeyboard(this: EditorState, event: Filesys
   this.clearHistory()
   const warnings = (event.warnings ?? []).filter(code => code !== 'conditional_layers_unparsed')
   if (conditionalLayersUnparsed) warnings.push('conditional_layers_unparsed')
-  this.saveNotice = warnings.length ? { kind: 'warning', messages: formatKeymapSaveWarnings(warnings) } : null
+  messages.push(...formatKeymapSaveWarnings(warnings))
+  this.saveNotice = messages.length ? { kind: 'warning', messages } : null
   return true
 }
 
@@ -245,7 +281,7 @@ export async function restoreFilesystemDraft(this: EditorState): Promise<boolean
   const token = this._selectGeneration
   const row = await loadStoredDraft(identity)
   if (token !== this._selectGeneration || !equal(row, this._filesystemRow)) return false
-  this.draftKeymap = cloneParsedKeymap(row!.draftKeymap)
+  this.draftKeymap = restoreProtectedTimings(cloneParsedKeymap(row!.draftKeymap), row!.filesystem!.baseline.keymap)
   if (row!.layerOperation) {
     this.layerOperationSnapshot = cloneLayerSnapshot(row!.layerOperation.snapshot)
     this.layerView = copy(row!.layerOperation.view)
@@ -601,6 +637,7 @@ export async function reloadFilesystemKeyboard(this: EditorState, input: Filesys
   if (!identity || !current()) return false
   let validated: ReturnType<typeof validateBaseline>
   try { validated = validateBaseline(baseline) } catch { return false }
+  baseline.keymap = validated.keymap
   const { info, conditionalLayersUnparsed } = validated
   const recoveryCurrent = this.filesystemRecovery!
   const unchanged = equal(baseline, recoveryCurrent.baseline)

@@ -2,7 +2,7 @@ import { pickInfoLayout, type InfoJsonLayouts, type ParsedKeymap } from '@keymap
 import { displayConfigFromInfo } from './display-combinations'
 import * as config from './config'
 
-export function loadKeymap(): Promise<ParsedKeymap> {
+export function loadKeymap(): Promise<ParsedKeymap & { originalSource?: string }> {
   return fetch(`${config.apiBaseUrl}/keymap`).then(response => {
     if (!response.ok) {
       throw new Error(`Failed to load keymap (${response.status})`)
@@ -35,11 +35,12 @@ export function localLayoutKeyboard(info: unknown): string | undefined {
 
 /** Re-read local layout + keymap after a successful Write files. */
 export async function reloadLocalKeyboard() {
-  const [layout, keymap] = await Promise.all([loadLayout(), loadKeymap()])
+  const [layout, { originalSource, ...keymap }] = await Promise.all([loadLayout(), loadKeymap()])
   return Array.isArray(layout)
-    ? { layout, keymap }
+    ? { layout, keymap, originalSource }
     : {
         layout: layout.layout,
+        originalSource,
         layoutKeyboard: localLayoutKeyboard(layout.info),
         keymap,
         displayConfig: displayConfigFromInfo(layout.info) ?? undefined

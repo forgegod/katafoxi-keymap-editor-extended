@@ -19,6 +19,7 @@ export type UsbStudioStatus = {
   message?: string
   dirty?: boolean
   busy?: boolean
+  resetRequired?: boolean
 }
 
 export type UsbStudioUpdate = { keymap: ParsedKeymap; baseline: ParsedKeymap }
@@ -36,6 +37,7 @@ type Session = {
   accepted: boolean
   loading: boolean
   pendingReload: boolean
+  resetRequired?: boolean
   lock: number | undefined
   lockVersion: number
   editorUnchanged: () => boolean
@@ -65,7 +67,7 @@ export class UsbStudio {
   private report(session: Session, message?: string, update?: UsbStudioUpdate): void {
     session.message = message
     this.onStatus({ state: session.lock === 1 ? 'unlocked' : 'locked', deviceName: session.deviceName,
-      dirty: session.dirty, busy: session.busy, message }, session.selection, update && structuredClone(update))
+      dirty: session.dirty, busy: session.busy, resetRequired: session.resetRequired, message }, session.selection, update && structuredClone(update))
   }
 
   private writable(session: Session): boolean {
@@ -80,7 +82,7 @@ export class UsbStudio {
   /** Source &uc applies require an explicit firmware ID; display names are not aliases. */
   async setBinding(layerIndex: number, keyPosition: number, binding: KeyBindingNode, unicodeBehaviorId?: number): Promise<boolean> {
     const session = this.session
-    if (!session || !this.writable(session) || session.busy) return false
+    if (!session || !this.writable(session) || session.busy || session.resetRequired) return false
     let candidate = structuredClone(binding)
     const unicode = candidate.value === '&uc'
     const version = session.lockVersion
@@ -134,11 +136,46 @@ export class UsbStudio {
 
   saveChanges(): Promise<boolean> { return this.finishSettings('saveChanges') }
   discardChanges(): Promise<boolean> { return this.finishSettings('discardChanges') }
-  resetSettings(): Promise<boolean> { return this.finishSettings('resetSettings') }
+  resetSettings(): Promise<boolean> {
+    const session = this.session
+    return session?.resetRequired && !session.accepted ? this.recoverSettings(session) : this.finishSettings('resetSettings')
+  }
+
+  /** An orphan prevents accepting the snapshot. Only reset is available on
+   * this connection, guarded by the original load and a fresh unlock check. */
+  private async recoverSettings(session: Session): Promise<boolean> {
+    const version = session.lockVersion
+    const valid = () => this.current(session) && session.editorUnchanged() && session.lock === 1 &&
+      version === session.lockVersion && !session.accepted
+    if (!valid() || session.busy || session.loading) {
+      if (this.current(session)) this.report(session, session.busy || session.loading
+        ? 'Reset refused. Wait for the current keyboard operation to finish.'
+        : 'Reset refused. The session changed. Reconnect and unlock the keyboard.')
+      return false
+    }
+    session.busy = true
+    this.report(session, 'Checking keyboard unlock before reset.')
+    try {
+      const lock = await this.request(session, { core: { getLockState: true } })
+      if (!valid() || lock.core?.getLockState !== 1) throw new Error('Reset refused. Check the keyboard connection and unlock it.')
+      const result = await this.request(session, { core: { resetSettings: true } })
+      if (!valid() || result.core?.resetSettings !== true) throw new Error('Reset was not confirmed. Reconnect and check the keyboard.')
+      session.resetRequired = false
+      session.dirty = false
+      await this.load(session)
+      return this.current(session) && session.accepted && !session.dirty
+    } catch (error) {
+      if (this.current(session)) this.report(session, error instanceof Error ? error.message : 'Reset failed.')
+      return false
+    } finally {
+      session.busy = false
+      if (this.current(session)) this.report(session, session.message)
+    }
+  }
 
   private async finishSettings(method: 'saveChanges' | 'discardChanges' | 'resetSettings'): Promise<boolean> {
     const session = this.session
-    if (!session || !this.writable(session) || session.busy) return false
+    if (!session || !this.writable(session) || session.busy || (session.resetRequired && method === 'saveChanges')) return false
     const version = session.lockVersion
     session.busy = true
     this.report(session)
@@ -163,6 +200,7 @@ export class UsbStudio {
       this.assertWritable(session, version)
       if (unsaved.keymap?.checkUnsavedChanges !== false) throw new Error('Keyboard settings are still dirty or unverified; saved baseline unchanged.')
       if (method === 'saveChanges' && JSON.stringify(readback.keymap) !== JSON.stringify(session.snapshot!.keymap)) throw new Error('Saved settings readback differs; saved baseline unchanged.')
+      session.resetRequired = false
       session.snapshot = { keymap: readback.keymap, baseline: structuredClone(readback.keymap) }
       session.responses = readback.responses
       session.dirty = false
@@ -190,6 +228,10 @@ export class UsbStudio {
     this.assertWritable(session, version)
     const responses = { ...previous, getPhysicalLayouts, getKeymap, getLockState }
     const mapped = mapStudioRpcSession(responses)
+    if (mapped.status === 'refused' && mapped.reason === 'orphaned-behavior-id') {
+      session.resetRequired = true
+      throw new Error('Orphaned behavior ID 0. Saving is blocked. Reset settings to recover.')
+    }
     if (mapped.status !== 'ready') throw new Error('Keyboard readback unavailable; reconnect before editing.')
     if (JSON.stringify(mapped.selection.layout) !== JSON.stringify(session.selection!.layout) ||
         JSON.stringify(mapped.selection.studio.layerIds) !== JSON.stringify(session.selection!.studio.layerIds)) {
@@ -280,7 +322,7 @@ export class UsbStudio {
         session.lockVersion++
         if (session.deviceName !== undefined) {
           this.report(session, session.message)
-          if (lock === 1 && !session.accepted) void this.load(session)
+          if (lock === 1 && !session.accepted && !session.busy) void this.load(session)
         }
       }
     } catch {
@@ -322,8 +364,14 @@ export class UsbStudio {
       if (!isCurrent()) return
       session.responses = { getLockState: finalLock, listAllBehaviors, getBehaviorDetails, getPhysicalLayouts, getKeymap }
       const mapped = mapStudioRpcSession(session.responses)
+      if (mapped.status === 'refused' && mapped.reason === 'orphaned-behavior-id') {
+        session.resetRequired = true
+        this.report(session, 'Orphaned behavior ID 0. Saving is blocked. Reset settings to reload the flashed bindings.')
+        return
+      }
       if (mapped.status !== 'ready') throw new Error(`${mapped.reason}${mapped.path ? `: ${mapped.path}` : ''}`)
       if (!session.editorUnchanged()) throw new Error('USB load refused; the current editor was retained. Connect again to retry.')
+      session.resetRequired = false
       session.selection = { ...mapped.selection, usb: { deviceName: session.deviceName!, isCurrent: () => isCurrent() && session.editorUnchanged() }, userInitiated: true }
       session.snapshot = { keymap: structuredClone(mapped.selection.keymap), baseline: structuredClone(mapped.selection.keymap) }
       session.accepted = await this.onSelect(session.selection)

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { BEHAVIOR_DEFINITION_SCHEMAS, HOLD_TAP_FLAVORS, behaviorDeletePreflight, encodeKeyBinding, macroMetadataSignatures, parseDtsBehaviorDefinitions, parseKeyBinding, validateBehaviorInvocation, type ZmkBehaviorDefinition } from '@keymap-editor/keymap-core'
+  import { BEHAVIOR_DEFINITION_SCHEMAS, parseBehaviorUintList, parseModifierMask, HOLD_TAP_FLAVORS, behaviorDeletePreflight, encodeKeyBinding, macroMetadataSignatures, parseDtsBehaviorDefinitions, parseKeyBinding, validateBehaviorInvocation, type ZmkBehaviorDefinition } from '@keymap-editor/keymap-core'
   import { buildMacroPreview, captureMacroDocument, confirmMacroPreview, type MacroDocument } from '../macro-editor'
   import { editor } from '../editor.svelte.js'
   import Button from './Common/Button.svelte'
@@ -37,14 +37,14 @@
       captured = captureMacroDocument(editor, draftGuard, 'Behavior')
       editingCode = existing?.code ?? null
       draft = existing ? structuredClone(existing) : { code: '&new_behavior', label: 'new_behavior', nodeName: 'new_behavior', compatible: 'zmk,behavior-tap-dance', cellProperty: '#binding-cells', arity: 0, bindings: ['&kp A'], properties: {}, editable: true, diagnostics: [] }
-      values = Object.fromEntries(Object.entries(draft.properties).map(([name, value]) => [name, String(value)]))
+      values = Object.fromEntries(Object.entries(draft.properties).map(([name, value]) => [name, Array.isArray(value) ? value.join(' ') : String(value)]))
       error = ''
     } catch (cause) { error = String(cause) }
   }
   function changeType(compatible: string) {
     const next = BEHAVIOR_DEFINITION_SCHEMAS[compatible]
     if (!draft || editingCode || !next) return
-    draft = { ...draft, compatible, cellProperty: next.cellProperty, arity: next.arity, properties: {}, bindings: Array.from({ length: next.count || 1 }, () => next.bare ? '&kp' : '&kp A') }
+    draft = { ...draft, compatible, cellProperty: next.cellProperty, arity: next.arity, properties: {}, bindings: Array.from({ length: next.count === null ? 0 : next.count || 1 }, () => next.bare ? '&kp' : '&kp A') }
     values = {}
   }
   function prepare() {
@@ -57,7 +57,15 @@
           if (schema.required?.includes(name)) throw new Error(`${name} is required.`)
           continue
         }
-        if (kind === 'uint') {
+        if (kind === 'mask') {
+          const mask = parseModifierMask(value)
+          if (mask === null) throw new Error(name + ' requires a decimal integer from 0 to 255 or MOD_* flags joined by |.')
+          properties[name] = mask
+        } else if (kind === 'uint[]') {
+          const cells = parseBehaviorUintList(value)
+          if (!cells) throw new Error(name + ' requires space-separated unsigned integers.')
+          properties[name] = cells
+        } else if (kind === 'uint') {
           if (!/^(0|[1-9][0-9]*)$/.test(value) || Number(value) > 0xffffffff) throw new Error(`${name} requires a decimal integer from 0 to 4294967295; leave optional fields blank to keep them absent.`)
           properties[name] = Number(value)
         } else properties[name] = kind === 'flag' ? true : value
@@ -136,6 +144,7 @@
       <p>Global definition: changes affect every reference. Invocation arguments stay per key, combo or encoder.</p>
       {#if preview}
         <p aria-label="Binding replacement">{replacement || 'Review the source before applying the global definition.'}</p>
+        {#each preview.warnings as warning}<p>{warning}</p>{/each}
         <pre aria-label="Behavior source preview">{preview.code}</pre>
         <div class="definition-actions">
           <Button variant="accent" onclick={confirm}>Apply changes</Button>
@@ -168,7 +177,7 @@
         <label>Behavior type <select aria-label="Behavior type" value={draft.compatible} disabled={editingCode !== null} onchange={event => changeType(event.currentTarget.value)}>{#each Object.keys(BEHAVIOR_DEFINITION_SCHEMAS) as compatible}<option value={compatible}>{compatible.replace('zmk,behavior-', '')}</option>{/each}</select></label>
         <p>Node: {editingCode ? draft.nodeName : draft.label} · {draft.cellProperty}: {draft.arity}. Existing type, node name and cell count stay fixed.</p>
         </div>
-        {#if schema?.bare}<p>Bare child references forward invocation arguments; do not add argument cells here. Sticky-layer uses sticky-key with a layer child such as &amp;mo.</p>{:else}<p>Child bindings are complete invocations, including required arguments.</p>{/if}
+        {#if schema?.bare}<p>Bare child references forward invocation arguments; do not add argument cells here. Sticky-layer uses sticky-key with a layer child such as &amp;mo.</p>{:else if schema?.count !== null}<p>Child bindings are complete invocations, including required arguments.</p>{/if}
         {#each draft.bindings as binding, index}
           <div class="definition-group">
           <label>Child {index + 1} binding <input aria-label={`Child ${index + 1} binding`} value={binding} oninput={event => { if (draft) draft.bindings[index] = event.currentTarget.value }} /></label>
@@ -189,7 +198,7 @@
           {:else if kind === 'flavor'}
             <label>{name} <select aria-label={name} value={values[name] ?? ''} onchange={event => values[name] = event.currentTarget.value}><option value="">Absent (firmware default)</option>{#each HOLD_TAP_FLAVORS as flavor}<option value={flavor.id}>{flavor.id}</option>{/each}</select></label>
           {:else}
-            <label>{name} {schema?.required?.includes(name) ? '(required)' : '(optional)'} <input aria-label={name} inputmode="numeric" value={values[name] ?? ''} oninput={event => values[name] = event.currentTarget.value} placeholder="Decimal uint32; blank leaves absent" /></label>
+            <label>{name} {schema?.required?.includes(name) ? '(required)' : '(optional)'} <input aria-label={name} inputmode={kind === 'uint' ? 'numeric' : 'text'} value={values[name] ?? ''} oninput={event => values[name] = event.currentTarget.value} placeholder={kind === 'uint[]' ? 'Space-separated integers' : kind === 'mask' ? '0–255 or MOD_LSFT | MOD_RSFT' : kind === 'string' ? 'Display name' : 'Decimal uint32; blank leaves absent'} /></label>
           {/if}
         {/each}
         </div>

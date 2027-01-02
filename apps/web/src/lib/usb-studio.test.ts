@@ -126,6 +126,26 @@ describe('USB Studio source picker', () => {
     expect(window.confirm).not.toHaveBeenCalled()
   })
 
+  it.each([0, 1])('keeps the editor and rechecks unlock before orphan recovery (lock %i)', async lock => {
+    replies.getKeymap.keymap.getKeymap.layers[0].bindings[0].behaviorId = 0
+    openPicker()
+    await vi.waitFor(() => expect(button('Connect USB')).toBeTruthy())
+    button('Connect USB').click()
+    await vi.waitFor(() => expect(button('Reset settings')).toBeTruthy())
+    expect(editor.source).toBe('clipboard')
+    replies.getLockState.core.getLockState = lock
+    vi.mocked(window.confirm).mockReturnValue(true)
+    const normal = vi.mocked(call_rpc).getMockImplementation()!
+    vi.mocked(call_rpc).mockImplementation((conn, request) => {
+      if (!request.core?.resetSettings) return normal(conn, request)
+      replies.getKeymap = responses().getKeymap
+      return Promise.resolve({requestId: 0, core: {resetSettings: true}})
+    })
+    button('Reset settings').click()
+    await vi.waitFor(() => expect(lock ? editor.source === 'usb' : target.textContent?.includes('Reset refused')).toBe(true))
+    expect(vi.mocked(call_rpc).mock.calls.filter(([, request]) => request.core?.resetSettings)).toHaveLength(lock)
+  })
+
   it('requests serial synchronously on Connect and accepts only identified, unlocked mapped data', async () => {
     const info = deferred<RequestResponse>()
     vi.mocked(call_rpc).mockImplementationOnce(() => info.promise)

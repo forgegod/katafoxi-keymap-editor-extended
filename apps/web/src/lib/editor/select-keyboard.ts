@@ -120,7 +120,7 @@ export async function retainWorkForTransition(this: EditorState, options: { brow
   const dirty = this.isFirmwareDirty()
   const pending = this.hasPendingFirmwareRecovery
   const baseline = () => this.baselineKeymap && this.baselineLayout && this.githubMeta?.headSha
-    ? { headSha: this.githubMeta.headSha, keymap: cloneParsedKeymap(this.baselineKeymap), layout: cloneLayout(this.baselineLayout)! }
+    ? { source: this._baselineClipboardSource, headSha: this.githubMeta.headSha, keymap: cloneParsedKeymap(this.baselineKeymap), layout: cloneLayout(this.baselineLayout)! }
     : undefined
   const baselineBefore = JSON.stringify(baseline())
   const revision = (row: Pick<StoredDraft, 'draftKeymap' | 'layerOperation' | 'githubBaseline'> | null | undefined) => row
@@ -292,9 +292,9 @@ export async function selectKeyboard(this: EditorState, event: KeyboardSelection
   }
   if (event.source === 'clipboard' && upcomingIdentity) {
     const pasted = event.clipboardOriginalSource ?? null
-    this.clipboardOriginalSource =
-      pasted ?? readClipboardOriginalSource(upcomingIdentity)
-    if (pasted) writeClipboardOriginalSource(upcomingIdentity, pasted)
+    const freshPaste = pasted || event.warnings?.includes('clipboard_json_no_export_source')
+    this.clipboardOriginalSource = freshPaste ? pasted : readClipboardOriginalSource(upcomingIdentity)
+    if (freshPaste) writeClipboardOriginalSource(upcomingIdentity, pasted)
   } else {
     this.clipboardOriginalSource = null
   }
@@ -313,9 +313,11 @@ export async function selectKeyboard(this: EditorState, event: KeyboardSelection
   }
   if (!keepLiveDraft) {
     this.conditionalLayersUnparsed = event.warnings?.includes('conditional_layers_unparsed') ?? false
-    this.layerOperationSnapshot = km ? initialLayerSnapshot(km, this.clipboardOriginalSource) : null
+    const rawSource = event.source === 'github' ? event.layoutDiscoveryInput?.code ?? null
+      : event.source === 'demo' || event.source === 'local' ? event.originalSource ?? null : this.clipboardOriginalSource
+    this.layerOperationSnapshot = km ? initialLayerSnapshot(km, rawSource) : null
     this._baselineLayerIds = [...(this.layerOperationSnapshot?.ids ?? [])]
-    this._baselineClipboardSource = this.clipboardOriginalSource
+    this._baselineClipboardSource = rawSource
   }
   if (!km) {
     this.baselineKeymap = null
@@ -430,6 +432,12 @@ export async function _preserveGithubSession(this: EditorState,
     this.baselineLayout = cloneLayout(event.layout)
   }
   this.refreshSensorMetadata(km, { info: event.info })
+  this.layoutDiscoveryInput = event.layoutDiscoveryInput ?? null
+  this._baselineClipboardSource = event.layoutDiscoveryInput?.code ?? null
+  if (this.layerOperationSnapshot) {
+    this.layerOperationSnapshot = { ...this.layerOperationSnapshot, source: this._baselineClipboardSource,
+      sourceModel: cloneParsedKeymap(km) }
+  }
   this.baselineKeymap = cloneParsedKeymap(km)
   const adopted = adoptSensorBindings(
     adoptHoldTaps(this.draftKeymap, this.baselineKeymap),
@@ -489,7 +497,7 @@ async function preserveSelectedGithubSession(this: EditorState, event: GithubKey
   const draft = cloneParsedKeymap(this.draftKeymap)
   const layer = this._storedLayerOperation()
   const host = this._encodeLiveHostSnapshot()
-  const originalBase = { headSha: this.githubMeta!.headSha!, keymap: cloneParsedKeymap(this.baselineKeymap), layout: cloneLayout(this.baselineLayout)! }
+  const originalBase = { source: this._baselineClipboardSource, headSha: this.githubMeta!.headSha!, keymap: cloneParsedKeymap(this.baselineKeymap), layout: cloneLayout(this.baselineLayout)! }
   const sourceUnchanged = captureSourceRevision(this)
   const current = () => token === this._selectGeneration && sourceUnchanged()
   let destinationHost: GithubHostCache | null
@@ -513,7 +521,7 @@ async function preserveSelectedGithubSession(this: EditorState, event: GithubKey
       }
       const retained = await loadStoredDraft(previous)
       if (!retained || diffKeymaps(retained.draftKeymap, draft).length || JSON.stringify(retained.layerOperation) !== JSON.stringify(layer)) throw new Error('Original draft could not be verified')
-      await saveStoredDraft(next, draft, layer, { headSha: event.github.headSha, keymap: cloneParsedKeymap(event.keymap), layout: cloneLayout(event.layout)! }, { expected: null, isCurrent: current })
+      await saveStoredDraft(next, draft, layer, { source: event.layoutDiscoveryInput?.code, headSha: event.github.headSha, keymap: cloneParsedKeymap(event.keymap), layout: cloneLayout(event.layout)! }, { expected: null, isCurrent: current })
       const copied = await loadStoredDraft(next)
       if (!copied || diffKeymaps(copied.draftKeymap, draft).length || JSON.stringify(copied.layerOperation) !== JSON.stringify(layer)) throw new Error('Destination draft could not be verified')
       copiedDraft = copied
@@ -533,6 +541,12 @@ async function preserveSelectedGithubSession(this: EditorState, event: GithubKey
   this.saveNotice = loadBranchDisplayConfig(this, event.displayConfig)
   this._dropUnavailableHostLayouts()
   this.refreshSensorMetadata(event.keymap, { info: event.info })
+  this.layoutDiscoveryInput = event.layoutDiscoveryInput ?? null
+  this._baselineClipboardSource = event.layoutDiscoveryInput?.code ?? null
+  if (this.layerOperationSnapshot) {
+    this.layerOperationSnapshot = { ...this.layerOperationSnapshot, source: this._baselineClipboardSource,
+      sourceModel: cloneParsedKeymap(event.keymap) }
+  }
   this.baselineKeymap = cloneParsedKeymap(event.keymap)
   this.layout = cloneLayout(event.layout)
   this.layoutKeyboard = event.layoutKeyboard

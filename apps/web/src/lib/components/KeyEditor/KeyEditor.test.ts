@@ -7,7 +7,7 @@ import {
   isInstantBehavior,
   mergeHoldTapCatalog,
   normalizeZmkKeycodes,
-  parseDtsKeymap,
+  parseDtsKeymap, parseKeymap, buildKeymapCode, withTemplateHoldTapProtection,
   parseKeyBinding,
   type CatalogChoice,
   type ZmkHoldTap
@@ -1709,6 +1709,67 @@ describe('KeyEditor board session', () => {
   }
 
   const timing = { code: '&mt', override: true, tappingTermMs: 200, flavor: 'balanced' }
+
+  it.each([
+    ['custom include', '#include "custom.dtsi"', '', '&kp'],
+    ['position list define', '#define KEYS_L 0 1 2', 'hold-trigger-key-positions = <KEYS_L>;', '&kp'],
+    ['unresolved positions', '', 'hold-trigger-key-positions = <KEYS_L>;', '&kp'],
+    ['macro child', '', '', '&forward']
+  ])('disables read-only timing for %s without blocking unrelated key edits', (_, header, extra, child) => {
+    prepareBoard()
+    const originalSource = [
+      '#include <behaviors.dtsi>', '#include <dt-bindings/zmk/keys.h>', header, '/ {',
+      'macros { forward: forward { compatible = "zmk,behavior-macro-one-param"; #binding-cells = <1>; bindings = <&macro_param_1to1>, <&kp 0>; }; };',
+      'behaviors { hm: stable { compatible = "zmk,behavior-hold-tap"; #binding-cells = <2>; tapping-term-ms = <200>; bindings = <' + child + '>, <&kp>; ' + extra + ' }; };',
+      'keymap { compatible = "zmk,keymap"; base { bindings = <&hm LSHFT A &kp A>; }; }; };'
+    ].join('\n')
+    const initialKeymap = parseKeymap(parseDtsKeymap(originalSource))
+    view = mount(KeyboardHarness, { target, props: { initialKeymap } })
+    flushSync()
+    click('.key .layer-slot[data-layer="0"]')
+    const definition = initialKeymap.behaviorDefinitions![0]
+    expect(definition.editable).toBe(false)
+    expect(target.querySelector<HTMLInputElement>('[data-hold-tap-term]')?.disabled).toBe(true)
+    expect(target.querySelector<HTMLSelectElement>('[data-hold-tap-flavor]')?.disabled).toBe(true)
+    expect(target.textContent).toContain(definition.diagnostics[0])
+    initialKeymap.layers[0][1] = parseKeyBinding('&kp B')
+    const saved = buildKeymapCode(board.layout!, initialKeymap, { originalSource })
+    expect(saved.code).toContain('&kp B')
+    expect(saved.code).toContain('tapping-term-ms = <200>')
+  })
+
+  it.each([false, true])('disables symbolic stock timing (template only %s)', templateOnly => {
+    prepareBoard()
+    const symbolic = '#define TERM 220\n&mt { tapping-term-ms = <TERM>; };\n'
+    const source = '/ { keymap { compatible = "zmk,keymap"; base { bindings = <&mt LCTRL A &kp A>; }; }; };'
+    const raw = parseDtsKeymap(templateOnly ? source : symbolic + source)
+    const initialKeymap = parseKeymap(withTemplateHoldTapProtection(raw, templateOnly ? symbolic : undefined))
+    view = mount(KeyboardHarness, { target, props: { initialKeymap } })
+    flushSync()
+    click('.key .layer-slot[data-layer="0"]')
+    expect(target.querySelector<HTMLInputElement>('[data-hold-tap-term]')?.disabled).toBe(true)
+    expect(target.querySelector<HTMLSelectElement>('[data-hold-tap-flavor]')?.disabled).toBe(true)
+    expect(target.textContent).toContain('symbolic')
+    choose('Q')
+    click('.key-editor-ok')
+    expect(bindings()).toEqual(['&mt LCTRL Q'])
+    expect(board.draftKeymap?.holdTaps).toBeUndefined()
+  })
+
+  it('uses the existing symbolic Homerow node without staging a preset', () => {
+    prepareBoard()
+    const source = '#define TERM 220\n/ { behaviors { hm: hm { compatible = "zmk,behavior-hold-tap"; #binding-cells = <2>; bindings = <&kp>, <&kp>; tapping-term-ms = <TERM>; }; }; keymap { compatible = "zmk,keymap"; base { bindings = <&kp A &hm LSHFT A>; }; }; };'
+    const initialKeymap = parseKeymap(parseDtsKeymap(source))
+    view = mount(KeyboardHarness, { target, props: { initialKeymap } })
+    flushSync()
+    click('.key .layer-slot[data-layer="0"]')
+    click('[data-behavior-preset="&hm"]')
+    click('[data-slot-values] button[title="Left Control"]')
+    choose('Q')
+    click('.key-editor-ok')
+    expect(bindings()).toEqual(['&hm LCTRL Q'])
+    expect(board.draftKeymap?.holdTaps).toBeUndefined()
+  })
 
   it('replays only the remaining layer’s timing fields after a revert', () => {
     open(0, ['&mt LCTRL A', '&mt LCTRL B'], [timing])

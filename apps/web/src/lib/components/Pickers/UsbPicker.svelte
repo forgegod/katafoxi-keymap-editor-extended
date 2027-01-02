@@ -52,10 +52,11 @@
   })
   const unicodeDetails = $derived(behaviors.find(item => item.id === unicodeBehavior))
   const aliases = $derived(unicodeDetails ? studioUnicodeAliases(unicodeDetails) : [])
-  const noMetadata = $derived((format === 'unicode' ? unicodeDetails : details)?.metadata.length === 0)
+  const noMetadata = $derived(format === 'unicode' ? unicodeDetails?.metadata.length === 0 :
+    details?.metadata.length === 0 && cells.some(cell => cell !== 0))
   const preset = $derived(aliases.some(alias => unicodeSource === '&uc ' + alias.code) ? unicodeSource : '')
   const expanded = $derived(unicodeBinding && expandStudioUnicodeBinding(unicodeBinding))
-  const writable = $derived(status.state === 'unlocked' && !status.busy && !!selection && editor.usbSelection === selection)
+  const writable = $derived(!status.resetRequired && status.state === 'unlocked' && !status.busy && !!selection && editor.usbSelection === selection)
 
   $effect(() => {
     if (!selection) return
@@ -253,7 +254,7 @@
         {/each}
       {/if}
       {#if noMetadata}
-        <p id="usb-no-metadata">Firmware reports no editable parameter metadata for this behavior. Choose another behavior to write a binding.</p>
+        <p id="usb-no-metadata">This behavior accepts only two zero cells. Unicode requires an advertised numeric parameter set.</p>
       {/if}
       <Button disabled={!writable} onclick={() => editPosition()}>Cancel edits</Button>
       <Button variant="accentOutline" aria-describedby={noMetadata ? 'usb-no-metadata' : undefined}
@@ -261,7 +262,10 @@
     </fieldset>
   {/if}
   <p role="status" aria-atomic="true">{status.message ?? ''}</p>
-  {#if selection && editor.usbSelection === selection}
+  {#if status.resetRequired}
+    <p>Reset removes all saved overrides and unsaved keyboard settings.</p>
+    <Button variant="danger" disabled={status.state !== 'unlocked' || !!status.busy} onclick={restoreStock}>Reset settings</Button>
+  {:else if selection && editor.usbSelection === selection}
     <p>Save and discard apply to all unsaved keyboard settings. Restore stock resets all Studio settings, not only the selected position.</p>
     <div class="usb-actions">
       <Button variant="outline" disabled={!writable || !status.dirty} onclick={() => void session.saveChanges()}>Save keyboard settings</Button>

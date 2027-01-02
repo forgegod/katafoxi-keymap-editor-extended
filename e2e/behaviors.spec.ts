@@ -202,7 +202,7 @@ for (const source of ['Start', 'Clipboard']) {
   })
 }
 
-test('opaque definitions and stock overrides stay read-only and byte-preserved on actual export', async ({ page }) => {
+test('opaque definitions stay read-only and stock overrides allow creation on actual export', async ({ page }) => {
   const opaque = SOURCE.replace('/ {', `/ {
   behaviors {
     opaque: opaque { compatible = "zmk,behavior-tap-dance"; #binding-cells = <0>; vendor,extra = <1>; bindings = <&kp A>; };
@@ -215,11 +215,9 @@ test('opaque definitions and stock overrides stay read-only and byte-preserved o
       await expect(panel.getByRole('button', { name: 'Edit &opaque', exact: true })).toBeDisabled()
       await expect(panel.getByRole('button', { name: 'Use &opaque', exact: true })).toBeDisabled()
       await expect(panel.getByLabel('Behavior diagnostics &opaque', { exact: true })).toContainText('vendor,extra')
-    } else {
-      await expect(panel.getByRole('button', { name: 'New behavior', exact: true })).toBeDisabled()
-      await expect(panel.getByLabel('Behavior authoring availability')).toContainText('Reference coverage is incomplete')
+      await expect(panel).toContainText('Review unsupported source externally and reload')
     }
-    await expect(panel).toContainText('Review unsupported source externally and reload')
+    await expect(panel.getByRole('button', { name: 'New behavior', exact: true })).toBeEnabled()
     await panel.getByRole('button', { name: 'Close', exact: true }).click()
     expect(await copyKeymap(page)).toBe(source)
   }

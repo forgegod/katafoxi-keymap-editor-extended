@@ -1,5 +1,8 @@
 import {
   clipShownLayers,
+  withHoldTapEdits,
+  protectedTimingResets,
+  restoreProtectedTimings,
   comboChordOverlap,
   comboChordOverlapPartners,
   comboKeysIssue,
@@ -22,7 +25,7 @@ import {
   type ZmkConditionalLayer,
   type ZmkHoldTap
 } from '@keymap-editor/keymap-core'
-import { cloneLayout, cloneParsedKeymap, cloneSensorBinding } from './keymap-clone'
+import { cloneLayout, cloneParsedKeymap, cloneSensorBinding, timingResetNotice } from './keymap-clone'
 import { declaredSensorCount, deriveSensorMetadata, sensorMetadataForKeymap, sensorSlotCount } from '../sensor-metadata'
 import { HISTORY_LIMIT } from './types'
 import type { EditorState } from './state.svelte'
@@ -330,11 +333,21 @@ export function armRgbLayerRecipeForNextUpdate(this: EditorState, ensure: boolea
   this._rgbLayerRecipeOnNextUpdate = ensure
 }
 
+// Timing events staged before a reload may arrive after ownership changed.
+// Check the list before projecting it onto the named definitions.
+function applyTimingList(editor: EditorState, model: ParsedKeymap, holdTaps: ZmkHoldTap[]) {
+  const draft = { ...model, holdTaps }
+  const resets = protectedTimingResets(draft, model)
+  if (!resets.length) return withHoldTapEdits(model, holdTaps)
+  editor.saveNotice = { kind: 'warning', messages: timingResetNotice(resets) }
+  return withHoldTapEdits(model, restoreProtectedTimings(draft, model).holdTaps ?? [])
+}
+
 /** Replace hold-tap nodes on the draft. Save rewrites those nodes in the keymap. */
 export function updateHoldTaps(this: EditorState, holdTaps: ZmkHoldTap[]) {
   const km = this.draftKeymap
   if (!km) return
-  this.updateKeymap({ ...km, holdTaps })
+  this.updateKeymap(applyTimingList(this, km, holdTaps))
 }
 
 /** Replace conditional-layer rules on the draft. An empty list drops the block on save. */
@@ -348,7 +361,7 @@ export function updateKeymap(this: EditorState, next: ParsedKeymap, layerSnapsho
   if (refuseFirmwareEdit(this)) return
   const stagedHoldTaps = this._holdTapsOnNextUpdate
   this._holdTapsOnNextUpdate = null
-  if (stagedHoldTaps) next = { ...next, holdTaps: stagedHoldTaps }
+  if (stagedHoldTaps) next = applyTimingList(this, next, stagedHoldTaps)
   const stagedRgb = this._rgbLayerRecipeOnNextUpdate
   this._rgbLayerRecipeOnNextUpdate = null
   if (stagedRgb === true) next = { ...next, rgbLayerRecipe: true }

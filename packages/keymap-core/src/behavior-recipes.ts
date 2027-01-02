@@ -5,7 +5,8 @@
 
 import {
   findNamedBlock,
-  matchBrace,
+  rootBlock,
+  formatBehaviorRoot,
   scanDts,
   type DtsScan
 } from './dts-scan.js'
@@ -281,18 +282,15 @@ export function spliceRgbLayerRecipeIntoDts(source: string): string {
   const scan = scanDts(source)
   if (dtsHasRgbLayerNode(source, scan)) return source
   const eol = dominantEol(source)
-  const { masked } = scan
   const edits: TextEdit[] = []
   const found = findNamedBlock(source, scan, 'behaviors')
   if (found) {
     const indent = contentIndent(source, found.openBrace)
     edits.push(insertAtLine(source, found.closeBrace, formatRgbLayerNode(indent, eol), eol))
   } else {
-    const root = /\/\s*\{/.exec(masked)
-    if (!root) return source
-    const open = root.index + root[0].length - 1
-    // Ensure brace match exists so we insert inside root.
-    if (matchBrace(masked, open) < 0) return source
+    const root = rootBlock(scan)
+    if (!root) return source + formatBehaviorRoot(source, formatRgbLayerNode('        ', eol), eol)
+    const { open } = root
     const indent = contentIndent(source, open)
     const text = [
       `${indent}behaviors {`,

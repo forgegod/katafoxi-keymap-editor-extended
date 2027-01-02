@@ -90,7 +90,7 @@ export interface ZmkBehaviorDefinition {
   cellProperty: '#binding-cells' | '#sensor-binding-cells'
   arity: number
   bindings: string[]
-  properties: Record<string, number | string | true>
+  properties: Record<string, number | number[] | string | true>
   editable: boolean
   diagnostics: string[]
 }
@@ -119,6 +119,8 @@ export interface ParsedKeymap {
    * An array, including empty, is the editor's list and Save rewrites it.
    */
   holdTaps?: ZmkHoldTap[]
+  /** Load-only timing restrictions from the source and selected template. */
+  readOnlyHoldTapCodes?: string[]
   /**
    * Named ZMK macros. Absent preserves source macros; an explicit list is a
    * managed model and may be spliced only against the matching source.

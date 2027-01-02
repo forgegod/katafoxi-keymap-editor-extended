@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addHostLanguage,
   assignHostLanguageLayout,
-  getSharpMipDisplayCatalog,
+  getSharpMipDisplayCatalog, parseDtsKeymap, parseKeymap,
   type ParsedKeymap
 } from '@keymap-editor/keymap-core'
 import {
@@ -449,6 +449,28 @@ describe('publishKeymap', () => {
 
     expect(editor.saveNotice?.kind).toBe('error')
     expect(editor.saveNotice?.messages).toEqual(['Branch changed on GitHub — reload'])
+  })
+
+  it.each(['local', 'github'] as const)('uses the refreshed %s source and definitions after publication', async source => {
+    const code = '/ { behaviors { repeat: stable { compatible = "zmk,behavior-key-repeat"; #binding-cells = <0>; }; }; keymap { compatible = "zmk,keymap"; base { bindings = <&kp M>; }; }; };'
+    const keymap = parseKeymap(parseDtsKeymap(code, { keyboard: 'lark' }))
+    const github = { repository: 'owner/config', branch: 'main', headSha: 'old' }
+    await editor.selectKeyboard(source === 'github'
+      ? { source, github, layout, keymap: km('A') }
+      : { source, layout, keymap: km('A') })
+    editor.updateKeymap(km('M'))
+    const layoutDiscoveryInput = { explicit: true, sourceRevision: 'new', sourceId: 'owner/config', code }
+    expect(await publishKeymap(editor, {
+      write: async () => ({}),
+      reload: async () => source === 'github'
+        ? { keymap, headSha: 'new', layoutDiscoveryInput }
+        : { keymap, originalSource: code }
+    })).toBe(true)
+    expect(editor._baselineClipboardSource).toBe(code)
+    expect(editor.layerOperationSnapshot?.source).toBe(code)
+    expect(editor.layerOperationSnapshot?.sourceModel.behaviorSourceFingerprint).toBe(keymap.behaviorSourceFingerprint)
+    expect(editor.draftKeymap?.behaviorDefinitions?.[0].nodeName).toBe('stable')
+    expect(editor.isFirmwareDirty()).toBe(false)
   })
 
   it('stores the reloaded GitHub head sha after a successful commit', async () => {

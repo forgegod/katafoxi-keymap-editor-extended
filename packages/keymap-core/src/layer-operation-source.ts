@@ -1,9 +1,9 @@
-import { assertCanSpliceKeymap, findKeymapLayerNodes, parseDtsKeymap } from './dts-keymap.js'
+import { assertCanSpliceKeymap, findKeymapLayerNodes, numericCells, parseDefines, parseDtsKeymap } from './dts-keymap.js'
 import { encodeKeyBinding, encodeKeymap, loadBehaviorsData, parseKeyBinding, parseKeymap } from './keymap.js'
-import { findNamedBlock, iterateChildNodes, scanDts, tokenizeBindingsDetailed, type DtsChildNode, type DtsScan } from './dts-scan.js'
+import { chosenRoot, findNamedBlock, iterateChildNodes, scanDts, tokenizeBindingsDetailed, type DtsChildNode, type DtsScan } from './dts-scan.js'
 import { spliceRgbLayerRecipeIntoDts } from './behavior-recipes.js'
 import { behaviorDefinitionsFingerprint, parseDtsBehaviorDefinitions } from './behavior-definitions.js'
-import { collectSourceDefinitions } from './zmk-macros.js'
+import { collectSourceDefinitions, rootBlock, sourceCoverageComplete } from './zmk-macros.js'
 import { dominantEol } from './eol.js'
 import type { ParsedKeymap } from './types.js'
 
@@ -12,13 +12,6 @@ function fail(path: string, detail: string): never {
 }
 
 type Property = { value: string; start: number; end: number }
-// Closed, explicit stock/module policy. Quoted/local includes never qualify.
-const stockIncludes = new Set([
-  'behaviors.dtsi', 'behaviors/unicode.dtsi',
-  'dt-bindings/zmk/keys.h', 'dt-bindings/zmk/modifiers.h', 'dt-bindings/zmk/bt.h',
-  'dt-bindings/zmk/outputs.h', 'dt-bindings/zmk/rgb.h', 'dt-bindings/zmk/backlight.h',
-  'dt-bindings/zmk/ext_power.h', 'dt-bindings/zmk/pointing.h'
-])
 const stock = new Map(loadBehaviorsData().map(def => [def.code, def]))
 /** A deliberately closed source subset: every non-comment byte needs an owner. */
 function properties(source: string, scan: DtsScan, start: number, end: number, children: DtsChildNode[], allowed: string[], path: string): Map<string, Property> {
@@ -59,9 +52,9 @@ function bindingValues(prop: Property | undefined, path: string, single = false)
   }
 }
 
-function uintValues(prop: Property | undefined, path: string) {
+function uintValues(prop: Property | undefined, path: string, defines: Record<string, string>) {
   if (!prop) return
-  const value = scanDts(prop.value).masked
+  const value = numericCells(scanDts(prop.value).masked, defines)
   if (!/^<[^<>]*>$/.test(value) || value.slice(1, -1).trim().split(/\s+/).filter(Boolean).some(token => !/^(0|[1-9][0-9]*)$/.test(token))) fail(path, 'unsupported integer spelling or expression')
 }
 
@@ -81,17 +74,21 @@ function canonicalRgbNode(): string {
 
 export function sourceModelFingerprint(keymap: ParsedKeymap): string {
   const encoded = encodeKeymap(keymap)
+  const named = (encoded.behaviorDefinitions ?? []).filter(item => item.compatible === 'zmk,behavior-hold-tap')
   const graph = {
     layers: encoded.layers,
     combos: (encoded.combos ?? []).map(c => ({ ...c, layers: c.layers?.length ? c.layers : undefined })),
     conditionalLayers: (encoded.conditionalLayers ?? []).map(r => ({ ...r, ifLayers: [...r.ifLayers].sort((a, b) => a - b) })),
-    holdTaps: (encoded.holdTaps ?? []).map(({ params: _params, ...holdTap }) => ({
-      ...holdTap,
-      nodeName: holdTap.override ? undefined : holdTap.nodeName || holdTap.code.slice(1),
-      bindings: holdTap.override ? undefined : holdTap.bindings?.length ? holdTap.bindings : ['&kp', '&kp']
-    })),
+    holdTaps: (encoded.holdTaps ?? []).filter(node => node.override).map(({ params: _params, ...node }) => node),
     sensorBindings: encoded.sensorBindings ?? encoded.layers.map(() => []),
-    // Hold-taps are already represented by their legacy view above.
+    // Project named fields into the same representation as legacy-only presets.
+    namedHoldTaps: named.map(item => ({
+      code: item.code, nodeName: item.nodeName, bindings: item.bindings, ...item.properties
+    })).concat((encoded.holdTaps ?? []).filter(node => !node.override && !named.some(item => item.code === node.code)).map(node => ({
+      code: node.code, nodeName: node.nodeName || node.code.slice(1), bindings: node.bindings ?? ['&kp', '&kp'],
+      'tapping-term-ms': node.tappingTermMs, 'quick-tap-ms': node.quickTapMs,
+      'require-prior-idle-ms': node.requirePriorIdleMs, flavor: node.flavor
+    }))),
     behaviorDefinitions: behaviorDefinitionsFingerprint((encoded.behaviorDefinitions ?? []).filter(item => item.compatible !== 'zmk,behavior-hold-tap'))
   }
   const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable) :
@@ -103,14 +100,13 @@ export function inspectLayerOperationSource(source: string): { model: ParsedKeym
   const scan = scanDts(source)
   const dependency = /\b(?:DT_[A-Z0-9_]+|(?:ZMK_)?(?:KEYMAP_)?LAYER(?:S)?_(?:COUNT|LEN))\b/.exec(scan.masked)
   if (dependency) fail(`source token ${dependency[0]}`, 'unresolved devicetree/layer-count dependency')
-  const roots = [...scan.masked.matchAll(/\/\s*\{/g)]
-  if (roots.length !== 1) fail('source', 'expected exactly one root node')
-  const root = roots[0]
-  const open = root.index! + root[0].length - 1
-  const close = scan.braceIndex[open]
-  if (close < 0) fail('source', 'unclosed root')
-  const exterior = (scan.masked.slice(0, root.index) + scan.masked.slice(close + 1).replace(/^\s*;/, '')).replace(/^\s*#include\s+<([^>]+)>[^\S\n]*$/gm, (line, name: string) => stockIncludes.has(name) ? '' : line)
-  if (exterior.trim()) fail('source', `unverified include, overlay or token ${exterior.trim().slice(0, 100)}`)
+  const defines = parseDefines(source)
+  const root = rootBlock(scan)
+  if (!root || !sourceCoverageComplete(scan, source)) {
+    const directive = scan.masked.match(/^[ \t]*#(?:include|define|if|undef)[^\n]*/m)
+    fail('source', 'unverified include, overlay or token ' + (directive?.[0].trim().slice(0, 100) ?? ''))
+  }
+  const { open, close } = root
   const rootChildren = [...iterateChildNodes(scan, { bodyStart: open + 1, bodyEnd: close })]
   properties(source, scan, open + 1, close, rootChildren, [], 'root')
   const schemas = new Map<string, readonly string[]>()
@@ -119,6 +115,7 @@ export function inspectLayerOperationSource(source: string): { model: ParsedKeym
   const recipeDependencies = new Set<string>()
   const names = new Set<string>()
   for (const child of rootChildren) {
+    if (!child.label && chosenRoot.test(scan.masked.slice(child.nameStart, child.closeBrace + 1) + ';')) continue
     if (child.label || names.has(child.name) || !['keymap', 'combos', 'conditional_layers', 'behaviors'].includes(child.name)) fail(`root.${child.name}`, 'unverified or repeated source node')
     names.add(child.name)
     if (child.name === 'keymap') continue
@@ -166,7 +163,7 @@ export function inspectLayerOperationSource(source: string): { model: ParsedKeym
         const combo = child.name === 'combos'
         const p = properties(source, scan, node.openBrace + 1, node.closeBrace, [], combo ? ['bindings', 'key-positions', 'layers', 'timeout-ms', 'require-prior-idle-ms', 'slow-release'] : ['if-layers', 'then-layer'], path)
         if (combo) bindingValues(p.get('bindings'), `${path}.bindings`, true)
-        for (const [name, prop] of p) if (name !== 'bindings' && name !== 'slow-release') uintValues(prop, `${path}.${name}`)
+        for (const [name, prop] of p) if (name !== 'bindings' && name !== 'slow-release') uintValues(prop, path + '.' + name, combo ? {} : defines)
         if (p.has('slow-release') && p.get('slow-release')!.value !== '') fail(path, 'slow-release must be boolean')
       }
     }
@@ -188,7 +185,7 @@ export function inspectLayerOperationSource(source: string): { model: ParsedKeym
     if (props.has('display-name')) stringValue(props.get('display-name'), `layer ${node.name}.display-name`)
   }
   const raw = parseDtsKeymap(source)
-  if (raw.warnings.length) fail('source', raw.warnings.join(', '))
+  if (raw.warnings.some(warning => warning !== 'macros_expanded')) fail('source', raw.warnings.join(', '))
   const model = parseKeymap(raw)
   const encoded = encodeKeymap(model)
   const rawBindings = [...raw.layers.flat(), ...(raw.sensorBindings ?? []).flat(), ...(raw.combos ?? []).map(combo => combo.binding)]

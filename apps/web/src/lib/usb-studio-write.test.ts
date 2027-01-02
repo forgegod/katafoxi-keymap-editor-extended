@@ -80,6 +80,37 @@ describe('USB Studio settings writes', () => {
     vi.unstubAllGlobals()
   })
 
+  it('reports an editor change after confirmation and refuses the orphan reset', async () => {
+    session.disconnect()
+    let current = true
+    session = new UsbStudio(async () => false, next => { status = next }, () => () => current)
+    replies.getKeymap.keymap.getKeymap.layers[0].bindings[0].behaviorId = 0
+    await session.connect()
+    expect(status.resetRequired).toBe(true)
+    current = false
+    expect(await session.resetSettings()).toBe(false)
+    expect(status.message).toMatch(/Reset refused.*session changed/)
+    expect(vi.mocked(call_rpc).mock.calls.some(([, request]) => request.core?.resetSettings)).toBe(false)
+  })
+
+  it('keeps a clean orphaned connection clean after a rejected reset', async () => {
+    replies.getKeymap.keymap.getKeymap.layers[0].bindings[0].behaviorId = 0
+    await session.connect()
+    expect(status.resetRequired).toBe(true)
+    const normal = vi.mocked(call_rpc).getMockImplementation()!
+    vi.mocked(call_rpc).mockImplementation((conn, request) => request.core?.resetSettings
+      ? Promise.reject(new Error('Reset rejected')) : normal(conn, request))
+    expect(await session.resetSettings()).toBe(false)
+    expect(status).toMatchObject({ resetRequired: true, dirty: false, busy: false, message: 'Reset rejected' })
+  })
+
+  it('blocks saving when a fresh visible binding is an orphan', async () => {
+    replies.getKeymap.keymap.getKeymap.layers[0].bindings[0].behaviorId = 0
+    expect(await session.saveChanges()).toBe(false)
+    expect(status.resetRequired).toBe(true)
+    expect(vi.mocked(call_rpc).mock.calls.some(([, request]) => request.keymap?.saveChanges)).toBe(false)
+  })
+
   it('writes one metadata-accepted binding to its firmware layer ID without advancing the saved baseline', async () => {
     expect(await session.setBinding(0, 0, node())).toBe(true)
     expect(call_rpc).toHaveBeenCalledWith(expect.anything(), { keymap: { setLayerBinding: { layerId: 9, keyPosition: 0, binding: { behaviorId: 7, param1: 5, param2: 0 } } } })
@@ -237,7 +268,8 @@ describe('USB Studio settings writes', () => {
   })
 
   it.each([
-    { metadata: [], binding: node(0, 0), accepted: false },
+    { metadata: [], binding: node(0, 0), accepted: true },
+    { metadata: [], binding: node(1, 0), accepted: false },
     { metadata: [{ param1: [], param2: [] }], binding: node(0, 1), accepted: false },
     { metadata: [{ param1: [], param2: [] }], binding: node(0, 0), accepted: true },
     { metadata: [{ param1: [{ name: '', constant: 5 }], param2: [{ name: '', layerId: {} }] }], binding: node(5, 9), accepted: true },

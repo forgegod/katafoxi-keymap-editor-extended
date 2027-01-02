@@ -216,7 +216,7 @@ describe('filesystem one-file save domain', () => {
     expect(f.picked.createWritable).not.toHaveBeenCalled()
     expect(editor.filesystemRecovery!.baseline).toEqual(f.baseline)
   })
-  it.each(['code', 'bytes', 'sent', 'baseline', 'layer', 'stage'] as const)('refuses a malformed retained %s rather than adopting its intended bytes', async field => {
+  it.each(['code', 'bytes', 'sent', 'baseline', 'layer', 'stage'] as const)('quarantines malformed retained %s on open and keeps the independent draft', async field => {
     const f = await fixture()
     const attempt = editor.captureFilesystemSave()
     await editor.retainFilesystemAttempt(attempt)
@@ -234,11 +234,19 @@ describe('filesystem one-file save domain', () => {
     f.disk.bytes = [...malformed.bytes]
     editor.resetForTests()
     await editor.selectKeyboard({ source: 'filesystem', filesystem: { documentId: f.handles.documentId, baseline: f.baseline } })
-    await editor.restoreFilesystemDraft()
     const retained = await loadStoredDraft(identity)
+    expect(retained?.filesystem?.attempt).toBeUndefined()
+    expect(retained?.filesystem?.baseline).toEqual(f.baseline)
+    expect(retained?.draftKeymap).toEqual(f.draft)
+    expect(editor.saveNotice?.messages.join(' ')).toMatch(/previous save could not be verified/i)
+    expect(editor.hasPendingFirmwareRecovery).toBe(true)
+    expect(await editor.restoreFilesystemDraft()).toBe(true)
+    expect(editor.hasPendingFirmwareRecovery).toBe(false)
+    expect(editor.draftKeymap).toEqual(f.draft)
     expect(await filesystemSave.reconcileFilesystemSave(editor, f.env, f.handles, () => true)).toBe(false)
     expect(await loadStoredDraft(identity)).toEqual(retained)
-    expect(editor.hasPendingFirmwareRecovery).toBe(true)
+    expect(editor.baselineKeymap).toEqual(f.baseline.keymap)
+    if (field !== 'bytes') expect(await saveFilesystemKeymap(editor, f.env, f.handles)).toBe(false)
     expect(f.picked.createWritable).not.toHaveBeenCalled()
   })
   it.each(['original', 'intended'] as const)('keeps the %s attempt on reconciliation transaction failure', async diskState => {

@@ -1,3 +1,5 @@
+import { HOLD_TAP_FLAVORS } from './dts-behaviors.js'
+import { expandStudioUnicodeBinding } from './studio-unicode-binding.js'
 import { dominantEol } from './eol.js'
 import { behaviorDefinitionsFingerprint, behaviorGraphDefinitions, formatBehavior, normalizeBehaviorDefinitions, parseDtsBehaviorDefinitions } from './behavior-definitions.js'
 import keycodesData from '../data/zmk-keycodes.json' with { type: 'json' }
@@ -6,7 +8,7 @@ import {
   findNamedBlock,
   hasPreprocessorConditional,
   iterateChildNodes,
-  matchBrace,
+  rootBlock, chosenRoot,
   scanDts,
   tokenizeBindingsDetailed,
   type DtsChildNode,
@@ -24,7 +26,10 @@ const MACRO_COMPATIBLES: Record<string, number> = Object.assign(Object.create(nu
 })
 const ALLOWED_INCLUDES = new Set([
   'behaviors.dtsi',
-  'behaviors/macros.dtsi',
+  'behaviors/macros.dtsi', 'behaviors/unicode.dtsi',
+  'behaviors/sharp_mip_art_next.dtsi', 'behaviors/sharp_mip_central_style_next.dtsi',
+  'dt-bindings/zmk/rgb.h', 'dt-bindings/zmk/outputs.h', 'dt-bindings/zmk/backlight.h',
+  'dt-bindings/zmk/pointing.h', 'dt-bindings/zmk/ext_power.h',
   'dt-bindings/zmk/keys.h',
   'dt-bindings/zmk/modifiers.h',
   'dt-bindings/zmk/bt.h'
@@ -39,7 +44,13 @@ const ORDINARY_ARITY: Record<string, number> = {
   '&mt': 2,
   '&lt': 2,
   '&none': 0,
-  '&trans': 0
+  '&trans': 0,
+  '&uc': 2, '&sk': 1, '&mkp': 1, '&rgb_ug': 1, '&out': 1,
+  '&key_repeat': 0, '&gresc': 0, '&bootloader': 0, '&studio_unlock': 0
+}
+const requiredHeaders: Record<string, string> = {
+  '&uc': 'behaviors/unicode.dtsi', '&mkp': 'dt-bindings/zmk/pointing.h',
+  '&rgb_ug': 'dt-bindings/zmk/rgb.h', '&out': 'dt-bindings/zmk/outputs.h'
 }
 const CONTROL_CODES = new Set([
   '&macro_press', '&macro_release', '&macro_tap', '&macro_pause_for_release',
@@ -57,6 +68,8 @@ export type SourceDefinition = {
   properties: Map<string, Property>
   /** Schema adapter into the shared graph; never serialized as a macro. */
   behavior?: true
+  bare?: boolean
+  axis?: boolean
   sensor?: boolean
 }
 
@@ -251,7 +264,15 @@ function validateInvocation(binding: string, knownMacros: Map<string, number>, l
   const code = String(parsed.value)
   const args = parsed.params
   const expected = ORDINARY_ARITY[code] ?? knownMacros.get(code)
-  if ((code === '&kp' || code === '&kt') && !keycodeOperand(args[0])) {
+  if (code === '&uc') return expandStudioUnicodeBinding(parsed) ? null : 'Invalid Unicode alias or scalar pair'
+  if (['&mkp', '&out', '&rgb_ug'].includes(code)) {
+    const command = args[0]
+    const hsb = code === '&rgb_ug' && command?.value === 'RGB_COLOR_HSB' && command.params.length === 3 &&
+      command.params.every((cell, i) => !cell.params.length && uint32Token(String(cell.value)) && Number(cell.value) <= (i === 0 ? 360 : 100))
+    const known = command && !command.params.length && loadBehaviorsData().find(item => item.code === code)?.commands?.some(item => item.code === command.value)
+    if (!known && !hsb) return 'Unsupported command for ' + code
+  }
+  if (['&kp', '&kt', '&sk'].includes(code) && !keycodeOperand(args[0])) {
     return `${code} requires a catalog keycode operand`
   }
   if (code === '&mt' && (!modifierOperand(args[0]) || !keycodeOperand(args[1]))) {
@@ -289,7 +310,7 @@ function invocationCellCount(binding: string, knownMacros: Map<string, number>):
   return ORDINARY_ARITY[code] ?? knownMacros.get(code)
 }
 
-type InputDomain = 'code' | 'modifier' | 'layer' | 'profile'
+type InputDomain = 'uint' | 'code' | 'modifier' | 'layer' | 'profile'
 
 function intersectDomain(left: InputDomain | undefined, right: InputDomain): InputDomain | null {
   if (left === undefined || left === right) return right
@@ -300,7 +321,7 @@ function intersectDomain(left: InputDomain | undefined, right: InputDomain): Inp
 function leafDomains(binding: string): Array<InputDomain | undefined> {
   const node = parseKeyBinding(binding)
   switch (node.value) {
-    case '&kp': case '&kt': return ['code']
+    case '&kp': case '&kt': case '&sk': return ['code']
     case '&mt': return ['modifier', 'code']
     case '&lt': return ['layer', 'code']
     case '&mo': case '&to': case '&tog': case '&sl': return ['layer']
@@ -314,6 +335,7 @@ function domainAccepts(domain: InputDomain, node: KeyBindingNode | undefined, la
   if (!node) return false
   node = literalPlaceholder(node)
   switch (domain) {
+    case 'uint': return !node.params.length && uint32Token(String(node.value))
     case 'code': return keycodeOperand(node)
     case 'modifier': return modifierOperand(node)
     case 'layer': return layerOperand(node, layerCount)
@@ -330,6 +352,8 @@ function inferDomains(definitions: SourceDefinition[], layerCount: number | unde
     visited.add(definition.code)
     if (!definition.editable) return
     const inputs: Array<InputDomain | undefined> = Array.from({ length: definition.arity })
+    const adapter = definitions.find(item => item.definition === definition)
+    if (adapter?.axis) inputs[0] = 'uint'
     const pending: Array<number | undefined> = []
     for (const step of definition.steps) {
       if (step.kind === 'control') {
@@ -342,6 +366,10 @@ function inferDomains(definitions: SourceDefinition[], layerCount: number | unde
       const callee = byCode.get(code)
       if (callee) infer(callee)
       const domains = callee ? signatures.get(code) : leafDomains(step.binding)
+      if (adapter?.bare && (domains?.length !== 1 || !['code', 'layer'].includes(String(domains[0])) ||
+        (callee && !definitions.some(item => item.definition === callee && item.behavior)))) {
+        definition.diagnostics.push(code + ' must be a one-parameter code or layer behavior')
+      }
       if (!domains) definition.diagnostics.push(`${code} is a read-only macro dependency`)
       else {
         for (const [destination, input] of pending.entries()) {
@@ -490,16 +518,76 @@ function sourceDefinition(
   return { definition, node: child, container, properties }
 }
 
-export function rootBlock(scan: DtsScan): { open: number; close: number } | null {
-  const roots = [...scan.masked.matchAll(/\/\s*\{/g)]
-  if (roots.length !== 1) return null
-  const open = roots[0]!.index! + roots[0]![0].length - 1
-  const close = matchBrace(scan, open)
-  return close < 0 ? null : { open, close }
+export { rootBlock } from './dts-scan.js'
+
+// Only literal timing overrides are independent of definition ownership.
+function verifiedExterior(scan: DtsScan, source: string, root: { open: number; close: number }): boolean {
+  const start = scan.masked.lastIndexOf('/', root.open)
+  const mask = scan.masked.slice(0, start) + ' '.repeat(root.close + 1 - start) + scan.masked.slice(root.close + 1).replace(/^(\s*);/, '$1 ')
+  const seen = new Set<string>()
+  const directive = /[ \t]*#(?:include[ \t]+<([^>\n]+)>|define[ \t]+([A-Z_]\w*)[ \t]+(0|[1-9]\d*|0[xX][\da-fA-F]+))[ \t\r]*(?=\n|$)/y
+  const block = /(?:\/|&(mt|lt|uc))\s*\{/y
+  let cursor = 0
+  while (cursor < mask.length) {
+    if (/\s/.test(mask[cursor])) { cursor++; continue }
+    directive.lastIndex = cursor
+    const match = directive.exec(mask)
+    if (match) {
+      if (cursor >= start || mask.slice(mask.lastIndexOf('\n', cursor) + 1, cursor).trim()) return false
+      const [, header, name, number] = match
+      if (header) {
+        if (!ALLOWED_INCLUDES.has(header)) return false
+      } else {
+        if (seen.has(name) || Number(number) > 0xffffffff || KEYCODES.has(name) || /^(MOD_|RGB_|UC_|BT_|OUT_|MACRO_)/.test(name)) return false
+        seen.add(name)
+      }
+      cursor = directive.lastIndex
+      continue
+    }
+    block.lastIndex = cursor
+    const opening = block.exec(mask)
+    if (!opening) return false
+    const key = opening[1] ?? 'chosen'
+    if (seen.has(key)) return false
+    seen.add(key)
+    const close = scan.braceIndex[block.lastIndex - 1]
+    if (close < 0) return false
+    const terminator = /^\s*;/.exec(mask.slice(close + 1))
+    if (!terminator) return false
+    const body = mask.slice(block.lastIndex, close)
+    if (key === 'chosen') {
+      if (!chosenRoot.test(body)) return false
+    } else if (key === 'uc') {
+      if (!mask.includes('<behaviors/unicode.dtsi>') || !/^\s*default-mode\s*=\s*<\s*UC_MODE_(MACOS|LINUX|LINUX_ALT|WIN_COMPOSE|WIN_ALT|EMACS)\s*>\s*;\s*$/.test(body)) return false
+    } else if (!verifiedTiming(body, source.slice(block.lastIndex, close))) return false
+    cursor = close + 1 + terminator[0].length
+  }
+  return true
 }
 
-function declaredLabelCodes(scan: DtsScan): Set<string> {
+function verifiedTiming(body: string, raw: string): boolean {
+  if (!/;\s*$/.test(body)) return false
+  const fields = new Set<string>()
+  let offset = 0
+  for (const statement of body.split(';')) {
+    if (!statement.trim()) continue
+    const prop = /^\s*(tapping-term-ms|require-prior-idle-ms|quick-tap-ms|flavor)\s*=\s*(.*)\s*$/.exec(statement)
+    if (!prop || fields.has(prop[1])) return false
+    fields.add(prop[1])
+    if (prop[1] === 'flavor') {
+      const first = statement.indexOf('"')
+      const last = statement.lastIndexOf('"')
+      if (!/^\s*"[^"]*"\s*$/.test(prop[2]) ||
+          !HOLD_TAP_FLAVORS.some(item => item.id === raw.slice(offset + first + 1, offset + last))) return false
+    } else if (decimal(prop[2]) === null) return false
+    offset += statement.length + 1
+  }
+  return fields.size > 0
+}
+
+export function declaredLabelCodes(scan: DtsScan): Set<string> {
   const labels = new Set<string>()
+  for (const match of scan.masked.matchAll(/^\s*#define\s+(\w+)/gm)) labels.add('&' + match[1])
   for (const match of scan.masked.matchAll(/(?:^|[;{}])\s*([A-Za-z_]\w*)\s*:/gm)) labels.add(`&${match[1]}`)
   return labels
 }
@@ -517,7 +605,7 @@ function completeNodeBody(scan: DtsScan, start: number, end: number): boolean {
     cursor = child.closeBrace + 1 + terminator[0].length
   }
   remaining += scan.masked.slice(cursor, end)
-  const property = /\s*[#A-Za-z_][\w,\-]*\s*(?:=\s*(?:"[^"]*"|<[^<>]*>|\[[0-9a-fA-F\s]*\])(?:\s*,\s*(?:"[^"]*"|<[^<>]*>))*)?\s*;/y
+  const property = /\s*[#A-Za-z_][\w,\-]*\s*(?:=\s*(?:&[A-Za-z_]\w*|"[^"]*"|<[^<>]*>|\[[0-9a-fA-F\s]*\])(?:\s*,\s*(?:"[^"]*"|<[^<>]*>))*)?\s*;/y
   let offset = 0
   while (remaining.slice(offset).trim()) {
     property.lastIndex = offset
@@ -542,16 +630,7 @@ export function sourceCoverageComplete(scan: DtsScan, source: string): boolean {
   let end = 0
   for (let token = lexical.exec(source); token; token = lexical.exec(source)) end = lexical.lastIndex
   if (end !== source.length || !completeNodeBody(scan, root.open + 1, root.close)) return false
-  if (/^\s*#(?:define|undef|include\s+")/m.test(scan.masked)) return false
-  for (const include of scan.masked.matchAll(/^\s*#include\s+<([^>]+)>/gm)) {
-    if (!ALLOWED_INCLUDES.has(include[1]!)) return false
-  }
-  if (/\/(?:delete-node|delete-property)\//.test(scan.masked)) return false
-  const rootStart = scan.masked.lastIndexOf('/', root.open)
-  const beforeRoot = scan.masked.slice(0, rootStart).replace(/^\s*#include\s+<[^>]+>\s*$/gm, '')
-  const afterRoot = scan.masked.slice(root.close + 1).replace(/^\s*;/, '')
-  if (/\S/.test(beforeRoot) || /\S/.test(afterRoot)) return false
-  return true
+  return verifiedExterior(scan, source, root)
 }
 
 export function collectSourceDefinitions(source: string): { definitions: SourceDefinition[]; coverage: boolean; signatures: Map<string, InputDomain[]>; layerCount?: number } {
@@ -688,7 +767,9 @@ export function collectSourceDefinitions(source: string): { definitions: SourceD
       if (stock && !includes.has('behaviors.dtsi') && !(CONTROL_CODES.has(code) && includes.has('behaviors/macros.dtsi'))) {
         definition.diagnostics.push(`${code} requires a verified stock behavior include`)
       }
-      if (step.kind === 'behavior' && ['&kp', '&kt', '&mt', '&lt'].includes(code) && !includes.has('dt-bindings/zmk/keys.h')) {
+      const header = requiredHeaders[code]
+      if (header && !includes.has(header)) definition.diagnostics.push(code + ' requires ' + header)
+      if (step.kind === 'behavior' && ['&kp', '&kt', '&mt', '&lt', '&sk'].includes(code) && !includes.has('dt-bindings/zmk/keys.h')) {
         definition.diagnostics.push(`${code} requires the stock keys include`)
       }
       if (step.kind === 'behavior' && usesModifiers(parseKeyBinding(step.binding)) && !includes.has('dt-bindings/zmk/modifiers.h')) {
@@ -903,6 +984,11 @@ export function macroReferenceIndex(source: string, target: string): MacroRefere
   return sites
 }
 
+/** External behavior headers may hide incoming calls. They allow local edits only. */
+export function destructiveCoverage(source: string): boolean {
+  return !/^\s*#include\s+<behaviors\/sharp_mip_/m.test(scanDts(source).masked)
+}
+
 export function macroDeletePreflight(
   source: string,
   code: string,
@@ -913,7 +999,7 @@ export function macroDeletePreflight(
   if (!target || !target.definition.editable || !definitions.some(definition => definition.code === code)) {
     return { ok: false, sites: [], error: 'Macro is not a uniquely owned editable definition.' }
   }
-  if (!parsed.coverage) {
+  if (!parsed.coverage || !destructiveCoverage(source)) {
     return { ok: false, sites: [], error: 'Reference coverage is incomplete for this source.' }
   }
   const sites = macroReferenceIndex(source, code)

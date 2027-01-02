@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addHostLanguage, buildKeymapCode, cloneHostLegendView, parseDtsKeymap, parseKeyBinding, parseKeymap,
-  type ParsedKeymap
+  ensureHoldTapPreset, replaceHoldTapTiming, type ParsedKeymap
 } from '@keymap-editor/keymap-core'
+import { initialLayerSnapshot, layerBaselineFingerprint } from './editor/layer-operation-state'
 import * as draftStorage from './draft-storage'
 import {
   buildDraftIdentity,
@@ -11,6 +12,7 @@ import {
   loadStoredDraft,
   saveStoredDraft
 } from './draft-storage'
+import { buildMacroPreview, captureMacroDocument, confirmMacroPreview } from './macro-editor'
 import { editor } from './editor.svelte.js'
 import {
   hostAssembliesSettingId,
@@ -367,6 +369,343 @@ describe('editor publish / draft persistence', () => {
     expect(editor.draftKeymap!.holdTaps).toEqual(loaded.holdTaps)
     expect(editor.baselineKeymap!.holdTaps).toEqual(loaded.holdTaps)
 
+    confirm.mockRestore()
+  })
+
+  it.each(['demo', 'clipboard'] as const)('restores first authored definitions on a bare %s baseline', async source => {
+    const keyboard = 'first-' + source
+    const code = '#include <behaviors.dtsi>\n#include <dt-bindings/zmk/keys.h>\n/ { keymap { compatible = "zmk,keymap"; base { bindings = <&kp A>; }; }; };'
+    const selection = { source, keymap: km('A', keyboard), layout: [{ x: 0, y: 0 }], originalSource: code, clipboardOriginalSource: code }
+    const identity = buildDraftIdentity({ source, keyboard })!
+    await deleteStoredDraft(identity)
+    await editor.selectKeyboard(selection)
+    const doc = captureMacroDocument(editor)
+    const preview = buildMacroPreview(doc, {
+      ...doc.keymap,
+      macros: [{ code: '&type_b', label: 'type_b', nodeName: 'type_b', container: 'macros', arity: 0,
+        steps: [{ kind: 'behavior', binding: '&kp B' }], editable: true, diagnostics: [] }],
+      behaviorDefinitions: [{ code: '&dance', label: 'dance', nodeName: 'stable', compatible: 'zmk,behavior-tap-dance',
+        cellProperty: '#binding-cells', arity: 0, bindings: ['&kp A'], properties: {}, editable: true, diagnostics: [] }]
+    })
+    confirmMacroPreview(editor, doc, preview)
+    await editor.flushPendingPersist()
+    editor.resetForTests()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await editor.selectKeyboard(selection)
+    expect(editor.draftKeymap?.macros?.[0].code).toBe('&type_b')
+    expect(editor.draftKeymap?.behaviorDefinitions?.[0].code).toBe('&dance')
+    expect(editor.draftKeymap?.macroSourceFingerprint).toBe(preview.keymap.macroSourceFingerprint)
+    expect(editor.draftKeymap?.behaviorSourceFingerprint).toBe(preview.keymap.behaviorSourceFingerprint)
+    expect(editor.isFirmwareDirty()).toBe(true)
+    confirm.mockRestore()
+    await deleteStoredDraft(identity)
+  })
+
+  it.each(['local', 'github'] as const)('checks first definition recovery against the original %s revision', async source => {
+    const keyboard = 'new-definition-' + source
+    const code = '/ { keymap { compatible = "zmk,keymap"; base { bindings = <&kp A>; }; }; };'
+    const base = { keymap: km('A', keyboard), layout: [{ x: 0, y: 0 }] }
+    const selection = source === 'github'
+      ? { ...base, source, github: { repository: 'owner/config', branch: 'main', headSha: 'first', keymapPath: 'config/new.keymap' },
+          layoutDiscoveryInput: { explicit: true, code } }
+      : { ...base, source, originalSource: code }
+    await editor.selectKeyboard(selection)
+    const identity = editor.currentDraftIdentity()!
+    const authored = parseDtsKeymap(code.replace('/ {', '/ { behaviors { repeat: stable { compatible = "zmk,behavior-key-repeat"; #binding-cells = <0>; usage-pages = <7>; }; };'))
+    editor.updateKeymap({ ...base.keymap, behaviorDefinitions: authored.behaviorDefinitions, behaviorSourceFingerprint: authored.behaviorSourceFingerprint })
+    await editor.flushPendingPersist()
+    expect((await loadStoredDraft(identity))?.layerOperation?.baselineSource).toBe(code)
+    editor.resetForTests()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await editor.selectKeyboard(selection)
+    expect(editor.draftKeymap?.behaviorDefinitions?.[0].code).toBe('&repeat')
+    expect(editor.baselineKeymap?.behaviorDefinitions).toBeUndefined()
+    confirm.mockRestore()
+    await deleteStoredDraft(identity)
+  })
+
+  it('preserves explicit deletion of the last Demo macro across recovery', async () => {
+    const source = 'demo'
+    const keyboard = 'last-macro'
+    const identity = buildDraftIdentity({ source, keyboard })!
+    const originalSource = '#include <behaviors.dtsi>\n#include <dt-bindings/zmk/keys.h>\n/ { macros { type_b: type_b { compatible = "zmk,behavior-macro"; #binding-cells = <0>; bindings = <&kp B>; }; }; keymap { compatible = "zmk,keymap"; base { bindings = <&kp A>; }; }; };'
+    const selection = { source: 'demo' as const, originalSource, keymap: parseKeymap(parseDtsKeymap(originalSource, { keyboard })), layout: [{ x: 0, y: 0 }] }
+    await editor.selectKeyboard(selection)
+    const doc = captureMacroDocument(editor)
+    expect(doc.keymap.macros).toHaveLength(1)
+    confirmMacroPreview(editor, doc, buildMacroPreview(doc, { ...doc.keymap, macros: [] }))
+    await editor.flushPendingPersist()
+    editor.resetForTests()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await editor.selectKeyboard(selection)
+    expect(editor.draftKeymap?.macros).toEqual([])
+    expect(editor.isFirmwareDirty()).toBe(true)
+    confirm.mockRestore()
+    await deleteStoredDraft(identity)
+  })
+
+  it.each(['#ifdef OPTIONAL\n#define FLAG 1\n#endif\n', '#define TERM 220\n&mt { tapping-term-ms = <TERM>; };\n']
+    .flatMap(preamble => [true, false].map(useTemplate => ({ preamble, useTemplate }))))(
+    'keeps timing edited during the first preset publish (template $useTemplate) with $preamble', async ({ preamble, useTemplate }) => {
+      const layout = [{ x: 0, y: 0 }]
+      const pattern = preamble + '/ { keymap { compatible = "zmk,keymap"; {{rendered_layers}} }; };'
+      const template = useTemplate ? pattern : undefined
+      const originalSource = pattern.replace('{{rendered_layers}}', 'base { bindings = <&kp A>; };')
+      const read = (text: string) => parseKeymap(parseDtsKeymap(text, { keyboard: 'preset-publish' }))
+      const keymap = read(originalSource)
+      await editor.selectKeyboard({ source: 'local', layout, keymap, originalSource })
+      const identity = editor.currentDraftIdentity()!
+      editor.armHoldTapsForNextUpdate(ensureHoldTapPreset(keymap.holdTaps, '&hm'))
+      editor.updateKeymap({ ...keymap, layers: [[parseKeyBinding('&hm LSHFT A')]] })
+      const sent = editor.draftKeymap!
+      editor.captureLayerOperationSnapshot(sent)
+      const saved = buildKeymapCode(layout, sent, { originalSource, template }).code
+      editor.updateHoldTaps(replaceHoldTapTiming(sent.holdTaps, '&hm', { tappingTermMs: 187 }))
+      editor._baselineClipboardSource = saved
+      editor.applyPublished(read(saved), undefined, sent)
+      const check = (term: number) => {
+        const draft = editor.draftKeymap!
+        expect(draft.behaviorDefinitions?.[0].properties['tapping-term-ms']).toBe(term)
+        const built = buildKeymapCode(layout, draft, { originalSource: saved, template })
+        expect(built.code).toContain(preamble)
+        expect(built.code).toContain('tapping-term-ms = <' + term + '>;')
+        expect(built.code.split('hm:')).toHaveLength(2)
+      }
+      check(187)
+      editor.undo()
+      check(280)
+      editor.redo()
+      check(187)
+      await editor.flushPendingPersist()
+      await deleteStoredDraft(identity)
+    })
+
+  it.each((['local', 'github'] as const).flatMap(source =>
+    [false, true].flatMap(template => ['timing', 'preset'].map(edit => ({ source, template, edit })))
+  ))('can save live edits, undo and redo across a $source $edit publish (template $template)', async ({ source, template, edit }) => {
+    const keyboard = [source, edit, template].join('-')
+    const layout = [{ x: 0, y: 0 }, { x: 1, y: 0 }]
+    const pattern = '#include <behaviors.dtsi>\n#include <dt-bindings/zmk/keys.h>\n#include <dt-bindings/zmk/modifiers.h>\n/ { ' +
+      'macros { first: first { compatible = "zmk,behavior-macro"; #binding-cells = <0>; bindings = <&kp A>; }; }; ' +
+      'behaviors { dual: dual { compatible = "zmk,behavior-hold-tap"; #binding-cells = <2>; bindings = <&kp>, <&kp>; tapping-term-ms = <200>; }; }; ' +
+      'keymap { compatible = "zmk,keymap"; {{rendered_layers}} }; };'
+    const originalSource = pattern.replace('{{rendered_layers}}', 'base { bindings = <&kp A &kp B>; };')
+    const read = (text: string) => parseKeymap(parseDtsKeymap(text, { keyboard }))
+    const keymap = read(originalSource)
+    await editor.selectKeyboard(source === 'local' ? { source, keymap, layout, originalSource } : {
+      source, keymap, layout, github: { repository: 'owner/config', branch: keyboard, headSha: 'before' },
+      layoutDiscoveryInput: { explicit: true, code: originalSource }
+    })
+    const identity = editor.currentDraftIdentity()!
+    const timing = (tappingTermMs: number) => editor.updateHoldTaps(
+      replaceHoldTapTiming(editor.draftKeymap!.holdTaps, '&dual', { tappingTermMs }))
+    if (edit === 'timing') timing(150)
+    else {
+      editor.armHoldTapsForNextUpdate(ensureHoldTapPreset(keymap.holdTaps, '&hm'))
+      editor.updateKeymap({ ...keymap, layers: [[parseKeyBinding('&hm LSHFT A'), parseKeyBinding('&kp B')]] })
+    }
+    const sent = editor.draftKeymap!
+    editor.captureLayerOperationSnapshot(sent)
+    const options = { template: template ? pattern.replace('bindings = <&kp A>;', 'bindings = <&kp Z>;') : undefined }
+    const saved = buildKeymapCode(layout, sent, { originalSource, ...options }).code
+    editor.updateKeymap({ ...sent, layers: [[sent.layers[0][0], parseKeyBinding('&kp C')]] })
+    timing(170)
+    editor.undo()
+    const reloaded = read(saved)
+    editor._baselineClipboardSource = saved
+    editor.applyPublished(reloaded, undefined, sent)
+    const saveAgain = (term: number, key: string, preset = edit === 'preset') => {
+      const current = editor.draftKeymap!
+      const code = buildKeymapCode(layout, current, { originalSource: saved, ...options }).code
+      expect(current.behaviorSourceFingerprint).toBe(reloaded.behaviorSourceFingerprint)
+      expect(current.macroSourceFingerprint).toBe(reloaded.macroSourceFingerprint)
+      expect(code).toContain('tapping-term-ms = <' + term + '>;')
+      expect(code).toContain('&kp ' + key)
+      if (template) expect(code).toContain('bindings = <&kp Z>;')
+      if (preset) {
+        expect(code).toContain('&hm LSHFT A')
+        expect(code.split('hm:')).toHaveLength(2)
+      }
+    }
+    const publishedTerm = edit === 'timing' ? 150 : 200
+    saveAgain(publishedTerm, 'C')
+    editor.redo()
+    saveAgain(170, 'C')
+    editor.undo()
+    editor.undo()
+    saveAgain(publishedTerm, 'B')
+    editor.undo()
+    saveAgain(200, 'B', false)
+    editor.redo()
+    saveAgain(publishedTerm, 'B')
+    await editor.flushPendingPersist()
+    await deleteStoredDraft(identity)
+  })
+
+  it.each(['demo', 'local', 'clipboard', 'github'] as const)('keeps %s undo and redo paired to the published source after an in-flight edit', async source => {
+    const keyboard = 'history-' + source
+    const code = '/ { behaviors { repeat: stable { compatible = "zmk,behavior-key-repeat"; #binding-cells = <0>; usage-pages = <7>; }; }; keymap { compatible = "zmk,keymap"; base { bindings = <&kp A>; }; }; };'
+    const selection = (text: string) => {
+      const base = { layout: [{ x: 0, y: 0 }], keymap: parseKeymap(parseDtsKeymap(text, { keyboard })) }
+      if (source === 'github') return { ...base, source, github: { repository: 'owner/config', branch: 'history', headSha: 'new' },
+        layoutDiscoveryInput: { explicit: true, code: text } }
+      if (source === 'clipboard') return { ...base, source, clipboardOriginalSource: text }
+      return { ...base, source, originalSource: text }
+    }
+    await editor.selectKeyboard(selection(code))
+    const identity = editor.currentDraftIdentity()!
+    const edit = (value: string) => editor.updateKeymap({ ...editor.draftKeymap!, layers: [[parseKeyBinding('&kp ' + value)]] })
+    edit('B')
+    const sent = editor.draftKeymap!
+    editor.captureLayerOperationSnapshot(sent)
+    edit('C')
+    edit('D')
+    editor.undo()
+    const saved = code.replace('&kp A', '&kp B')
+    const reloaded = selection(saved)
+    if (source === 'clipboard') {
+      editor.clipboardOriginalSource = saved
+      editor.applyClipboardCopied(reloaded.keymap, sent)
+    } else {
+      editor._baselineClipboardSource = saved
+      editor.applyPublished(reloaded.keymap, undefined, sent)
+    }
+    editor.redo()
+    expect(editor.draftKeymap?.layers[0][0].params[0].value).toBe('D')
+    expect(editor.layerOperationSnapshot?.source).toBe(saved)
+    editor.undo()
+    editor.undo()
+    editor.undo()
+    expect(editor.layerOperationSnapshot?.sourceModel).toEqual(editor.baselineKeymap)
+    if (source === 'clipboard') expect(editor.clipboardOriginalSource).toBe(saved)
+    await editor.flushPendingPersist()
+    editor.resetForTests()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await editor.selectKeyboard(reloaded)
+    expect(editor.draftKeymap?.layers[0][0].params[0].value).toBe('A')
+    expect(editor.layerOperationSnapshot?.source).toBe(saved)
+    confirm.mockRestore()
+    await deleteStoredDraft(identity)
+  })
+
+  it.each([false, true])('restores a legacy Demo behavior draft without a source snapshot (generated fingerprint %s)', async fingerprint => {
+    const keyboard = 'legacy-behavior-' + fingerprint
+    const identity = buildDraftIdentity({ source: 'demo', keyboard })!
+    const keymap = km('A', keyboard)
+    const draft = parseKeymap(parseDtsKeymap('/ { behaviors { dance: stable { compatible = "zmk,behavior-tap-dance"; #binding-cells = <0>; bindings = <&none>; }; }; keymap { compatible = "zmk,keymap"; base { bindings = <&kp A>; }; }; };', { keyboard }))
+    if (!fingerprint) delete draft.behaviorSourceFingerprint
+    await saveStoredDraft(identity, draft)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await editor.selectKeyboard({ source: 'demo', keymap, layout: [{ x: 0, y: 0 }], originalSource: '/ { keymap { base { bindings = <&kp A>; }; }; };' })
+    expect(editor.draftKeymap?.behaviorDefinitions?.[0].code).toBe('&dance')
+    expect(editor.isFirmwareDirty()).toBe(true)
+    confirm.mockRestore()
+    await deleteStoredDraft(identity)
+  })
+
+  it('restores a legacy Demo layer draft with no stored source when the baseline fingerprint matches', async () => {
+    const selection = { source: 'demo' as const, keymap: km('A', 'legacy-demo'), layout: [{ x: 0, y: 0 }] }
+    await editor.selectKeyboard(selection)
+    const identity = editor.currentDraftIdentity()!
+    editor.updateKeymap(km('Z', 'legacy-demo'))
+    editor.layerOperationSnapshot = { ...editor.layerOperationSnapshot!, identityAware: true }
+    await editor.flushPendingPersist()
+    expect((await loadStoredDraft(identity))?.layerOperation?.baselineSource).toBeNull()
+    editor.resetForTests()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await editor.selectKeyboard({ ...selection, originalSource: '/ { keymap { base { bindings = <&kp A>; }; }; };' })
+    expect(editor.draftKeymap?.layers[0][0].params[0].value).toBe('Z')
+    confirm.mockRestore()
+    await deleteStoredDraft(identity)
+  })
+
+  it.each([
+    { code: '&mt', prefix: '#define TERM 220\n&mt { tapping-term-ms = <TERM>; };\n', body: '' },
+    { code: '&hm', prefix: '#define TERM 220\n', body: 'behaviors { hm: hm { compatible = "zmk,behavior-hold-tap"; #binding-cells = <2>; bindings = <&kp>, <&kp>; tapping-term-ms = <TERM>; }; };' },
+    { code: '&hm', prefix: '#include "custom.dtsi"\n', body: '' }
+  ].flatMap(row => [false, true].map(identityAware => ({ ...row, identityAware }))))(
+    'drops stale $code timing from $prefix drafts with identityAware=$identityAware', async ({ code, prefix, body, identityAware }) => {
+      const template = prefix + '/ { ' + body + ' keymap { compatible = "zmk,keymap"; {{rendered_layers}} }; };'
+      const originalSource = template.replace('{{rendered_layers}}', 'base { bindings = <' + code + ' LSHFT A &kp A>; };')
+      const keymap = parseKeymap(parseDtsKeymap(originalSource, { keyboard: 'lark' }))
+      const layout = [{ x: 0, y: 0 }, { x: 1, y: 0 }]
+      const identity = buildDraftIdentity({ source: 'local', keyboard: 'lark' })!
+      const old = { ...keymap, readOnlyHoldTapCodes: undefined }
+      const snapshot = { ...initialLayerSnapshot(old, originalSource), identityAware }
+      const draft = { ...old, layers: [[old.layers[0][0], parseKeyBinding('&kp Z')]],
+        holdTaps: [{ code, override: code === '&mt', tappingTermMs: code === '&mt' ? 150 : 190 }] }
+      await saveStoredDraft(identity, draft, { version: 1, baselineSource: originalSource, baselineFingerprint: layerBaselineFingerprint(old),
+        baselineIds: snapshot.ids, snapshot, view: { shown: [0], layer0Raw: false } })
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+      await editor.selectKeyboard({ source: 'local', keymap, originalSource, layout })
+      confirm.mockRestore()
+      const restored = editor.draftKeymap!
+      expect(restored.readOnlyHoldTapCodes).toContain(code)
+      expect(restored.holdTaps?.some(node => node.code === code)).toBeFalsy()
+      expect(buildKeymapCode(layout, restored, { originalSource, template }).code).toContain('&kp Z')
+    })
+
+  it('uses the loaded timing for a protected stock override in a draft without a snapshot', async () => {
+    const template = '#define TERM 220\n&mt { tapping-term-ms = <TERM>; };\n/ { keymap { compatible = "zmk,keymap"; {{rendered_layers}} }; };'
+    const originalSource = template.replace('<TERM>', '<200>').replace('{{rendered_layers}}', 'base { bindings = <&kp A>; };')
+    const keymap = { ...parseKeymap(parseDtsKeymap(originalSource, { keyboard: 'lark' })), readOnlyHoldTapCodes: ['&mt'] }
+    const layout = [{ x: 0, y: 0 }]
+    const identity = buildDraftIdentity({ source: 'local', keyboard: 'lark' })!
+    await saveStoredDraft(identity, { ...km('Z'), holdTaps: [
+      { code: '&mt', override: true, tappingTermMs: 150 }, { code: '&lt', override: true, tappingTermMs: 175 }
+    ] })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await editor.selectKeyboard({ source: 'local', originalSource, keymap, layout })
+    confirm.mockRestore()
+    const restored = editor.draftKeymap!
+    expect(restored.holdTaps?.find(node => node.code === '&mt')?.tappingTermMs).toBe(200)
+    expect(restored.holdTaps?.find(node => node.code === '&lt')?.tappingTermMs).toBe(175)
+    const built = buildKeymapCode(layout, restored, { originalSource, template })
+    expect(built.code).toContain('<TERM>')
+    expect(built.code).toContain('&kp Z')
+  })
+
+  it.each([false, true])('checks authored bindings during parser metadata migration (changed=%s)', async changed => {
+    const originalSource = '/ { behaviors { dual: dual { compatible = "zmk,behavior-hold-tap"; #binding-cells = <2>; bindings = <&kp>, <&kp>; hold-trigger-key-positions = <0>; }; }; keymap { compatible = "zmk,keymap"; base { bindings = <&kp A>; }; }; };'
+    const keymap = parseKeymap(parseDtsKeymap(originalSource, { keyboard: 'lark' }))
+    const old = parseKeymap(parseDtsKeymap(originalSource, { keyboard: 'lark' }))
+    delete old.behaviorDefinitions![0].properties['hold-trigger-key-positions']
+    old.behaviorSourceFingerprint = JSON.stringify(old.behaviorDefinitions)
+    if (changed) old.layers[0][0] = parseKeyBinding('&kp B')
+    const snapshot = initialLayerSnapshot(old, originalSource)
+    const layout = [{ x: 0, y: 0 }]
+    const identity = buildDraftIdentity({ source: 'local', keyboard: 'lark' })!
+    await saveStoredDraft(identity, { ...old, layers: [[parseKeyBinding('&kp Z')]] }, {
+      version: 1, baselineSource: originalSource, baselineFingerprint: layerBaselineFingerprint(old),
+      baselineIds: snapshot.ids, snapshot, view: { shown: [0], layer0Raw: false }
+    })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await editor.selectKeyboard({ source: 'local', originalSource, keymap, layout })
+    confirm.mockRestore()
+    if (changed) expect(editor.saveNotice?.messages[0]).toContain('not restored')
+    else {
+      expect(editor.draftKeymap!.behaviorSourceFingerprint).toBe(keymap.behaviorSourceFingerprint)
+      expect(buildKeymapCode(layout, editor.draftKeymap!, { originalSource }).code).toContain('&kp Z')
+    }
+  })
+
+  it('keeps definition metadata on legacy recovery and refuses a different source on the next restore', async () => {
+    const identity = buildDraftIdentity({ source: 'local', keyboard: 'lark' })!
+    const originalSource = '/ { behaviors { repeat: stable { compatible = "zmk,behavior-key-repeat"; #binding-cells = <0>; }; }; keymap { compatible = "zmk,keymap"; base { bindings = <&kp A>; }; }; };'
+    const loaded = { ...km('A'), ...parseKeymap(parseDtsKeymap(originalSource)), keyboard: 'lark' }
+    const selection = { source: 'local' as const, originalSource, layout: [{ x: 0, y: 0, row: 0, col: 0 }], keymap: loaded }
+    await saveStoredDraft(identity, km('Z'))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await editor.selectKeyboard(selection)
+    expect(editor.draftKeymap?.behaviorDefinitions?.[0].nodeName).toBe('stable')
+    expect(editor.draftKeymap?.behaviorSourceFingerprint).toBe(loaded.behaviorSourceFingerprint)
+    expect(editor.draftKeymap?.macros).toBeUndefined()
+    await editor.flushPendingPersist()
+    expect((await loadStoredDraft(identity))?.layerOperation?.baselineSource).toBe(originalSource)
+    editor.resetForTests()
+    await editor.selectKeyboard({ ...selection, originalSource: originalSource + '\n// changed' })
+    expect(editor.draftKeymap?.layers[0][0].params[0].value).toBe('A')
+    expect(editor.saveNotice?.messages[0]).toContain('not restored')
     confirm.mockRestore()
   })
 

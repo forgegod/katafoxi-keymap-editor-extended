@@ -195,6 +195,11 @@ export function diffKeymaps(
 
   const beforeCombos = comboMap(baseline)
   const afterCombos = comboMap(draft)
+  const retainedBefore = [...beforeCombos.keys()].filter(id => afterCombos.has(id))
+  const retainedAfter = [...afterCombos.keys()].filter(id => beforeCombos.has(id))
+  if (retainedBefore.some((id, i) => retainedAfter[i] !== id)) {
+    changes.push({ type: 'combo', id: 'List order', before: retainedBefore.join(' → '), after: retainedAfter.join(' → ') })
+  }
   const ids = new Set([...beforeCombos.keys(), ...afterCombos.keys()])
   for (const id of [...ids].sort()) {
     const before = beforeCombos.get(id) ?? ''

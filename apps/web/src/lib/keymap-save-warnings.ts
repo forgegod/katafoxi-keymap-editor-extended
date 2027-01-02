@@ -19,6 +19,7 @@ export const INFO_JSON_LAYOUT_TOOL_LINK: KeymapWarningLink = {
 export const KEYMAP_SAVE_WARNING_MESSAGES: Record<string, string> = {
   conditional_layers_unparsed:
     'Some conditional layer rules could not be read. The editor keeps the original rules and disables conditional layer editing.',
+  binding_comments_flattened: 'Reformatting changed bindings removes inline and multiline comments inside those bindings.',
   macros_expanded:
     'Macros were expanded to raw keycodes (for example VU → C_VOL_UP). #define lines in the keymap may now be unused.',
   generated_default_template:

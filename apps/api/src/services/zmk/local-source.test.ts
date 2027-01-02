@@ -1,3 +1,4 @@
+import { holdTapTemplateCases, sourcePresetCases } from '../../../../../packages/keymap-core/src/testing/hold-tap-templates.js'
 /**
  * Local adapter save/load against a temp copy of the vendored LARK fixture.
  */
@@ -7,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { encodeKeyBinding, ensureHoldTapPreset, InfoValidationError } from '@keymap-editor/keymap-core'
+import { encodeKeyBinding, ensureHoldTapPreset, InfoValidationError, isPrimaryKeymapJson, parseKeyBinding, replaceHoldTapTiming, withHoldTapEdits } from '@keymap-editor/keymap-core'
 import { config } from '../../config.js'
 import * as zmk from './local-source.js'
 
@@ -104,6 +105,129 @@ describe.each(['&hm', '&as'])('CHG-011 Local %s dependency selection', code => {
 })
 
 describe('local-source LARK fixture', () => {
+  it.each(sourcePresetCases)('retains Local JSON names for $kind $code (template $useTemplate)', row => {
+    const { json, source } = row.initial(zmk.loadLayout().length)
+    const file = path.join(tmpRoot, 'config/lark.keymap')
+    const companion = path.join(tmpRoot, 'config/keymap.json')
+    fs.writeFileSync(file, source)
+    fs.writeFileSync(companion, JSON.stringify(json))
+    if (row.template) fs.writeFileSync(file + '.template', row.template)
+    for (const key of ['C', 'D', 'E']) {
+      const draft = zmk.loadKeymap()
+      expect(draft.layer_names).toEqual(row.names)
+      draft.layers[0][0] = parseKeyBinding(row.binding(key))
+      zmk.saveLocalKeymap(draft)
+      const saved = JSON.parse(fs.readFileSync(companion, 'utf8'))
+      expect(isPrimaryKeymapJson(saved)).toBe(true)
+      expect(saved.layer_names).toEqual(row.names)
+      expect(fs.readFileSync(file, 'utf8')).not.toContain('layer_layer_')
+    }
+    expect(zmk.loadKeymap().layer_names).toEqual(row.names)
+  })
+
+  it.each(holdTapTemplateCases)('keeps $name through three Local saves (JSON $withJson)', row => {
+    const file = path.join(tmpRoot, 'config/lark.keymap')
+    const json = path.join(tmpRoot, 'config/keymap.json')
+    const keys = zmk.loadLayout().map((_, i) => i ? '&kp Z' : row.initial)
+    fs.writeFileSync(file, row.original(keys))
+    fs.writeFileSync(file + '.template', row.template)
+    if (row.withJson) fs.writeFileSync(json, JSON.stringify({
+      layers: [keys], holdTaps: row.initial.startsWith('&hm') ? ensureHoldTapPreset([], '&hm') : row.legacy
+    }))
+    for (const key of ['B', 'C', 'D']) {
+      if (!row.withJson) fs.rmSync(json, { force: true })
+      const draft = zmk.loadKeymap()
+      if (row.name === 'stock becomes symbolic') expect(draft.readOnlyHoldTapCodes).toContain('&mt')
+      draft.layers[0][0] = parseKeyBinding(row.binding(key))
+      zmk.saveLocalKeymap(draft)
+      const saved = fs.readFileSync(file, 'utf8')
+      expect(saved).toContain(row.keep)
+      expect(saved).toContain(row.binding(key))
+      expect(saved.split('hm:')).toHaveLength(row.template.split('hm:').length)
+    }
+  })
+
+  const opaque = 'opaque: opaque { compatible = "zmk,behavior-hold-tap"; #binding-cells = <2>; bindings = <&kp>, <&kp>; tapping-term-ms = <TERM>; };'
+  const editable = opaque.replaceAll('opaque', 'dual').replace('<TERM>', '<200>')
+  const variants = [
+    { name: 'plain', preamble: '', behaviors: '' },
+    { name: 'conditional', preamble: '#ifdef OPTIONAL\n#include <optional.dtsi>\n#endif\n', behaviors: '' },
+    { name: 'stock', preamble: '#define TERM 220\n&mt { tapping-term-ms = <TERM>; flavor = "balanced"; };\n', behaviors: '' },
+    { name: 'named', preamble: '#define TERM 220\n', behaviors: 'behaviors { ' + opaque + ' ' + editable + ' };' }
+  ]
+  it.each(variants.flatMap(row => [false, true].map(withJson => ({ ...row, withJson }))))(
+    'retains hold-taps across Local template saves ($name, JSON $withJson)', ({ preamble, behaviors, withJson }) => {
+      const file = path.join(tmpRoot, 'config/lark.keymap')
+      const layers = [zmk.loadLayout().map(() => '&kp A')]
+      const template = preamble + '#include <behaviors.dtsi>\n#include <dt-bindings/zmk/keys.h>\n/ { ' + behaviors + ' keymap { compatible = "zmk,keymap"; {{rendered_layers}} }; };'
+      fs.writeFileSync(file + '.template', template)
+      fs.writeFileSync(file, template.replace('{{rendered_layers}}', 'base { bindings = <' + layers[0].join(' ') + '>; };'))
+      if (withJson) fs.writeFileSync(path.join(tmpRoot, 'config/keymap.json'), JSON.stringify({ layers }))
+      for (const key of ['A', 'B', 'C']) {
+        if (!withJson) fs.rmSync(path.join(tmpRoot, 'config/keymap.json'), { force: true })
+        let draft = zmk.loadKeymap()
+        if (key === 'A') {
+          draft.holdTaps = ensureHoldTapPreset(draft.holdTaps, '&hm')
+          if (behaviors) draft = withHoldTapEdits(draft, replaceHoldTapTiming(draft.holdTaps, '&dual', { tappingTermMs: 150 }))
+        } else {
+          expect(draft.holdTaps?.some(node => node.code === '&hm')).toBe(true)
+        }
+        draft.layers[0][0] = parseKeyBinding('&hm LSHFT ' + key)
+        expect(zmk.saveLocalKeymap(draft).mode).toBe('template')
+        const saved = fs.readFileSync(file, 'utf8')
+        expect(saved).toContain(preamble)
+        if (behaviors) {
+          expect(saved).toContain(opaque)
+          expect(saved).toContain('tapping-term-ms = <150>;')
+          expect(saved).not.toContain('tapping-term-ms = <200>;')
+        }
+        expect(saved.split('hm:')).toHaveLength(2)
+        expect(saved).toContain('&hm LSHFT ' + key)
+        expect(fs.readFileSync(file + '.template', 'utf8')).toBe(template)
+      }
+    })
+
+  it('lets a newer Local template replace an unchanged behavior definition', () => {
+    const file = path.join(tmpRoot, 'config/lark.keymap')
+    const template = '/ { behaviors { pair: stable { compatible = "zmk,behavior-tap-dance"; #binding-cells = <0>; bindings = <&kp B>; }; }; keymap { compatible = "zmk,keymap"; {{rendered_layers}} }; };'
+    fs.writeFileSync(file + '.template', template)
+    fs.writeFileSync(file, template.replace('&kp B', '&kp A').replace('{{rendered_layers}}', 'base { bindings = <&none>; };'))
+    fs.writeFileSync(path.join(tmpRoot, 'config/keymap.json'), JSON.stringify({ layers: [zmk.loadLayout().map(() => '&kp Z')] }))
+    const loaded = zmk.loadKeymap()
+    expect(loaded.behaviorDefinitions?.[0].bindings).toEqual(['&kp A'])
+    zmk.saveLocalKeymap(loaded)
+    expect(zmk.loadKeymap().behaviorDefinitions?.[0].bindings).toEqual(['&kp B'])
+  })
+
+  it('saves JSON layers with a template-owned behavior and rejects an edit to that definition', () => {
+    const file = path.join(tmpRoot, 'config/lark.keymap')
+    const template = '/ { behaviors { pair: stable { compatible = "zmk,behavior-tap-dance"; #binding-cells = <0>; bindings = <&kp A>; }; }; keymap { compatible = "zmk,keymap"; {{rendered_layers}} }; };'
+    fs.writeFileSync(file + '.template', template)
+    fs.writeFileSync(file, template.replace('{{rendered_layers}}', 'base { bindings = <&kp A>; };'))
+    fs.writeFileSync(path.join(tmpRoot, 'config/keymap.json'), JSON.stringify({ layers: [zmk.loadLayout().map(() => '&kp Z')] }))
+    const loaded = zmk.loadKeymap()
+    expect(loaded.behaviorDefinitions?.[0].code).toBe('&pair')
+    expect(zmk.saveLocalKeymap(loaded).mode).toBe('template')
+    const saved = fs.readFileSync(file, 'utf8')
+    expect(saved).toContain('&kp Z')
+    expect(saved.split('pair:')).toHaveLength(2)
+    loaded.behaviorDefinitions![0].bindings = ['&kp B']
+    expect(() => zmk.saveLocalKeymap(loaded)).toThrow(/template/i)
+    expect(fs.readFileSync(file, 'utf8')).toBe(saved)
+  })
+
+  it('hydrates definitions and the raw revision even with a complete JSON cache', () => {
+    const originalSource = '/ { behaviors { sample: stable { compatible = "zmk,behavior-key-repeat"; #binding-cells = <0>; usage-pages = <7>; }; }; keymap { compatible = "zmk,keymap"; base { bindings = <&none>; }; }; };'
+    fs.writeFileSync(path.join(tmpRoot, 'config/lark.keymap'), originalSource)
+    fs.writeFileSync(path.join(tmpRoot, 'config/keymap.json'), JSON.stringify({layers: [['&kp Z']], holdTaps: [], sensorBindings: []}))
+    const loaded = zmk.loadKeymap()
+    expect(loaded.originalSource).toBe(originalSource)
+    expect(loaded.behaviorDefinitions?.[0].nodeName).toBe('stable')
+    expect(loaded.behaviorSourceFingerprint).toBeTruthy()
+    expect(loaded.macros).toBeUndefined()
+    expect(encodeKeyBinding(loaded.layers[0][0])).toBe('&kp Z')
+  })
+
   it('loads from .keymap with expanded macros when keymap.json is absent', () => {
     const loaded = zmk.loadKeymap()
     const binds = bindStrings(loaded)

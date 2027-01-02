@@ -32,6 +32,8 @@ export type PublishKeymapEditor = {
   displayConfig?: DisplayConfigReport | null
   readonly source: string | null
   githubMeta: GithubMeta | null
+  layoutDiscoveryInput?: KeyboardFilesResult['layoutDiscoveryInput'] | null
+  _baselineClipboardSource?: string | null
   layout: LayoutKey[] | null
   layoutKeyboard?: string
   beginPublish(): number
@@ -61,7 +63,7 @@ export async function publishKeymap(
     write: (sentDraft: ParsedKeymap, displayConfig?: CompanionConfigPatch) => Promise<unknown>
     reload: () => Promise<
       Pick<KeyboardFilesResult, 'keymap'> &
-        Partial<Pick<KeyboardFilesResult, 'layout' | 'headSha' | 'keymapPath' | 'ownershipMode' | 'jsonChoiceRequired' | 'displayConfig' | 'layoutKeyboard'>>
+        { originalSource?: string } & Partial<Pick<KeyboardFilesResult, 'layoutDiscoveryInput' | 'layout' | 'headSha' | 'keymapPath' | 'ownershipMode' | 'jsonChoiceRequired' | 'displayConfig' | 'layoutKeyboard'>>
     >
   }
 ): Promise<boolean> {
@@ -158,6 +160,8 @@ export async function publishKeymap(
         }
       }
       editor.displayConfig = reloaded.displayConfig ?? null
+      if (sourceAtStart === 'github') editor.layoutDiscoveryInput = reloaded.layoutDiscoveryInput ?? null
+      editor._baselineClipboardSource = reloaded.layoutDiscoveryInput?.code ?? reloaded.originalSource ?? null
       editor.applyPublished(reloaded.keymap, saveMeta, sentDraft)
       if (committedHostBaseline !== undefined && !receipt?.hostWritesOmitted) {
         editor.acceptHostRepoBaseline?.(committedHostBaseline)

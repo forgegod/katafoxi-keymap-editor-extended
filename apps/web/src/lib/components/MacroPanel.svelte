@@ -170,6 +170,7 @@
         </div>
       {:else if preview}
         <p aria-label="Binding replacement">{replacement || 'Review the resulting source. Confirm replaces the staged definition; Cancel keeps the document unchanged.'}</p>
+        {#each preview.warnings as warning}<p>{warning}</p>{/each}
         <pre aria-label="Macro source preview">{preview.code}</pre>
         <div class="definition-actions">
           <Button variant="accent" onclick={confirm}>Confirm changes</Button>

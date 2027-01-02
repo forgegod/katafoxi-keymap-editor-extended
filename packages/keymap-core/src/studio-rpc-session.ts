@@ -80,7 +80,7 @@ export type StudioRpcRefusalReason =
   | 'macro-definitions' | 'custom-behavior-definitions'
   | 'invalid-response' | 'unsupported-field' | 'invalid-active-layout'
   | 'binding-count-mismatch' | 'duplicate-layer-id' | 'duplicate-behavior-id'
-  | 'unknown-behavior-id' | 'missing-behavior-details'
+  | 'unknown-behavior-id' | 'orphaned-behavior-id' | 'missing-behavior-details'
   | 'invalid-binding' | 'invalid-location' | 'metadata-refusal' | 'missing-unicode-parameter-set'
 
 export type StudioRpcRefusal = { status: 'refused'; reason: StudioRpcRefusalReason; path: string }
@@ -265,6 +265,9 @@ function validateSession(input: unknown): StudioRpcSessionResponses {
       const bindingPath = `${path}.bindings.${bi}`
       const binding = record(value, ['behaviorId', 'param1', 'param2'], bindingPath)
       const behaviorId = integer(binding.behaviorId, `${bindingPath}.behaviorId`, -0x80000000, 0x7fffffff)
+      // Only a visible, unadvertised zero is an orphan. Firmware may
+      // advertise ID zero, and hidden tail cells are padding.
+      requireValid(behaviorId !== 0 || behaviorIds.has(0), bindingPath + '.behaviorId', 'orphaned-behavior-id')
       requireValid(behaviorIds.has(behaviorId), `${bindingPath}.behaviorId`, 'unknown-behavior-id')
       integer(binding.param1, `${bindingPath}.param1`)
       integer(binding.param2, `${bindingPath}.param2`)
@@ -410,6 +413,9 @@ function matchesParameter(option: StudioParameterValue, value: number, layers: n
 export function studioParameterSet(details: StudioBehaviorDetails, param1: number, param2: number, layers: number[]) {
   const accepts = (value: number, options: StudioParameterValue[]) =>
     options.length ? options.some(option => matchesParameter(option, value, layers)) : value === 0
+  // Only reached after a successful, ID-matched details reply. An absent
+  // response or missing metadata fails envelope validation before this step.
+  if (details.metadata.length === 0 && param1 === 0 && param2 === 0) return { param1: [], param2: [] }
   return details.metadata.find(set => accepts(param1, set.param1) && accepts(param2, set.param2))
 }
 
@@ -527,7 +533,7 @@ export function studioParameterLegend(
 /** Combine alternatives for the first cell, then constrain the second to
  * sets accepting the chosen first cell. An empty option list means zero. */
 export function studioCellOptions(details: StudioBehaviorDetails | undefined, layers: number[], first?: number) {
-  const sets = details?.metadata ?? []
+  const sets = details?.metadata.length === 0 ? [{ param1: [], param2: [] }] : details?.metadata ?? []
   const options = (values: StudioParameterValue[]): StudioParameterValue[] =>
     values.length ? values : [{ name: 'Unused', nil: {} }]
   return [
