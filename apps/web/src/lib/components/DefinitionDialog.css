@@ -107,3 +107,15 @@
 }
 
 .definition-dialog [role='status'] p { color: inherit; }
+
+#inspector .definition-check input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+}
+
+#inspector input::placeholder,
+#inspector textarea::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}

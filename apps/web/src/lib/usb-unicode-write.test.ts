@@ -159,7 +159,7 @@ describe('USB Unicode writes through the accepted Studio session', () => {
     expect(editor.baselineKeymap?.layers[0][0]).toEqual(numericNode(4, 0))
     expect(fileState()).toBe(before)
     expect(target.textContent).toContain('not saved')
-    button('Save keyboard settings').click()
+    button('Save USB').click()
     await vi.waitFor(() => expect(target.textContent).toContain('Keyboard settings saved'))
     expect(fileState()).toBe(before)
     expect(target.textContent).toContain('overrides the flashed keymap')

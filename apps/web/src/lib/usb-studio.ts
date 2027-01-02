@@ -123,7 +123,7 @@ export class UsbStudio {
       // Refresh display metadata only after an acknowledged write and matching readback.
       session.selection!.studio.behaviors = readback.behaviors
       session.snapshot = { keymap: readback.keymap, baseline: session.snapshot!.baseline }
-      this.report(session, 'Keyboard binding changed, not saved. Save keyboard settings explicitly.', session.snapshot)
+      this.report(session, 'Keyboard binding changed, not saved. Use Save USB to persist the settings.', session.snapshot)
       return true
     } catch (error) {
       if (this.current(session)) this.report(session, error instanceof Error ? error.message : 'USB write failed.')

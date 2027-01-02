@@ -43,7 +43,7 @@
   import MatrixSchemeOverlay from './MatrixSchemeOverlay.svelte'
   import ComboArcsOverlay from './ComboArcsOverlay.svelte'
   import ComboDictionary from './ComboDictionary.svelte'
-  import ComboPanel from '../ComboPanel.svelte'
+  import Inspector from '../Inspector.svelte'
   import EncoderBar from './EncoderBar.svelte'
 
   interface Props {
@@ -126,8 +126,9 @@
       (keymap?.layers?.length ?? 0) > 0
   )
 
-  const comboMode = $derived(editor.comboMode)
+  const comboMode = $derived(editor.comboMode || !!editor.triggerPick)
   const activeComboPositions = $derived.by(() => {
+    if (editor.triggerPick) return editor.triggerPick.positions
     if (!comboMode || editor.activeComboId == null) return null
     const combo = (keymap.combos ?? []).find(c => c.id === editor.activeComboId)
     return combo ? new Set(combo.keyPositions) : null
@@ -170,6 +171,7 @@
   }
 
   function openComboFromBoard(comboId: string) {
+    if (editor.inspectorBusy) return
     editor.activeComboId = comboId
     if (!editor.comboMode) {
       editor.schemeMode = false
@@ -178,7 +180,7 @@
     editor.refreshComboNotice()
   }
 
-  let panel = $state<ReturnType<typeof ComboPanel>>()
+  let panel = $state<ReturnType<typeof Inspector>>()
 
   function openComboFromIndex(hit: ComboIndexHit | ComboIndexOther) {
     const comboId = 'comboIds' in hit ? hit.comboIds[0] : hit.comboId
@@ -489,7 +491,7 @@
 
 </script>
 
-<div class="keyboard-root" class:with-combos={comboMode}>
+<div class="keyboard-root" class:with-combos={!!editor.inspectorTab}>
   {#if narrow.current && isReady}
     <div class="board-tools">
       {#if !schemeMode}
@@ -517,6 +519,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     class="keyboard-column"
+    inert={editor.inspectorBusy && !editor.triggerPick}
     class:with-sensors={hasEncoders}
     class:zoom={canPan}
     bind:this={columnEl}
@@ -549,7 +552,7 @@
               comboPositions={activeComboPositions}
               comboPeek={comboHoverPeek}
               onUpdate={handleUpdateBinding}
-              onComboToggle={index => editor.toggleComboPosition(index)}
+              onComboToggle={index => editor.triggerPick ? editor.triggerPick.toggle(index) : editor.toggleComboPosition(index)}
             />
             {#if !comboMode && boardCombos.length > 0 && !dictionaryOpen}
               <ComboArcsOverlay
@@ -611,7 +614,7 @@
           onEditOS={async hit => {
             openComboFromIndex(hit)
             await tick()
-            panel?.editOS(hit.band === 'shift' ? 1 : 0)
+            panel?.editOS(hit.band === 'shift' ? 1 : 0, dictionaryEl?.querySelector<HTMLButtonElement>('.dict-os') ?? null)
           }}
           onSelectHit={hit => {
             dictionaryKeyId =
@@ -627,8 +630,8 @@
       </div>
     {/if}
   </div>
-  {#if comboMode}
-    <ComboPanel bind:this={panel} {usedKeycodes} {usedRevision} {usedLayerLabels} />
+  {#if editor.inspectorTab}
+    <Inspector bind:this={panel} {usedKeycodes} {usedRevision} {usedLayerLabels} />
   {/if}
 </div>
 
@@ -757,15 +760,9 @@
     }
 
     .with-combos .keyboard-column {
-      flex: 0 0 max(14rem, 70%);
+      flex: 0 0 max(12rem, 45%);
     }
 
-    .with-combos :global(.combo-panel) {
-      flex: 0 0 auto;
-      width: auto;
-      max-height: none;
-      overflow: visible;
-    }
   }
 
   .dictionary-slot {

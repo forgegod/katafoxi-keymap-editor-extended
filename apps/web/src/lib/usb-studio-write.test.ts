@@ -344,7 +344,7 @@ describe('USB Studio settings writes', () => {
       await vi.waitFor(() => expect(editor.draftKeymap!.layers[0][0]).toEqual(node()))
       expect(needsUnpublishedLeaveWarning(editor)).toBe(true)
       expect(editor.statusText).toContain('not saved')
-      button('Save keyboard settings').click()
+      button('Save USB').click()
       await vi.waitFor(() => expect(needsUnpublishedLeaveWarning(editor)).toBe(false))
       expect(editor.baselineKeymap!.layers[0][0]).toEqual(node())
       expect(editor.statusText).toContain('overrides the flashed keymap')

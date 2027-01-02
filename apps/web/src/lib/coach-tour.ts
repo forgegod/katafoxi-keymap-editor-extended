@@ -79,14 +79,14 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
   {
     id: 'macros',
     title: 'Macros',
-    body: 'Open Macros to build reusable key sequences—including Text to sequence—and assign them to keys or combos.',
-    selector: '[data-tour="macros-tool"]'
+    body: 'Open Inspector → Macros to build reusable key sequences—including Text to sequence—and assign them to keys or combos.',
+    selector: '[data-tour="inspector-tool"]'
   },
   {
     id: 'behaviors',
     title: 'Behaviors',
-    body: 'Open Behaviors to create or tune shared ZMK definitions like hold-taps and mod-morphs for keys, combos, and encoders.',
-    selector: '[data-tour="behaviors-tool"]'
+    body: 'Open Inspector → Behaviors to create or tune shared ZMK definitions like hold-taps and mod-morphs for keys, combos, and encoders.',
+    selector: '[data-tour="inspector-tool"]'
   },
   {
     id: 'displays',
@@ -103,8 +103,8 @@ export const COACH_TOUR_STEPS: CoachTourStep[] = [
   {
     id: 'combos',
     title: 'Combos',
-    body: 'Open Combos beside Behaviors to edit multi-key chords on the board. Encoder boards also show Sensor bindings below the keys.',
-    selector: '[data-tour="combos-tool"]'
+    body: 'Open Inspector → Combos to edit multi-key chords on the board. Encoder boards also show Sensor bindings below the keys.',
+    selector: '[data-tour="inspector-tool"]'
   },
   {
     id: 'bring-own',

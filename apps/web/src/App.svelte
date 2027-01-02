@@ -31,8 +31,6 @@
   import FirmwareBuild from './lib/components/FirmwareBuild.svelte'
   import ChromeStatus from './lib/components/Common/ChromeStatus.svelte'
   import Button from './lib/components/Common/Button.svelte'
-  import MacroPanel from './lib/components/MacroPanel.svelte'
-  import BehaviorPanel from './lib/components/BehaviorPanel.svelte'
   import LayoutDiscovery from './lib/components/LayoutDiscovery.svelte'
   import BoardSettings from './lib/components/BoardSettings.svelte'
   import ColorAnimations from './lib/components/ColorAnimations/ColorAnimations.svelte'
@@ -325,7 +323,7 @@
   <div class="app-body">
     {#if usb || usbPicker.pending}
       <p class="usb-limits" id="usb-limits" role="note">
-        <strong>USB Studio limits.</strong> {USB_LIMITS}
+        <strong>USB Studio limits.</strong> {USB_LIMITS} Inspector requires a .keymap file.
       </p>
     {/if}
     <div class="app-top">
@@ -420,7 +418,7 @@
                   class="history"
                   aria-label="Undo"
                   title="Undo (Ctrl/Cmd+Z)"
-                  disabled={!editor.canUndo}
+                  disabled={editor.inspectorBusy || !editor.canUndo}
                   onclick={() => editor.undo()}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -433,7 +431,7 @@
                   class="history"
                   aria-label="Redo"
                   title="Redo (Ctrl/Cmd+Shift+Z)"
-                  disabled={!editor.canRedo}
+                  disabled={editor.inspectorBusy || !editor.canRedo}
                   onclick={() => editor.redo()}
                 >
                   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -503,18 +501,20 @@
             {#if editor.draftKeymap}
               <div class="chrome-group firmware-tools" role="group" aria-label="Workspace panels">
                 {#if usb}
-                  {#each ['Macros', 'Behaviors', 'Combos', 'Displays', 'Encoders'] as tool}
+                  {#each ['Inspector', 'Displays', 'Encoders'] as tool}
                     <Button disabled aria-describedby="usb-limits">{tool}</Button>
                   {/each}
                 {:else}
-                  <MacroPanel />
-                  <BehaviorPanel />
                   <Button
-                    data-tour="combos-tool"
-                    aria-pressed={editor.comboMode}
-                    aria-label={editor.comboMode ? 'Exit combo editing' : 'Edit ZMK combos: pick key positions on the board'}
-                    onclick={() => editor.toggleComboMode()}
-                  >Combos</Button>
+                    data-tour="inspector-tool"
+                    aria-expanded={editor.inspectorTab !== null}
+                    aria-controls={editor.inspectorTab ? 'inspector' : undefined}
+                    disabled={editor.inspectorBusy}
+                    onclick={() => {
+                      if (!editor.inspectorTab || editor.comboMode) editor.toggleComboMode()
+                      else editor.inspectorTab = null
+                    }}
+                  >Inspector</Button>
                   <LayoutDiscovery />
                   {#if editor.layout?.length}
                     <Button aria-haspopup="dialog" onclick={() => settingsOpen = true}>Board settings</Button>

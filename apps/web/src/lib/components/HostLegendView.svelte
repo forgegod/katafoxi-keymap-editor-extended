@@ -11,6 +11,7 @@
   class="view-toggle"
   data-tour="scheme-tool"
   density="bar"
+  disabled={editor.inspectorBusy}
   pressed={editor.schemeMode}
   aria-label={schemeTitle}
   title={schemeTitle}

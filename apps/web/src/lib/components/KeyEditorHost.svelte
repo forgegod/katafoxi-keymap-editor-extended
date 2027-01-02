@@ -3,6 +3,8 @@
   import { hostLayout, unicodeHostLayoutCompatibility } from '@keymap-editor/keymap-core'
   import { editor } from '../editor.svelte.js'
   import type { EditorSlot } from '../key-editor'
+  import ScopedPicker from './ScopedPicker.svelte'
+  import type { ComponentProps } from 'svelte'
   import Modal from './Common/Modal.svelte'
   import KeyEditor, { type EncoderContext, type KeyEditorConfirmStaged } from './KeyEditor/KeyEditor.svelte'
 
@@ -29,15 +31,23 @@
     onConfirm: () => void
   }
 
+  type PickerOptions = Omit<ComponentProps<typeof ScopedPicker>, 'cancel'>
   type Props = {
+    scoped?: PickerOptions
+    firmwareOnly?: boolean
+    comboScoped?: boolean
     open: boolean
     onCancel: () => void
   } & (
+    | (Partial<SingleBinding> & { scoped: PickerOptions; variant?: 'key'; encoderContext?: never })
     | (SingleBinding & { variant?: 'key'; encoderContext?: never })
     | (Partial<SingleBinding> & { variant: 'encoder'; encoderContext: EncoderContext })
   )
 
   let {
+    scoped,
+    firmwareOnly = false,
+    comboScoped = false,
     initialOSLevel,
     open,
     bindingLabel = '',
@@ -71,15 +81,20 @@
   })
 
   function applyStaged(staged?: KeyEditorConfirmStaged | null) {
+    if (comboScoped || firmwareOnly) return onConfirm?.()
     if (staged?.holdTaps?.length) editor.armHoldTapsForNextUpdate(staged.holdTaps)
     if (staged?.rgbLayerRecipe) editor.armRgbLayerRecipeForNextUpdate(true)
     onConfirm?.()
   }
 </script>
 
-{#if open}
+{#if open && scoped}
+  <ScopedPicker {...scoped} cancel={onCancel} />
+{:else if open}
   <Modal onBackdrop={dismiss} ariaLabel={encoderEdit ? 'Edit encoder' : 'Edit key'}>
     <KeyEditor
+      {firmwareOnly}
+      {comboScoped}
       {initialOSLevel}
       bind:applying
       {bindingLabel}

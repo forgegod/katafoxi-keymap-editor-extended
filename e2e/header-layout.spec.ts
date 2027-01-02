@@ -42,7 +42,7 @@ for (const viewport of viewports) {
         await expect(host.getByRole('button', { name: /^Install host layout on / })).toHaveCount(3)
         await expect(header.getByRole('group', { name: 'View', exact: true })).toHaveCount(0)
         const panels = header.getByRole('group', { name: 'Workspace panels' })
-        for (const name of ['Macros', 'Behaviors', /^Edit ZMK combos/, 'Displays', 'Board settings', 'Color animations', 'Export PDF']) {
+        for (const name of ['Inspector', 'Displays', 'Board settings', 'Color animations', 'Export PDF']) {
           await expect(panels.getByRole('button', { name })).toBeVisible()
         }
         await expect(host.getByRole('button', { name: 'Add language' })).toBeVisible()
@@ -376,7 +376,7 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 360, height: 640 }
       await scheme.tap()
       await expect(column).not.toHaveAttribute('tabindex', '0')
 
-      await page.getByRole('button', { name: /^Edit ZMK combos/ }).tap()
+      await page.getByRole('button', { name: 'Inspector' }).tap()
       const panel = page.locator('.combo-panel')
       await expect(panel).toBeVisible()
       expect(await column.evaluate(el => {

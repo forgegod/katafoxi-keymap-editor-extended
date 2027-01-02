@@ -131,19 +131,45 @@ describe('USB Studio source picker', () => {
     openPicker()
     await vi.waitFor(() => expect(button('Connect USB')).toBeTruthy())
     button('Connect USB').click()
-    await vi.waitFor(() => expect(button('Reset settings')).toBeTruthy())
+    await vi.waitFor(() => expect(button('Reset USB settings')).toBeTruthy())
+    expect(button('Save USB').disabled).toBe(true)
+    expect(target.textContent).toContain('behaviorId = 0')
     expect(editor.source).toBe('clipboard')
     replies.getLockState.core.getLockState = lock
     vi.mocked(window.confirm).mockReturnValue(true)
     const normal = vi.mocked(call_rpc).getMockImplementation()!
     vi.mocked(call_rpc).mockImplementation((conn, request) => {
+      if (request.behaviors?.getBehaviorDetails) return Promise.resolve({ requestId: 0,
+        behaviors: { getBehaviorDetails: { id: 7, displayName: 'Value', metadata: [{
+          param1: [{ name: 'Value', range: { min: 0, max: 10 } }], param2: [{ name: 'Unused', nil: {} }]
+        }] } }
+      } as RequestResponse)
+      if (request.keymap?.setLayerBinding) {
+        replies.getKeymap.keymap.getKeymap.layers[0].bindings[0].param1 = request.keymap.setLayerBinding.binding!.param1
+        return Promise.resolve({ requestId: 0, keymap: { setLayerBinding: 0 } })
+      }
       if (!request.core?.resetSettings) return normal(conn, request)
       replies.getKeymap = responses().getKeymap
       return Promise.resolve({requestId: 0, core: {resetSettings: true}})
     })
-    button('Reset settings').click()
+    button('Reset USB settings').click()
     await vi.waitFor(() => expect(lock ? editor.source === 'usb' : target.textContent?.includes('Reset refused')).toBe(true))
     expect(vi.mocked(call_rpc).mock.calls.filter(([, request]) => request.core?.resetSettings)).toHaveLength(lock)
+    if (!lock) {
+      expect(button('Save USB').disabled).toBe(true)
+      return
+    }
+    target.querySelector<HTMLButtonElement>('[data-testid="source-menu-trigger"]')!.click()
+    flushSync()
+    expect(target.textContent).not.toContain('behaviorId = 0')
+    // A verified reset is clean. The first subsequent write can be saved.
+    expect(button('Save USB').disabled).toBe(true)
+    const parameter = target.querySelector<HTMLInputElement>('[aria-label="Parameter 1"]')!
+    parameter.value = '5'
+    parameter.dispatchEvent(new Event('input', { bubbles: true }))
+    flushSync()
+    button('Write binding').click()
+    await vi.waitFor(() => expect(button('Save USB').disabled).toBe(false))
   })
 
   it('requests serial synchronously on Connect and accepts only identified, unlocked mapped data', async () => {

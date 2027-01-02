@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { tick } from 'svelte'
   import {
+    encodeKeyBinding,
+    parseKeyBinding,
+    validateMacroInvocation,
     COMBO_MAX_KEYS,
     COMBO_MIN_KEYS,
     COMBO_PRIOR_IDLE_MS_DEFAULT,
@@ -24,8 +27,10 @@
   import { getDefinitionsContext, getSearchContext } from '../context'
   import { isEditableFocus } from '../editor-shortcuts'
   import { editor } from '../editor.svelte.js'
-  import { pushEscapeHandler } from '../escape-stack'
+  import { inspectorDraft } from './draft-history.svelte'
   import { createKeyEditSession } from '../key-edit-session.svelte'
+  import { captureMacroDocument, buildMacroPreview, confirmMacroPreview, type MacroDocument } from '../macro-editor'
+  import Button from './Common/Button.svelte'
   import ComboLayerChips from './ComboLayerChips.svelte'
   import ComboList from './ComboList.svelte'
   import ComboTimeoutControls from './ComboTimeoutControls.svelte'
@@ -33,12 +38,14 @@
   import './Combo.css'
 
   interface Props {
+    close?: () => void
     usedKeycodes?: ReadonlyMap<string, readonly number[]>
     usedRevision?: string
     usedLayerLabels?: readonly string[]
   }
 
   let {
+    close = () => editor.tryExitComboMode(),
     usedKeycodes,
     usedRevision = '',
     usedLayerLabels = []
@@ -125,12 +132,67 @@
     }
   })
 
-  onDestroy(editor.registerLayerOperationGuard(() =>
-    session.editing || Object.keys(session.draftByRow).length ? 'combo binding' : null
-  ))
+  let idField = $state<HTMLInputElement>()
+  let bindingButton = $state<HTMLButtonElement>()
+  let dictionaryButton: HTMLButtonElement | null = null
+  let reviewActions = $state<HTMLDivElement>()
+  let named = $state<string | null>(null)
+  let choosing = $state(false)
+  let failure = $state('')
+  let documentAtOpen: MacroDocument | null = null
+  let namedTrigger = $state<HTMLButtonElement>()
+  const canChooseNamed = $derived((editor.source === 'demo' || editor.source === 'clipboard' && !!editor.clipboardOriginalSource) &&
+    (editor.draftKeymap?.macros?.some(item => item.editable) ||
+      editor.draftKeymap?.behaviorDefinitions?.some(item => item.editable && item.cellProperty === '#binding-cells')))
+  const guard = () => named !== null || session.editing || Object.keys(session.draftByRow).length ? 'combo binding' : null
+  function chooseNamed() {
+    if (!active) return
+    try {
+      documentAtOpen = captureMacroDocument(editor, guard, 'Combo')
+      named = encodeKeyBinding(active.binding)
+      choosing = true
+      failure = ''
+    } catch (cause) { failure = String(cause) }
+  }
+  function reviewNamed(value: string) {
+    named = value
+    choosing = false
+    void tick().then(() => reviewActions?.querySelector<HTMLButtonElement>('[data-variant=accent]')?.focus())
+  }
+  function cancelNamed() {
+    named = null
+    choosing = false
+    failure = ''
+    void tick().then(() => namedTrigger?.focus())
+  }
+  function applyNamed() {
+    if (!active || !named || !documentAtOpen) return
+    try {
+      const km = documentAtOpen.keymap
+      const current = buildMacroPreview(documentAtOpen, km)
+      const errors = validateMacroInvocation(current.definitionSource, named)
+      if (errors.length) throw new Error(errors.join(' '))
+      const binding = parseKeyBinding(named)
+      const next = patchCombo(km.combos ?? [], active.id, { binding })
+      confirmMacroPreview(editor, documentAtOpen, buildMacroPreview(documentAtOpen, { ...km, combos: next }))
+      cancelNamed()
+    } catch (cause) { failure = String(cause) }
+  }
+
+  const rowIds = new Map<string, string>()
+  function rowId(id: string) {
+    if (!rowIds.has(id)) rowIds.set(id, crypto.randomUUID())
+    return rowIds.get(id)!
+  }
+  function retainRow(before: string, after: string) {
+    if (before === after) return
+    rowIds.set(after, rowId(before))
+    rowIds.delete(before)
+  }
 
   function patchActive(patch: Partial<ZmkCombo>) {
     if (!active) return
+    if (patch.id) retainRow(active.id, patch.id)
     editor.updateCombos(patchCombo(combos, active.id, patch))
     editor.refreshComboNotice()
   }
@@ -145,13 +207,20 @@
     editor.updateCombos([...combos, combo])
     editor.activeComboId = combo.id
     editor.refreshComboNotice()
+    void tick().then(() => {
+      idField?.focus()
+      idField?.select()
+    })
   }
 
   function removeActive() {
     if (!active) return
+    const index = combos.indexOf(active)
+    rowIds.delete(active.id)
     const next = combos.filter(c => c.id !== active.id)
     editor.updateCombos(next)
-    editor.activeComboId = next[0]?.id ?? null
+    editor.activeComboId = next[Math.min(index, next.length - 1)]?.id ?? null
+    void tick().then(() => document.querySelector<HTMLElement>('.combo-item.active, .combo-panel:not(:has(.combo-item)) .combo-head-actions button')?.focus())
     editor.refreshComboNotice()
   }
 
@@ -163,6 +232,7 @@
       input.value = active.id
       return
     }
+    retainRow(active.id, result.id)
     editor.updateCombos(result.combos)
     editor.activeComboId = result.id
     editor.refreshComboNotice()
@@ -208,7 +278,8 @@
   }
 
   let initialOSLevel = $state<number>()
-  export function editOS(level: number) {
+  export function editOS(level: number, trigger: HTMLButtonElement | null) {
+    dictionaryButton = trigger
     initialOSLevel = level
     if (active) session.openRow(0)
   }
@@ -219,33 +290,39 @@
     session.openRow(0)
   }
 
+  function finishBinding(apply: boolean) {
+    const trigger = initialOSLevel == null ? bindingButton : dictionaryButton
+    if (apply) session.confirm()
+    else session.closeEditor()
+    if (session.editing) return
+    dictionaryButton = null
+    // The dictionary is inert until the session guard has released the board.
+    void tick().then(() => (trigger?.isConnected ? trigger : bindingButton)?.focus())
+  }
+
   function openEditor(slotCodeIndex: number) {
     if (!session.editing) initialOSLevel = undefined
     session.openEditor(slotCodeIndex, 0)
   }
 
-  function closePanel() {
-    editor.tryExitComboMode()
-  }
-
   /** Escape = Done: close binding editor first, blur fields, then leave combo mode. */
-  $effect(() => {
-    return pushEscapeHandler(event => {
-      if (session.editing) {
-        session.closeEditor()
-        return
-      }
-      if (isEditableFocus(event.target)) {
-        if (event.target instanceof HTMLElement) event.target.blur()
-        return
-      }
-      editor.tryExitComboMode()
-    })
+  inspectorDraft(guard, event => {
+    if (named !== null) {
+      if (choosing) cancelNamed()
+      else choosing = true
+      return
+    }
+    if (session.editing) return finishBinding(false)
+    if (isEditableFocus(event.target)) {
+      if (event.target instanceof HTMLElement) event.target.blur()
+      return
+    }
+    close()
   })
 </script>
 
 <aside class="combo-panel" aria-label="Combos">
-  <header class="combo-head">
+  <header class="combo-head" inert={named !== null}>
     <div class="combo-head-title">
       <h2 class="combo-title">Combos</h2>
       <a
@@ -266,7 +343,7 @@
         aria-label="Done editing combos"
         aria-keyshortcuts="Escape"
         title="Done editing combos (Esc)"
-        onclick={closePanel}
+        onclick={close}
       >
         Done
         <kbd class="esc-hint">Esc</kbd>
@@ -274,31 +351,33 @@
     </div>
   </header>
 
-  <section class="combo-props" aria-label="Selected combo settings">
+  <section inert={named !== null} class="combo-props" aria-label="Selected combo settings">
     {#if active}
       <div class="props-top">
         <label class="combo-field grow">
           <span class="field-label" title="Settings apply to this combo only">
-            Id · {active.id}
+            Combo ID
           </span>
           <input
             type="text"
+            bind:this={idField}
             value={active.id}
             spellcheck="false"
             onchange={renameActive}
           />
         </label>
-        <label class="slow-compact" title="Keep the binding until every combo key is released">
+        <label class="slow-compact">
           <input
             type="checkbox"
             checked={!!active.slowRelease}
             onchange={event =>
               setSlowRelease((event.currentTarget as HTMLInputElement).checked)}
           />
-          Slow
+          Slow release
         </label>
       </div>
 
+      <p class="combo-hint">Slow release keeps the output active until all chord keys are up.</p>
       <ComboTimeoutControls
         {timeoutMs}
         {timeoutIsCustom}
@@ -312,6 +391,7 @@
         onClearPriorIdle={clearPriorIdleMs}
       />
 
+      <p class="combo-hint">Def uses the firmware timeout. Off removes the prior idle requirement.</p>
       <ComboLayerChips
         {layerCount}
         {layerNames}
@@ -322,9 +402,12 @@
       />
 
       <div class="combo-actions">
-        <button type="button" class="combo-btn" onclick={editBinding}>
+        <button type="button" class="combo-btn" bind:this={bindingButton} onclick={editBinding}>
           Binding
         </button>
+        {#if canChooseNamed}
+          <button type="button" class="combo-btn" bind:this={namedTrigger} onclick={chooseNamed}>Named output</button>
+        {/if}
         <button type="button" class="combo-btn danger" onclick={removeActive}>
           Delete
         </button>
@@ -343,15 +426,37 @@
     {/if}
   </section>
 
+  {#if failure}<p role="alert">{failure}</p>{/if}
+  {#if named !== null}
+    <div class="definition-dialog">
+      {#if choosing}
+        <KeyEditorHost open onCancel={cancelNamed}
+          scoped={{ label: 'combo output', bare: false, initial: named, excluded: new Set(), namedOnly: true,
+            apply: reviewNamed }} />
+      {:else}
+        <p>New output · {named}</p>
+        <div class="definition-actions" bind:this={reviewActions}>
+          <Button onclick={() => choosing = true}>Back</Button>
+          <Button onclick={cancelNamed}>Cancel</Button>
+          <Button variant="accent" onclick={applyNamed}>Apply output</Button>
+        </div>
+      {/if}
+    </div>
+  {:else}
   <ComboList
     {combos}
     activeComboId={editor.activeComboId}
     {layer0}
+    {rowId}
+    onMove={next => editor.updateCombos(next)}
     onSelect={selectCombo}
   />
+  {/if}
 </aside>
 
 <KeyEditorHost
+  comboScoped
+  firmwareOnly={initialOSLevel === undefined}
   {initialOSLevel}
   open={!!(session.editing && session.canEdit && session.activeSlot)}
   bindingLabel={session.bindingLabel}
@@ -366,18 +471,19 @@
   onSelectValue={session.selectValue}
   onToggleHold={session.toggleHold}
   onActivateSlot={openEditor}
-  onConfirm={session.confirm}
-  onCancel={session.closeEditor}
+  onConfirm={() => finishBinding(true)}
+  onCancel={() => finishBinding(false)}
 />
 
 <style>
   .combo-panel {
     box-sizing: border-box;
-    flex: 0 0 16rem;
-    width: 16rem;
+    flex: 1;
+    min-width: 0;
+    width: 100%;
     align-self: stretch;
     max-height: 100%;
-    overflow: hidden;
+    overflow: auto;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -412,8 +518,11 @@
   }
 
   .combo-docs {
+    min-height: 24px;
+    display: inline-flex;
+    align-items: center;
     color: var(--text-muted);
-    font-size: 0.88em;
+    font-size: var(--font-xs);
     text-decoration: underline;
     text-underline-offset: 2px;
     white-space: nowrap;
@@ -459,32 +568,32 @@
 
   .esc-hint {
     font: inherit;
-    font-size: 0.72em;
+    font-size: var(--font-xs);
     font-weight: 650;
     letter-spacing: 0.02em;
     padding: 0 4px;
     border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
     border-radius: 3px;
     background: color-mix(in srgb, var(--stage-bg, #111) 35%, transparent);
-    color: var(--text-disabled, #888);
+    color: var(--text);
     line-height: 1.4;
   }
 
   .combo-btn.danger {
-    color: var(--danger, #b33);
+    color: var(--danger-ink);
   }
 
   .combo-hint {
     margin: 0;
     color: var(--text-muted);
     line-height: 1.3;
-    font-size: 0.92em;
+    font-size: var(--font-xs);
   }
 
   .combo-field {
     display: grid;
     gap: 2px;
-    font-size: 0.9em;
+    font-size: var(--font-xs);
     color: var(--text-muted);
   }
 
@@ -515,7 +624,7 @@
     gap: 4px;
     flex: none;
     margin: 0 0 1px;
-    font-size: 0.9em;
+    font-size: var(--font-xs);
     cursor: pointer;
     white-space: nowrap;
   }
@@ -528,12 +637,12 @@
 
   .combo-warn {
     margin: 0;
-    color: var(--danger, #b33);
+    color: var(--danger-ink);
     line-height: 1.3;
-    font-size: 0.92em;
+    font-size: var(--font-xs);
   }
 
   .combo-warn.soft {
-    color: var(--warning, #b8860b);
+    color: var(--warn-ink);
   }
 </style>

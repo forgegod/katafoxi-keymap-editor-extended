@@ -1,6 +1,6 @@
 import { parseKeyBinding } from '@keymap-editor/keymap-core'
 import { flushSync, mount, unmount } from 'svelte'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { editor } from '../editor.svelte.js'
 import ComboPanelHarness from './ComboPanelHarness.svelte'
 import LinuxInstallSheet from './LinuxInstallSheet.svelte'
@@ -59,12 +59,29 @@ describe('ComboPanel', () => {
     flushSync()
   }
 
+  it('moves a combo without recreating its row and undoes the order', async () => {
+    editor.updateCombos([...editor.draftKeymap!.combos!, { id: 'second', keyPositions: [1], binding: none }])
+    mountPanel()
+    const first = target.querySelector('.combo-item')!
+    target.querySelector<HTMLButtonElement>('[aria-label="Move combo_esc down"]')!.click()
+    flushSync()
+    await Promise.resolve()
+    expect(editor.draftKeymap!.combos!.map(c => c.id)).toEqual(['second', 'combo_esc'])
+    expect(target.querySelectorAll('.combo-item')[1]).toBe(first)
+    expect(target.querySelector('[aria-live="polite"]')!.textContent).toContain('2 of 2')
+    editor.undo()
+    expect(editor.draftKeymap!.combos![0].id).toBe('combo_esc')
+  })
+
   it('guards a staged combo output independently of key sessions', () => {
     mountPanel()
     const binding = [...target.querySelectorAll('button')].find(el => el.textContent?.trim() === 'Binding')!
     binding.click()
     flushSync()
     expect(editor.layerOperationBlocker()).toMatch(/combo binding/)
+    const dialog = document.querySelector('[role=dialog]')!
+    expect(dialog.querySelector('.os-characters, [data-behavior-presets], [data-hold-tap-fields]')).toBeNull()
+    expect(dialog.textContent).not.toContain('OS Characters')
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     flushSync()
     expect(editor.layerOperationBlocker()).toBeNull()
@@ -124,6 +141,7 @@ describe('ComboPanel', () => {
     mountPanel()
 
     expect(target.querySelectorAll('.combo-item.invalid')).toHaveLength(2)
+    expect(target.querySelector('.combo-item.invalid:not(.active) .combo-warning')?.textContent).toContain('Same keys as combo_esc')
     expect(target.querySelector('.combo-warn')?.textContent).toMatch(/combo_tab/)
 
     window.dispatchEvent(
@@ -136,8 +154,10 @@ describe('ComboPanel', () => {
       el => el.textContent?.trim() === 'L0'
     )
     if (!(base instanceof HTMLButtonElement)) throw new Error('missing L0')
+    expect(base.getAttribute('aria-label')).toContain('Base')
     base.click()
     flushSync()
+    expect(target.querySelector('.layer-summary')?.textContent).toContain('Base')
 
     expect(editor.draftKeymap?.combos?.[0]?.layers).toEqual([0])
     expect(target.querySelectorAll('.combo-item.invalid')).toHaveLength(0)
@@ -296,10 +316,15 @@ describe('ComboPanel', () => {
     escChoice.click()
     flushSync()
 
+    const armHold = vi.spyOn(editor, 'armHoldTapsForNextUpdate')
+    const armRecipe = vi.spyOn(editor, 'armRgbLayerRecipeForNextUpdate')
+    onTestFinished(() => { armHold.mockRestore(); armRecipe.mockRestore() })
     const apply = document.querySelector('[aria-label=Apply]')
     if (!(apply instanceof HTMLButtonElement)) throw new Error('missing Apply')
     apply.click()
     flushSync()
+    expect(armHold).not.toHaveBeenCalled()
+    expect(armRecipe).not.toHaveBeenCalled()
 
     expect(editor.draftKeymap?.combos?.[0]?.id).toBe('combo_esc')
     expect(editor.activeComboId).toBe('combo_esc')

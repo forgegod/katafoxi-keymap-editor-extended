@@ -46,6 +46,7 @@
       <button
         type="button"
         class="combo-btn quiet"
+        aria-pressed={timeoutMs === 30 && timeoutIsCustom}
         class:on={timeoutMs === 30 && timeoutIsCustom}
         onclick={() => onTimeoutMs(30)}
       >
@@ -54,6 +55,7 @@
       <button
         type="button"
         class="combo-btn quiet"
+        aria-pressed={timeoutMs === 50}
         class:on={timeoutMs === 50}
         onclick={() => onTimeoutMs(50)}
         title="Firmware default when unmarked"
@@ -63,6 +65,7 @@
       <button
         type="button"
         class="combo-btn quiet"
+        aria-pressed={timeoutMs === 100 && timeoutIsCustom}
         class:on={timeoutMs === 100 && timeoutIsCustom}
         onclick={() => onTimeoutMs(100)}
       >
@@ -105,6 +108,7 @@
       <button
         type="button"
         class="combo-btn quiet"
+        aria-pressed={!priorIdleOn}
         class:on={!priorIdleOn}
         onclick={onClearPriorIdle}
         title="Omit require-prior-idle-ms"
@@ -114,6 +118,7 @@
       <button
         type="button"
         class="combo-btn quiet"
+        aria-pressed={priorIdleOn && priorIdleMs === 50}
         class:on={priorIdleOn && priorIdleMs === 50}
         onclick={() => onPriorIdleMs(50)}
       >
@@ -122,6 +127,7 @@
       <button
         type="button"
         class="combo-btn quiet"
+        aria-pressed={priorIdleOn && priorIdleMs === 100}
         class:on={priorIdleOn && priorIdleMs === 100}
         onclick={() => onPriorIdleMs(100)}
       >
@@ -130,6 +136,7 @@
       <button
         type="button"
         class="combo-btn quiet"
+        aria-pressed={priorIdleOn && priorIdleMs === 200}
         class:on={priorIdleOn && priorIdleMs === 200}
         onclick={() => onPriorIdleMs(200)}
       >
@@ -160,8 +167,8 @@
 
   .timeout-default {
     margin-left: 2px;
-    font-size: 0.85em;
-    opacity: 0.75;
+    font-size: var(--font-xs);
+    color: var(--text-muted);
   }
 
   .timeout-presets {
@@ -172,6 +179,7 @@
   }
 
   .timeout-range {
+    min-height: 24px;
     width: 100%;
     margin: 0;
     accent-color: var(--accent, #3a7);

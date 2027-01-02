@@ -263,12 +263,13 @@
   {/if}
   <p role="status" aria-atomic="true">{status.message ?? ''}</p>
   {#if status.resetRequired}
-    <p>Reset removes all saved overrides and unsaved keyboard settings.</p>
-    <Button variant="danger" disabled={status.state !== 'unlocked' || !!status.busy} onclick={restoreStock}>Reset settings</Button>
+    <p role="alert">Missing behavior (behaviorId = 0). Save USB is blocked. Reset removes all saved overrides and unsaved keyboard settings.</p>
+    <Button variant="danger" disabled={status.state !== 'unlocked' || !!status.busy} onclick={restoreStock}>Reset USB settings</Button>
+    <Button disabled>Save USB</Button>
   {:else if selection && editor.usbSelection === selection}
     <p>Save and discard apply to all unsaved keyboard settings. Restore stock resets all Studio settings, not only the selected position.</p>
     <div class="usb-actions">
-      <Button variant="outline" disabled={!writable || !status.dirty} onclick={() => void session.saveChanges()}>Save keyboard settings</Button>
+      <Button variant="outline" disabled={!writable || !status.dirty} onclick={() => void session.saveChanges()}>Save USB</Button>
       <Button variant="danger" disabled={!writable || !status.dirty} onclick={() => {
         if (window.confirm('Discard all unsaved keyboard settings and reload saved settings? Files are unchanged.')) void session.discardChanges()
       }}>Discard keyboard changes</Button>

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { openSource } from './helpers'
+import { openInspector, openSource } from './helpers'
 
 const SOURCE = `#include <behaviors.dtsi>
 #include <dt-bindings/zmk/keys.h>
@@ -23,8 +23,8 @@ async function openNarrowClipboard(page: Page) {
 }
 
 async function expectViewportContainedPanel(page: Page, name: 'Macros' | 'Behaviors') {
-  await page.getByRole('button', { name, exact: true }).click()
-  const dialog = page.getByRole('dialog', { name, exact: true })
+  await openInspector(page, name)
+  const dialog = page.getByRole('tabpanel', { name, exact: true })
   const panel = dialog.locator('.macro-panel')
   await expect(panel).toBeVisible()
   const layout = await panel.evaluate(element => {
@@ -233,4 +233,17 @@ test('parameterized behavior chips wrap without horizontal clipping on a narrow 
   expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth)
   expect(layout.right).toBeLessThanOrEqual(layout.viewportWidth - 8)
   expect(layout.rows).toBeGreaterThan(1)
+})
+
+test('Inspector roves through its tabs and returns focus on Escape', async ({ page }) => {
+  await openNarrowClipboard(page)
+  const trigger = page.getByRole('button', { name: 'Inspector', exact: true })
+  await trigger.press('Enter')
+  for (const [key, name] of [['ArrowLeft', 'Behaviors'], ['Home', 'Combos'], ['ArrowRight', 'Macros'], ['End', 'Behaviors']]) {
+    await page.keyboard.press(key)
+    await expect(page.getByRole('tab', { name, selected: true })).toBeFocused()
+    await expect(page.getByRole('tabpanel', { name })).toBeVisible()
+  }
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
 })

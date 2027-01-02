@@ -27,7 +27,7 @@
     <button
       type="button"
       class="combo-btn quiet"
-      class:on={layersAreGlobal}
+      class:on={layersAreGlobal} aria-pressed={layersAreGlobal}
       onclick={onAllLayers}
       title="Combo works on every layer"
     >
@@ -40,7 +40,7 @@
         type="button"
         class="combo-btn quiet layer-chip"
         class:on={!layersAreGlobal && selectedLayers.has(index)}
-        title={layerNames[index] ?? `Layer ${index}`}
+        aria-label="{layerLegendSymbol(index)} · {layerNames[index] ?? `Layer ${index}`}"
         aria-pressed={!layersAreGlobal && selectedLayers.has(index)}
         onclick={() => onToggleLayer(index)}
       >
@@ -48,9 +48,12 @@
       </button>
     {/each}
   </div>
+  <span class="layer-summary">Active layers · {layersAreGlobal ? 'All layers' :
+    [...selectedLayers].map(index => layerNames[index] ?? `Layer ${index}`).join(', ')}</span>
 </div>
 
 <style>
+  .layer-summary { overflow-wrap: anywhere; font-size: var(--font-xs); }
   .combo-layers {
     display: flex;
     flex-direction: column;

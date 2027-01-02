@@ -467,7 +467,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expectAccessibleTarget(legend.getByRole('button', { name: 'Layer colors' }))
       for (const control of [
         legend.getByRole('button', { name: 'Show matrix scheme' }),
-        page.locator('.chrome-lane').getByRole('button', { name: /^Edit ZMK combos/ })
+        page.locator('.chrome-lane').getByRole('button', { name: 'Inspector' })
       ]) {
         await expectAccessibleTarget(control)
       }
@@ -575,7 +575,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expectReachable(footer.getByRole('status'))
       await expect(table.locator('.row-actions')).toHaveCount(switches.length)
       await expectReachable(page.getByRole('button', { name: '&kp E, layer 0', exact: true }), false)
-      await page.getByRole('button', { name: /^Edit ZMK combos/ }).click()
+      await page.getByRole('button', { name: 'Inspector' }).click()
       const combos = page.getByRole('complementary', { name: 'Combos' })
       await expectReachable(combos.getByRole('button', { name: 'Done editing combos' }))
       await combos.getByRole('button', { name: 'Done editing combos' }).click()

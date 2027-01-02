@@ -101,3 +101,29 @@ export async function readDraftCount(page: Page): Promise<number> {
     })
   })
 }
+
+export async function openInspector(page: Page, name: 'Macros' | 'Behaviors' | 'Combos') {
+  await page.getByRole('button', { name: 'Inspector', exact: true }).click()
+  await page.getByRole('tab', { name, exact: true }).click()
+}
+
+/** In-flow editors follow their trigger and precede the next sequence row. */
+export async function checkInlineOrder(panel: Locator, next: string) {
+  const picker = panel.locator('.picker')
+  expect(await picker.evaluate(el => {
+    const row = el.closest('[data-row]')!
+    const trigger = row.querySelector('.edit-row')!
+    return trigger.getAttribute('aria-controls') === el.parentElement?.id &&
+      !!(trigger.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      !!(el.compareDocumentPosition(row.nextElementSibling!) & Node.DOCUMENT_POSITION_FOLLOWING)
+  })).toBe(true)
+  await expect(picker.locator('select')).toBeFocused()
+  await panel.page().keyboard.press('Tab')
+  await expect(picker.getByLabel('Binding with arguments')).toBeFocused()
+  await panel.page().keyboard.press('Tab')
+  await expect(picker.getByRole('button', { name: 'Cancel element' })).toBeFocused()
+  await panel.page().keyboard.press('Escape')
+  await expect(panel.locator('.edit-row').first()).toBeFocused()
+  await panel.page().keyboard.press('Tab')
+  await expect(panel.getByRole('button', { name: next, exact: true })).toBeFocused()
+}

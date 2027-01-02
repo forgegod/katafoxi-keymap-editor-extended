@@ -30,6 +30,18 @@
   outline-offset: -2px;
   background-color: color-mix(in srgb, var(--accent, #3a7) 18%, var(--key-face));
 }
+.key .position-check {
+  position: absolute;
+  inset: 0 0 auto auto;
+  z-index: 2;
+  padding: 1px 3px;
+  border-radius: 0 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--font-sm);
+  line-height: 1;
+  pointer-events: none;
+}
 .key.combo-peeking {
   z-index: 1;
 }

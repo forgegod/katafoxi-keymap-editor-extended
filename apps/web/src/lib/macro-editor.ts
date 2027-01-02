@@ -1,7 +1,7 @@
 import { formatKeymapSaveWarnings } from './keymap-save-warnings'
 import {
   buildKeymapCode, cloneParsedKeymap, diffKeymaps, macroDefinitionsFingerprint, parseDtsMacros, parseKeymap,
-  type ParsedKeymap
+  macroQueueWarnings, type ZmkMacroStep, type ParsedKeymap
 } from '@keymap-editor/keymap-core'
 import type { EditorState } from './editor/state.svelte'
 
@@ -82,3 +82,60 @@ export function confirmMacroPreview(editor: EditorState, document: MacroDocument
     ...document.snapshot, identityAware: true, source: preview.code, sourceModel: cloneParsedKeymap(preview.keymap)
   } : undefined)
 }
+
+/** Editor-only state. Project explicitly to DTS groups at the preview boundary. */
+export type SequenceRow = {
+  id: string
+  type: string
+  binding: string
+  milliseconds: string
+}
+
+export function sequenceRow(step: ZmkMacroStep | string): SequenceRow {
+  if (typeof step === 'string') step = { kind: 'behavior', binding: step }
+  return {
+    id: crypto.randomUUID(),
+    type: step.kind === 'control' ? step.control : 'behavior',
+    binding: step.kind === 'behavior' ? step.binding : '',
+    milliseconds: step.kind === 'control' ? step.values[0] ?? '0' : '0'
+  }
+}
+
+export function groupOf(row: SequenceRow): ZmkMacroStep {
+  return row.type === 'behavior'
+    ? { kind: 'behavior', binding: row.binding.trim() }
+    : { kind: 'control', control: row.type, values: row.type.endsWith('_time') ? [row.milliseconds] : [] }
+}
+
+/** Reverse reachability across both definition families, including pending renames. */
+export function excludedCalls(keymap: ParsedKeymap, label: string, editingCode: string | null) {
+  const excluded = new Set(['&' + label])
+  if (editingCode) excluded.add(editingCode)
+  const calls = [
+    ...(keymap.macros ?? []).map(m => ({ code: m.code, bindings: m.steps.flatMap(step => step.kind === 'behavior' ? [step.binding] : []) })),
+    ...(keymap.behaviorDefinitions ?? [])
+  ]
+  for (const target of excluded) {
+    for (const caller of calls) {
+      if (caller.bindings.some(binding => binding.trim().split(/\s+/)[0] === target)) excluded.add(caller.code)
+    }
+  }
+  return excluded
+}
+
+/** Use the core warning policy to distinguish counted leaves from unknown work. */
+export function queueSummary(steps: ZmkMacroStep[]) {
+  const segments = [0, 0]
+  let segment = 0
+  let cost = 2
+  for (const step of steps) {
+    if (step.kind === 'control') {
+      if (step.control === 'pause_for_release') segment = 1
+      if (step.control === 'tap') cost = 2
+      if (step.control === 'press' || step.control === 'release') cost = 1
+    } else if (step.binding && !macroQueueWarnings([step]).length) segments[segment] += cost
+  }
+  return `Queue · Press ${segments[0]} / 64${segment ? ' · Release ' + segments[1] + ' / 64' : ''} known entries`
+}
+
+export const bareChildren = ['&kp', '&kt', '&mo', '&to', '&tog', '&sl', '&sk']

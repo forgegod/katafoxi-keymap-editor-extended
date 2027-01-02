@@ -557,21 +557,48 @@ describe('App chrome', () => {
     expect(target.querySelector('.demo-status')).toBeNull()
   })
 
+  it('roves the Inspector tab stop and resets combo board selection', async () => {
+    await renderApp()
+    await loadKeyboard(localSelection())
+    target.querySelector<HTMLButtonElement>('[data-tour="inspector-tool"]')!.click()
+    flushSync()
+    const active = () => target.querySelector<HTMLElement>('[role="tab"][aria-selected="true"][tabindex="0"]')!
+    expect(active().textContent).toBe('Combos')
+    target.querySelector<HTMLButtonElement>('.combo-head-actions button')!.click()
+    flushSync(); await tick()
+    const slot = target.querySelector<HTMLButtonElement>('.keyboard-canvas .layer-slot')!
+    slot.click(); flushSync()
+    expect(slot.getAttribute('aria-pressed')).toBe('true')
+    expect(editor.draftKeymap?.combos?.[0]?.keyPositions).toEqual([0])
+    active().focus()
+    for (const [key, name] of [['ArrowLeft', 'Behaviors'], ['Home', 'Combos'], ['ArrowRight', 'Macros']]) {
+      active().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      flushSync()
+      await tick()
+      expect(active().textContent).toBe(name)
+      expect(document.activeElement).toBe(active())
+      expect(slot.getAttribute('aria-pressed')).toBe(name === 'Combos' ? 'true' : null)
+      expect(editor.comboMode).toBe(name === 'Combos')
+    }
+  })
+
   it('switches between combo editing in the workspace and Scheme in Layer', async () => {
     await renderApp()
     await loadKeyboard(localSelection())
-    const combos = target.querySelector<HTMLButtonElement>('[aria-label="Workspace panels"] [data-tour="combos-tool"]')!
-    expect(combos.getAttribute('aria-pressed')).toBe('false')
+    const combos = target.querySelector<HTMLButtonElement>('[aria-label="Workspace panels"] [data-tour="inspector-tool"]')!
+    expect(combos.getAttribute('aria-expanded')).toBe('false')
     combos.click()
     flushSync()
     expect(editor.comboMode).toBe(true)
-    expect(combos.getAttribute('aria-label')).toBe('Exit combo editing')
-    expect(combos.getAttribute('aria-pressed')).toBe('true')
-    target.querySelector<HTMLButtonElement>('.layer-strip [aria-label="Show matrix scheme"]')!.click()
-    flushSync()
+    expect(combos.textContent).toContain('Inspector')
+    expect(combos.getAttribute('aria-expanded')).toBe('true')
+    const scheme = target.querySelector<HTMLButtonElement>('.layer-strip [aria-label="Show matrix scheme"]')!
+    scheme.focus(); scheme.click()
+    flushSync(); await tick()
+    expect(document.activeElement).toBe(scheme)
     expect(editor.schemeMode).toBe(true)
     expect(editor.comboMode).toBe(false)
-    expect(combos.getAttribute('aria-pressed')).toBe('false')
+    expect(combos.getAttribute('aria-expanded')).toBe('false')
   })
 
   it('keeps short pipeline statuses and a stable Discard control', async () => {

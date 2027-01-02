@@ -16,10 +16,14 @@ let target: HTMLDivElement
 let view: ReturnType<typeof mount>
 function button(name: string) {
   const found = [...document.querySelectorAll('button')].find(el => (el.getAttribute('aria-label') ?? el.textContent?.trim()) === name)
-  expect(found, `button ${name}`).toBeDefined()
+  expect(found, `button ${name} alert: ${document.querySelector("[role=alert]")?.textContent}`).toBeDefined()
   return found!
 }
-function click(name: string) { button(name).click(); flushSync() }
+function click(name: string) {
+  if (['Macros', 'Behaviors'].includes(name) && !editor.inspectorTab) click('Inspector')
+  button(name).click()
+  flushSync()
+}
 function input(name: string, value: string) {
   const el = document.querySelector<HTMLInputElement>(`[aria-label="${name}"]`)!
   expect(el, name).not.toBeNull()
@@ -45,7 +49,7 @@ beforeEach(async () => {
 afterEach(() => { unmount(view); target.remove(); editor.resetForTests(); vi.unstubAllGlobals() })
 
 it('uses the shared outline chrome launcher', () => {
-  const launcher = button('Macros')
+  const launcher = button('Inspector')
   expect(launcher.classList.contains('ui-btn')).toBe(true)
   expect(launcher.getAttribute('data-variant')).toBe('outline')
 })
@@ -70,11 +74,11 @@ it('authors parameter forwarding and zero timing with ordered controls, then edi
   click('New macro')
   input('Macro label', 'forward')
   input('Parameter count', '1')
-  input('Tap time (ms)', '0')
-  input('Wait time (ms)', '0')
+  input('Tap (ms)', '0')
+  input('Wait (ms)', '0')
   input('Step 1 type', 'param_1to1')
-  click('Add step')
-  input('Step 2 binding', '&kp MACRO_PLACEHOLDER')
+  click('+ Step')
+  input('Binding with arguments', '&kp MACRO_PLACEHOLDER'); click('Apply element')
   click('Preview changes')
   click('Confirm changes')
   expect(editor.draftKeymap?.macros?.[0]).toMatchObject({ arity: 1, tapMs: 0, waitMs: 0, steps: [
@@ -83,7 +87,7 @@ it('authors parameter forwarding and zero timing with ordered controls, then edi
   click('Edit &forward')
   expect(document.querySelector<HTMLSelectElement>('[aria-label="Parameter count"]')?.disabled).toBe(true)
   input('Display name', 'Forward key')
-  click('Add step')
+  click('+ Step'); click('Cancel element')
   input('Step 3 type', 'wait_time')
   input('Step 3 milliseconds', '0')
   click('Move step 3 up')
@@ -159,7 +163,7 @@ it('uses inferred argument types for an existing combo and refuses an invalid in
   flushSync()
   click('Macros'); click('New macro'); input('Macro label', 'forward')
   input('Parameter count', '1'); input('Step 1 type', 'param_1to1')
-  click('Add step'); input('Step 2 binding', '&kp MACRO_PLACEHOLDER')
+  click('+ Step'); input('Binding with arguments', '&kp MACRO_PLACEHOLDER'); click('Apply element')
   click('Preview changes'); click('Confirm changes')
   click('Use &forward')
   expect(document.body.textContent).toContain('Argument 1 · code')
@@ -198,10 +202,29 @@ it('treats an unchanged edit as a no-op without consuming redo', () => {
   expect(editor.undoStack).toHaveLength(history)
 })
 
+it('keeps partially typed bindings editable and resumes counting each queue segment', () => {
+  click('Macros'); click('New macro')
+  const counter = () => document.querySelector('[aria-label="Queue usage"]')?.textContent
+  input('Step 1 binding', '&')
+  expect(counter()).toContain('Finish the binding')
+  input('Step 1 binding', '&kp C')
+  expect(counter()).toContain('Press 2 / 64')
+  click('+ Step'); click('Cancel element'); input('Step 2 type', 'pause_for_release')
+  click('+ Step'); click('Cancel element'); input('Step 3 type', 'press')
+  click('+ Step'); input('Binding with arguments', '&kp B'); click('Apply element')
+  expect(counter()).toContain('Press 2 / 64 · Release 1 / 64')
+  expect(editor.undoStack).toHaveLength(0)
+})
+
 it('shows core queue warnings in the sequence editor and confirmation', () => {
   click('Macros'); click('New macro')
-  for (let i = 1; i < 32; i++) click('Add step')
+  for (let i = 1; i < 32; i++) { click('+ Step'); input('Binding with arguments', '&kp A'); click('Apply element') }
   expect(document.querySelector('[aria-label="Macro warnings"]')?.textContent).toContain('fills the pinned default queue size of 64')
+  click('+ Step')
+  expect(document.querySelector('[aria-label="Queue usage"]')?.textContent).toContain('Press 64 / 64')
+  expect(document.querySelector('[aria-label="Macro warnings"]')?.textContent).toContain('fills the pinned default queue size of 64')
+  expect(button('Preview changes').disabled).toBe(true)
+  click('Cancel element'); click('Remove step 33')
   click('Preview changes')
   expect(document.querySelector('[aria-label="Macro warnings"]')?.textContent).toContain('not a runtime safety estimate')
   click('Cancel')
@@ -256,6 +279,7 @@ it('restores the matching macro source with a recovered Clipboard draft', async 
     const source = editor.clipboardOriginalSource
     await editor.flushPendingPersist()
     editor.resetForTests()
+    editor.initCatalogs()
     await editor.selectKeyboard({ source: 'clipboard', layout, keymap: parseKeymap(parseDtsKeymap(SOURCE)), clipboardOriginalSource: SOURCE })
     flushSync()
     expect(editor.draftKeymap?.macros?.[0].code).toBe('&recovered')
@@ -284,4 +308,68 @@ it('lists opaque definitions with their diagnostics and keeps source bytes uncha
   expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/not a uniquely owned editable/)
   expect(editor.clipboardOriginalSource).toBe(source)
   expect(editor.undoStack).toHaveLength(0)
+})
+
+it('preserves selected group values and row IDs through insert, move and local undo', () => {
+  click('Macros'); click('New macro')
+  input('Step 1 binding', '&kp B')
+  input('Step 1 type', 'press')
+  input('Step 1 type', 'behavior')
+  const binding = (n: number) => document.querySelector<HTMLInputElement>(`[aria-label="Step ${n} binding"]`)!
+  const original = binding(1)
+  expect(original.value).toBe('&kp B')
+  click('+ Step')
+  expect(binding(2).value).toBe('')
+  expect(button('Preview changes').disabled).toBe(true)
+  click('Cancel element')
+  expect(button('Preview changes').disabled).toBe(true)
+  input('Step 2 binding', '&kp C')
+  click('Step 1'); click('+ Step')
+  expect(binding(2).value).toBe('')
+  expect(binding(3).value).toBe('&kp C')
+  input('Binding with arguments', '&kp D'); click('Apply element')
+  click('Move step 1 down')
+  expect(binding(2)).toBe(original)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true }))
+  flushSync()
+  expect(binding(1).value).toBe('&kp B')
+  expect(editor.undoStack).toHaveLength(0)
+  click('Preview changes')
+  expect(document.querySelector('[aria-label="Macro source preview"]')?.textContent).toContain('<&kp B>, <&kp D>, <&kp C>')
+  click('Confirm changes')
+  expect(editor.undoStack).toHaveLength(1)
+  expect(editor.draftKeymap?.macros?.[0].steps[0]).toEqual({ kind: 'behavior', binding: '&kp B' })
+})
+
+it('moves focus into macro stages and back to the initiating list action', async () => {
+  click('Macros'); click('New macro'); await tick()
+  expect(document.activeElement).toBe(document.querySelector('[aria-label="Macro label"]'))
+  click('Preview changes'); await tick()
+  expect(document.activeElement).toBe(button('Confirm changes'))
+  click('Back'); await tick()
+  expect(document.activeElement).toBe(button('Preview changes'))
+  click('Preview changes'); click('Confirm changes'); await tick()
+  expect(document.activeElement).toBe(button('New macro'))
+  click('Edit &new_macro'); await tick()
+  expect(document.activeElement).toBe(document.querySelector('[aria-label="Macro label"]'))
+  click('Cancel'); await tick()
+  expect(document.activeElement).toBe(button('Edit &new_macro'))
+  click('Use &new_macro'); await tick()
+  expect(document.activeElement).toBe(document.querySelector('[aria-label="Macro destination"]'))
+  click('Preview binding'); await tick()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  flushSync(); await tick()
+  expect(document.activeElement).toBe(button('Preview binding'))
+  click('Cancel'); await tick()
+  expect(document.activeElement).toBe(button('Use &new_macro'))
+})
+
+it.each(['Tap (ms)', 'Wait (ms)'])('retains malformed %s input for validation', field => {
+  click('Macros'); click('New macro')
+  for (const raw of ['12a', '1e']) {
+    input(field, raw); click('Preview changes')
+    expect(document.querySelector<HTMLInputElement>(`[aria-label="${field}"]`)?.value).toBe(raw)
+    expect(document.querySelector('[role=alert]')?.textContent).toContain('Timing must be a decimal integer')
+    expect(editor.undoStack).toHaveLength(0)
+  }
 })

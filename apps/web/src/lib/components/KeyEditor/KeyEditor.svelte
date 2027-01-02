@@ -134,6 +134,10 @@
     usedKeycodes?: ReadonlyMap<string, readonly number[]>
     usedRevision?: string
     usedLayerLabels?: readonly string[]
+    /** Hide host character editing for firmware bindings. */
+    firmwareOnly?: boolean
+    /** Dictionary OS editing still excludes shared timing, presets and recipes. */
+    comboScoped?: boolean
     /** Sensor turns: no hold-tap presets, multiple keycode params stay editable. */
     variant?: 'key' | 'encoder'
     encoderContext?: EncoderContext
@@ -161,6 +165,8 @@
     usedKeycodes,
     usedRevision = '',
     usedLayerLabels = [],
+    firmwareOnly = false,
+    comboScoped = false,
     variant = 'key',
     encoderContext,
     onSelectBehaviour: originalOnSelectBehaviour,
@@ -343,10 +349,10 @@
       : bindingLabel || editorBindingPreview(editorSlots)
   )
   const encoderEdit = $derived(variant === 'encoder')
-  const supportsOSCharacters = $derived(!encoderEdit || keySlots.length === 2)
+  const supportsOSCharacters = $derived(!firmwareOnly && (!encoderEdit || keySlots.length === 2))
   // Hold-taps and RGB recipes replace the behavior. A turn accepts one keycode,
   // including its modifier wraps, inside the existing sensor behavior.
-  const showPresets = $derived(!encoderEdit)
+  const showPresets = $derived(!encoderEdit && !firmwareOnly && !comboScoped)
   /** Recipe node kept local until Apply, like hold-tap presets. */
   let stagedRgbLayerRecipe = $state(false)
   const rgbLayerEdit = $derived(!encoderEdit && isRgbLayerRecipeCode(behaviourValue))

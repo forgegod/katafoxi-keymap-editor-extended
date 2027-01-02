@@ -117,6 +117,7 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
       const selector = el.classList.value.split(/\s+/).filter(name => name && !/^(?:svelte-|s-[\w-]{11,}$)/.test(name)).join('.')
       return `${el.localName}${selector ? '.' + selector : ''} "${label?.replace(/\s+/g, ' ').trim().slice(0, 90) ?? ''}"`
     }
+    const minimumRatio = { text: 21, ui: 21 }
     const violations = {
       textContrast: new Set<string>(), uiContrast: new Set<string>(), targetSize: new Set<string>(),
       fontSize: new Set<string>(), aria: new Set<string>(), focus: new Set<string>()
@@ -146,10 +147,12 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
       const large = size >= 24 || (size >= 56 / 3 && Number(style.fontWeight) >= 700)
       const minimum = large && !badge ? limits.ui : limits.text
       const ratio = contrast(painted(el, color(style.color)), painted(el, transparent))
+      minimumRatio.text = Math.min(minimumRatio.text, ratio)
       if (ratio < minimum) violations.textContrast.add(`${label}: ${ratio.toFixed(2)}:1 < ${minimum}:1`)
     }
 
     function checkUI(ratio: number, label: string) {
+      minimumRatio.ui = Math.min(minimumRatio.ui, ratio)
       coverage.ui++
       if (ratio < limits.ui) violations.uiContrast.add(`${label}: ${ratio.toFixed(2)}:1 < ${limits.ui}:1`)
     }
@@ -216,7 +219,7 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
           ? painted(el, border, !style.backgroundClip.startsWith('border-box')) : fill
         checkUI(Math.max(contrast(fill, outside), contrast(edge, outside)), `Field boundary ${describe(el)}`)
       }
-      if (el.matches('.display-combinations-panel button[aria-pressed], .color-dialog button, .os-characters button, .key-editor-modes button, .chrome-draft .restore-draft, .chrome-draft .discard-changes')) {
+      if (el.matches('#inspector button, .display-combinations-panel button[aria-pressed], .color-dialog button, .os-characters button, .key-editor-modes button, .chrome-draft .restore-draft, .chrome-draft .discard-changes')) {
         const edge = color(style.borderTopColor)
         checkUI(contrast(painted(el, edge), painted(el, transparent, true)), 'Control edge ' + describe(el))
         if (!el.getAttribute('aria-label') && !el.textContent?.trim()) violations.aria.add(describe(el))
@@ -271,7 +274,7 @@ async function audit(surface: Locator, state: string, info: TestInfo, textOnly =
     }
 
     return {
-      coverage,
+      minimumRatio, coverage,
       violations: Object.fromEntries(Object.entries(violations).map(([name, issues]) => [name, [...issues].sort()]))
     }
   }, { target: TARGET_SIZE, font: FONT_FLOOR, ui: UI_CONTRAST, text: TEXT_CONTRAST, textOnly })
@@ -955,6 +958,93 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('Escape')
       await expect(panel).toBeHidden()
       await expect(launcher).toBeFocused()
+    })
+  }
+}
+
+for (const theme of ['light', 'dark']) {
+  for (const width of [360, 412, 1280]) {
+    test(`Inspector WCAG gate · ${theme} ${width}`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height: width === 360 ? 640 : width === 412 ? 915 : 720 })
+      await page.addInitScript(scheme => localStorage.setItem('color-scheme-preference', scheme), theme)
+      await skipCoachAndOpenEditor(page)
+      await expect(page.locator('html')).toHaveAttribute('data-color-scheme', theme)
+      await openSource(page, 'Clipboard')
+      const paste = page.getByRole('textbox', { name: /Paste your board \.keymap/ })
+      await paste.fill(`#include <behaviors.dtsi>
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/modifiers.h>
+/ {
+  combos {
+    compatible = "zmk,combos";
+    first { key-positions = <0 1>; bindings = <&kp ESC>; };
+    warning { key-positions = <1 2>; bindings = <&kp LA(TAB)>; };
+  };
+  keymap {
+    compatible = "zmk,keymap";
+    base { bindings = <&kp A &kp B &kp C>; };
+  };
+};`)
+      await page.getByRole('dialog').getByRole('button', { name: 'Load', exact: true }).click()
+      await expect(paste).toBeHidden()
+      await page.getByRole('button', { name: 'Inspector', exact: true }).press('Enter')
+      const dock = page.locator('#inspector')
+      const check = async (label: string) => {
+        await audit(dock, `Inspector ${theme} ${width} · ${label}`, info)
+        expect(await dock.evaluate(el => [el, ...el.querySelectorAll('.macro-panel,.combo-panel')].every(node => node.scrollWidth <= node.clientWidth))).toBe(true)
+      }
+      const action = (name: string) => dock.getByRole('button', { name, exact: true })
+      const key = (code: string) => page.getByRole('button', { name: `&kp ${code}, layer 0`, exact: true })
+      await expect(dock.locator('.combo-item.soft-warn .combo-warning')).toContainText('Hint')
+      await check('Combos list')
+      await action('New').click()
+      await key('A').press('Space')
+      await key('B').press('Space')
+      await expect(dock.locator('.combo-item.invalid:not(.active) .combo-warning')).toContainText('Same keys')
+      await check('Combos conflict')
+      await action('Delete').click()
+
+      await dock.getByRole('tab', { name: 'Macros' }).press('Enter')
+      await action('New macro').click()
+      await check('Macro')
+      await action('+ Step').press('Enter')
+      await check('Picker')
+      await dock.getByLabel('Binding with arguments').fill('&kp B')
+      await action('Apply element').click()
+      await action('Preview changes').press('Enter')
+      await expect(action('Confirm changes')).toBeFocused()
+      await check('Macro confirmation')
+      await action('Confirm changes').press('Enter')
+      await expect(action('Edit &new_macro')).toBeVisible()
+      await check('Macros list')
+
+      await dock.getByRole('tab', { name: 'Behaviors' }).press('Enter')
+      await action('New behavior').click()
+      await check('Tap Dance')
+      await dock.getByLabel('Behavior type').selectOption('zmk,behavior-hold-tap')
+      await check('Hold-Tap')
+      await action('Pick positions on board').press('Enter')
+      await key('A').press('Space')
+      await expect(key('A')).toHaveAttribute('aria-pressed', 'true')
+      const badge = page.locator('.position-check')
+      await expect(badge).toHaveText('✓')
+      await audit(badge, `Inspector ${theme} ${width} · Position check`, info, true)
+      await check('Trigger positions')
+      await page.keyboard.press('Escape')
+
+      await dock.getByLabel('Behavior type').selectOption('zmk,behavior-mod-morph')
+      for (const name of ['Trigger modifiers', 'Keep triggered modifiers']) {
+        const flag = dock.getByRole('group', { name, exact: true }).getByRole('button', { name: 'MOD_RGUI' })
+        await flag.click()
+        await expect(flag).toHaveAttribute('aria-pressed', 'true')
+      }
+      await check('Mod-Morph')
+      await action('Preview changes').press('Enter')
+      await expect(action('Apply changes')).toBeFocused()
+      await check('Behavior confirmation')
+      await action('Apply changes').press('Enter')
+      await expect(action('Edit &new_behavior')).toBeVisible()
+      await check('Behaviors list')
     })
   }
 }

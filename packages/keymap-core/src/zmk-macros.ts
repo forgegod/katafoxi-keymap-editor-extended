@@ -330,7 +330,6 @@ function leafDomains(binding: string): Array<InputDomain | undefined> {
   }
 }
 
-/** Infer every effective use, resolving callees before callers. */
 function domainAccepts(domain: InputDomain, node: KeyBindingNode | undefined, layerCount: number | undefined): boolean {
   if (!node) return false
   node = literalPlaceholder(node)
@@ -343,6 +342,42 @@ function domainAccepts(domain: InputDomain, node: KeyBindingNode | undefined, la
   }
 }
 
+/** Check a single ordinary picker row. Source ownership still requires a full preview. */
+export function validSequenceBinding(
+  binding: string,
+  layerCount: number,
+  signatures: ReadonlyMap<string, readonly InputDomain[]>,
+  preceding: readonly ZmkMacroStep[] = []
+): boolean {
+  try {
+    const node = parseKeyBinding(binding)
+    if (encodeKeyBinding(node) !== binding) return false
+    const code = String(node.value)
+    const domains = signatures.get(code)
+    const operands = domains ?? leafDomains(binding)
+    // Only the next invocation consumes pending forwarding controls.
+    for (let i = preceding.length - 1; i >= 0; i--) {
+      const step = preceding[i]!
+      if (step.kind !== 'control') break
+      const match = /^param_[12]to([12])$/.exec(step.control)
+      if (!match) continue
+      const slot = Number(match[1]) - 1
+      const domain = operands[slot]
+      const filler = node.params[slot]
+      if (!domain || !filler) return false
+      if (filler.value === 'MACRO_PLACEHOLDER' && !filler.params.length) {
+        node.params[slot] = { value: domain === 'modifier' ? 'LSHFT' : domain === 'code' ? 'A' : '0', params: [] }
+      }
+    }
+    if (domains) return node.params.length === domains.length &&
+      domains.every((domain, index) => domainAccepts(domain, node.params[index], layerCount))
+    return validateInvocation(encodeKeyBinding(node), new Map(), layerCount) === null
+  } catch {
+    return false
+  }
+}
+
+/** Infer every effective use, resolving callees before callers. */
 function inferDomains(definitions: SourceDefinition[], layerCount: number | undefined): Map<string, InputDomain[]> {
   const byCode = new Map(definitions.map(item => [item.definition.code, item.definition]))
   const signatures = new Map<string, InputDomain[]>()

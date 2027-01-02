@@ -88,7 +88,7 @@ for (const theme of ['light', 'dark'] as const) {
         return { outline: style.outlineWidth, height: style.height, fontSize: style.fontSize, themed: style.backgroundColor === reference.backgroundColor && style.color === reference.color, theme: document.documentElement.dataset.colorScheme }
       })).toEqual({ outline: '2px', height: '24px', fontSize: '12px', themed: true, theme })
       await page.screenshot({ path: testInfo.outputPath('usb-unicode.png') })
-      await panel.getByRole('button', { name: 'Save keyboard settings' }).click()
+      await panel.getByRole('button', { name: 'Save USB' }).click()
       await expect(panel).toContainText('Keyboard settings saved')
       await expect(panel).toContainText('overrides the flashed keymap')
       await expect(panel).toContainText('not a .keymap, GitHub or Clipboard save')

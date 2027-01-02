@@ -20,7 +20,11 @@ function button(name: string) {
   expect(found, `button ${name}; alert: ${document.querySelector('[role="alert"]')?.textContent}`).toBeDefined()
   return found!
 }
-function click(name: string) { button(name).click(); flushSync() }
+function click(name: string) {
+  if (['Macros', 'Behaviors'].includes(name) && !editor.inspectorTab) click('Inspector')
+  button(name).click()
+  flushSync()
+}
 function input(name: string, value: string) {
   const el = document.querySelector<HTMLInputElement>(`[aria-label="${name}"]`)!
   expect(el, name).not.toBeNull()
@@ -49,7 +53,7 @@ beforeEach(async () => {
 afterEach(() => { unmount(view); target.remove(); editor.resetForTests(); vi.unstubAllGlobals() })
 
 it('uses the shared outline chrome launcher', () => {
-  const launcher = button('Behaviors')
+  const launcher = button('Inspector')
   expect(launcher.classList.contains('ui-btn')).toBe(true)
   expect(launcher.getAttribute('data-variant')).toBe('outline')
 })
@@ -225,7 +229,7 @@ it('configures sticky-layer using the sticky-key schema without materializing ab
 
 it('stages ordered tap-dance children and preserves redo on cancel and no-op', () => {
   click('Behaviors'); click('New behavior')
-  click('Add child'); input('Child 2 binding', '&kp B')
+  click('+ Tap count'); input('Binding with arguments', '&kp B'); click('Apply element')
   click('Move child 2 up')
   click('Preview changes'); click('Apply changes')
   expect(editor.draftKeymap?.behaviorDefinitions?.[0].bindings).toEqual(['&kp B', '&kp A'])
@@ -337,6 +341,7 @@ it('recovers the paired Clipboard definition source and can edit then discard it
     const source = editor.clipboardOriginalSource
     await editor.flushPendingPersist()
     editor.resetForTests()
+    editor.initCatalogs()
     await load(SOURCE)
     expect(editor.draftKeymap?.behaviorDefinitions?.[0].code).toBe('&recovered')
     expect(editor.clipboardOriginalSource).toBe(source)
@@ -438,7 +443,7 @@ it.each(['demo', 'clipboard'] as const)('keeps %s behavior and macro transaction
   expect(editor.draftKeymap?.holdTaps?.find(item => item.code === '&home_row')?.tappingTermMs).toBe(180)
   editor.redo(); flushSync()
   expect(editor.clipboardOriginalSource).toBe(after)
-  click('Macros'); click('Edit &sequence'); input('Wait time (ms)', '0')
+  click('Macros'); click('Edit &sequence'); input('Wait (ms)', '0')
   click('Preview changes'); click('Confirm changes'); click('Close')
   expect(editor.draftKeymap?.behaviorDefinitions?.[0].properties).toEqual({ 'tapping-term-ms': 210 })
   expect(editor.draftKeymap?.holdTaps?.find(item => item.code === '&home_row')?.tappingTermMs).toBe(210)
@@ -456,7 +461,7 @@ it.each(['demo', 'clipboard'] as const)('keeps %s behavior and macro transaction
 
 it('creates a bounded mod-morph and refuses invalid properties and referenced rename without mutation', () => {
   click('Behaviors'); click('New behavior'); input('Behavior type', 'zmk,behavior-mod-morph')
-  input('Behavior label', 'shift_pair'); input('Child 2 binding', '&kp B')
+  input('Behavior label', 'shift_pair'); input('Morphed binding', '&kp B')
   for (const value of ['', '-1', '0x10', '4294967296']) {
     input('mods', value); click('Preview changes')
     expect(document.querySelector('[role="alert"]')?.textContent).toMatch(/required|decimal integer/)
@@ -494,4 +499,177 @@ it.each(['document', 'source', 'key', 'macro', 'publication'] as const)('recheck
   expect(editor.undoStack).toHaveLength(history)
   unregister(); editor.saving = false; click('Cancel')
   expect(editor.layerOperationBlocker()).toBeNull()
+})
+
+it('excludes self and transitive callers across macro and behavior pickers', () => {
+  click('Behaviors'); click('New behavior'); click('Preview changes'); click('Apply changes')
+  click('Macros'); click('New macro'); input('Step 1 binding', '&new_behavior')
+  click('Preview changes'); click('Confirm changes')
+  click('Behaviors'); click('New behavior'); input('Behavior label', 'outer')
+  input('Child 1 binding', '&new_macro'); click('Preview changes'); click('Apply changes')
+  click('Edit &new_behavior'); click('+ Tap count')
+  const choices = [...document.querySelectorAll<HTMLOptionElement>('.picker option')].map(option => option.value)
+  expect(choices).toContain('&mo')
+  for (const code of ['&new_behavior', '&new_macro', '&outer']) {
+    expect(choices).not.toContain(code)
+    input('Binding with arguments', code)
+    expect(button('Apply element').disabled).toBe(true)
+  }
+  click('Cancel element')
+  input('Child 2 binding', '&outer')
+  expect(button('Preview changes').disabled).toBe(true)
+})
+
+it('guards Hold and Tap on equality and incoming calls and keeps position edits local', () => {
+  click('Behaviors'); click('New behavior')
+  input('Behavior type', 'zmk,behavior-hold-tap')
+  const swap = () => button('⇄ Swap Hold and Tap')
+  expect(swap().disabled).toBe(true)
+  expect(document.body.textContent).toContain('same behavior')
+  input('Tap binding', '&mo')
+  expect(swap().disabled).toBe(false)
+  swap().click(); flushSync()
+  click('Pick positions on board')
+  const key = document.querySelector<HTMLButtonElement>('.keyboard-canvas .layer-slot')!
+  key.click(); flushSync()
+  expect(key.getAttribute('aria-pressed')).toBe('true')
+  expect(document.querySelector('.position-check')?.textContent).toBe('✓')
+  expect(editor.undoStack).toHaveLength(0)
+  click('✓ Finish picking positions')
+  click('Preview changes'); click('Apply changes')
+  const km = editor.draftKeymap!
+  expect(km.behaviorDefinitions![0]).toMatchObject({ bindings: ['&mo', '&kp'], properties: { 'hold-trigger-key-positions': [0] } })
+  expect(km.behaviorSourceFingerprint).toBeTruthy()
+  click('Use &new_behavior'); input('Behavior argument 1', '0'); input('Behavior argument 2', 'B')
+  click('Preview binding'); click('Apply changes')
+  click('Edit &new_behavior')
+  expect(swap().disabled).toBe(true)
+  expect(document.body.textContent).toContain('incoming references')
+  expect(document.body.textContent).toContain('key’s own editor')
+  click('Cancel'); click('Delete &new_behavior')
+  expect(document.querySelector('[role=alert]')?.textContent).toMatch(/references.*Studio NVS/)
+})
+
+it('swaps Mod-Morph invocations and removes kept flags when a trigger is cleared', () => {
+  click('Behaviors'); click('New behavior'); input('Behavior type', 'zmk,behavior-mod-morph')
+  input('Morphed binding', '&kp B')
+  const [trigger, keep] = [...document.querySelectorAll('fieldset.definition-group')]
+  const buttons = (group: Element) => [...group.querySelectorAll('button')]
+  expect(buttons(trigger)).toHaveLength(8)
+  expect(buttons(keep)).toHaveLength(8)
+  expect(buttons(keep)[7].disabled).toBe(true)
+  buttons(trigger)[7].click(); flushSync()
+  buttons(keep)[7].click(); flushSync()
+  expect(buttons(keep)[7].getAttribute('aria-pressed')).toBe('true')
+  buttons(trigger)[7].click(); flushSync()
+  expect(buttons(keep)[7].disabled).toBe(true)
+  input('keep-mods', '128'); click('Preview changes')
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('subset')
+  input('keep-mods', '0'); click('⇄ Swap Default and Morphed')
+  const live = document.querySelector('.sequence [aria-live]')!
+  const first = live.firstElementChild
+  expect(first?.textContent).toContain('Swapped Default')
+  click('⇄ Swap Default and Morphed')
+  expect(live.firstElementChild).not.toBe(first)
+  click('⇄ Swap Default and Morphed')
+  click('Preview changes'); click('Apply changes')
+  expect(editor.draftKeymap?.behaviorDefinitions?.[0]).toMatchObject({ bindings: ['&kp B', '&kp A'], properties: { mods: 0, 'keep-mods': 0 } })
+})
+
+it('moves focus into behavior stages and back to the initiating list action', async () => {
+  click('Behaviors'); click('New behavior'); await tick()
+  expect(document.activeElement).toBe(document.querySelector('[aria-label="Behavior label"]'))
+  click('Preview changes'); await tick()
+  expect(document.activeElement).toBe(button('Apply changes'))
+  click('Back'); await tick()
+  expect(document.activeElement).toBe(button('Preview changes'))
+  click('Preview changes'); click('Apply changes'); await tick()
+  expect(document.activeElement).toBe(button('New behavior'))
+  click('Edit &new_behavior'); await tick()
+  expect(document.activeElement).toBe(document.querySelector('[aria-label="Behavior label"]'))
+  click('Cancel'); await tick()
+  expect(document.activeElement).toBe(button('Edit &new_behavior'))
+  click('Use &new_behavior'); await tick()
+  expect(document.activeElement).toBe(document.querySelector('[aria-label="Behavior destination"]'))
+  click('Preview binding'); await tick()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  flushSync(); await tick()
+  expect(document.activeElement).toBe(button('Preview binding'))
+  click('Cancel'); await tick()
+  expect(document.activeElement).toBe(button('Use &new_behavior'))
+})
+
+it('exits board picking after Undo without discarding the Hold-Tap draft', async () => {
+  click('Behaviors'); click('New behavior')
+  input('Behavior type', 'zmk,behavior-hold-tap')
+  input('Behavior label', 'retain_me')
+  click('Pick positions on board')
+  const key = document.querySelector<HTMLButtonElement>('.keyboard-canvas .layer-slot')!
+  key.click(); flushSync()
+  expect(key.getAttribute('aria-pressed')).toBe('true')
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true }))
+  flushSync()
+  expect(key.getAttribute('aria-pressed')).toBe('false')
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+  flushSync(); await tick()
+  expect(editor.triggerPick).toBeNull()
+  expect(document.activeElement).toBe(button('Pick positions on board'))
+  expect(document.querySelector<HTMLInputElement>('[aria-label="Behavior label"]')?.value).toBe('retain_me')
+  expect(document.querySelector<HTMLInputElement>('[aria-label="hold-trigger-key-positions"]')?.value).toBe('')
+  expect(editor.undoStack).toHaveLength(0)
+})
+
+it('preserves kept flags while typing and explains identical Mod-Morph bindings', () => {
+  click('Behaviors'); click('New behavior'); input('Behavior type', 'zmk,behavior-mod-morph')
+  expect(button('⇄ Swap Default and Morphed').disabled).toBe(true)
+  expect(document.body.textContent).toContain('Default and Morphed use the same binding')
+  input('mods', '34'); input('keep-mods', '32')
+  for (const value of ['3', '35']) {
+    input('mods', value)
+    expect(document.querySelector<HTMLInputElement>('[aria-label="keep-mods"]')?.value).toBe('32')
+  }
+  input('keep-mods', '64'); click('Preview changes')
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('subset')
+  input('keep-mods', '32'); click('Preview changes'); click('Apply changes')
+  expect(editor.draftKeymap?.behaviorDefinitions?.[0].properties).toEqual({ mods: 35, 'keep-mods': 32 })
+})
+
+it('excludes self and transitive callers from both Mod-Morph choices', () => {
+  click('Behaviors'); click('New behavior'); input('Behavior type', 'zmk,behavior-mod-morph')
+  input('mods', '1'); click('Preview changes'); click('Apply changes')
+  click('Macros'); click('New macro'); input('Step 1 binding', '&new_behavior')
+  click('Preview changes'); click('Confirm changes')
+  click('Behaviors'); click('New behavior'); input('Behavior label', 'outer')
+  input('Child 1 binding', '&new_macro'); click('Preview changes'); click('Apply changes')
+  click('Edit &new_behavior')
+  for (const label of ['Default', 'Morphed']) {
+    click('Edit ' + label)
+    const choices = [...document.querySelectorAll<HTMLOptionElement>('.picker select option')].map(option => option.value)
+    expect(choices).toContain('&kp')
+    for (const code of ['&new_behavior', '&new_macro', '&outer']) {
+      expect(choices).not.toContain(code)
+      input('Binding with arguments', code)
+      expect(button('Apply element').disabled).toBe(true)
+    }
+    click('Cancel element')
+  }
+})
+
+it('offers only acyclic definitions as named combo outputs', async () => {
+  const calls = [
+    ['safe_call', '&kp A'], ['recursive', '&recursive'], ['left_call', '&right_call'],
+    ['right_call', '&left_call'], ['indirect', '&left_call']
+  ].map(([label, binding]) => `${label}: ${label} {
+    compatible = "zmk,behavior-macro"; #binding-cells = <0>; bindings = <${binding}>;
+  };`)
+  await load(SOURCE.replace('/ {', `/ {
+    macros { ${calls.join('\n')} };
+    combos { compatible = "zmk,combos"; chord { key-positions = <0>; bindings = <&kp A>; }; };`))
+  click('Inspector'); click('Named output')
+  const choices = [...document.querySelectorAll<HTMLOptionElement>('.picker select option:not(:disabled)')].map(option => option.value)
+  expect(choices).toEqual(['&safe_call'])
+  for (const code of ['&recursive', '&left_call', '&right_call', '&indirect']) {
+    input('Binding with arguments', code)
+    expect(button('Apply element').disabled).toBe(true)
+  }
 })

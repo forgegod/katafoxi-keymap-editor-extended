@@ -247,7 +247,11 @@ export class EditorState {
    * Session mode: list/edit ZMK combos and pick `key-positions` on the board.
    * Not stored with the keymap draft identity.
    */
-  comboMode = $state(false)
+  inspectorTab = $state<'Combos' | 'Macros' | 'Behaviors' | null>(null)
+  inspectorBusy = $state(false)
+  triggerPick = $state.raw<{ positions: Set<number>; toggle: (position: number) => void } | null>(null)
+  get comboMode() { return this.inspectorTab === 'Combos' }
+  set comboMode(on: boolean) { this.inspectorTab = on ? 'Combos' : null }
   /** Selected combo id while `comboMode` is on. */
   activeComboId = $state<string | null>(null)
   /** Short hint while editing combos (key count or a shared chord). */
@@ -437,6 +441,8 @@ export class EditorState {
     this.clearHistory()
     this.saving = false
     this.schemeMode = false
+    this.triggerPick = null
+    this.inspectorBusy = false
     this.comboMode = false
     this.activeComboId = null
     this.comboNotice = null

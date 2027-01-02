@@ -18,6 +18,7 @@ import {
   spliceMacrosIntoDts,
   textToUsAsciiMacro,
   validateKeymapJson,
+  validSequenceBinding,
   validateMacroInvocation
 } from './index.js'
 import type { LayerOperation } from './layer-operations.js'
@@ -980,4 +981,17 @@ describe('US ASCII text macro conversion', () => {
     const changed = parsed.definitions.map(definition => ({ ...definition, tapMs: 1 }))
     expect(() => spliceMacrosIntoDts(opaque, changed, parsed.definitions)).toThrow(KeymapValidationError)
   })
+})
+
+it('validates scoped ordinary rows against syntax, forwarding, layers and named domains', () => {
+  const signatures = new Map([['&dual', ['layer', 'code'] as const]])
+  for (const binding of ['&kp LS(A)', '&mt LSHFT A', '&dual 1 A', '&bt BT_SEL 4']) {
+    expect(validSequenceBinding(binding, 2, signatures), binding).toBe(true)
+  }
+  for (const binding of ['bad', '&kp', '&kp NO_SUCH_KEY', '&kp LS(A', '&kp A &none', '&mo 2', '&mt A B', '&dual 0', '&dual 0 BAD_KEY', '&dual 2 A', '&bt BT_SEL 5']) {
+    expect(validSequenceBinding(binding, 2, signatures), binding).toBe(false)
+  }
+  expect(validSequenceBinding('&kp MACRO_PLACEHOLDER', 2, signatures, [
+    { kind: 'control', control: 'param_1to1', values: [] }
+  ])).toBe(true)
 })

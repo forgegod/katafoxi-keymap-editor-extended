@@ -20,3 +20,16 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+#inspector .macro-panel {
+  width: 100%;
+  min-height: 0;
+  max-height: 100%;
+  box-shadow: none;
+}
+
+#inspector .macro-properties {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+#inspector .macro-properties p { grid-column: 1 / -1; }

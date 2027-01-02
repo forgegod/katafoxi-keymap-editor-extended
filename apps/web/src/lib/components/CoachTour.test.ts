@@ -38,11 +38,9 @@ describe('CoachTour', () => {
     fixtures = document.createElement('div')
     fixtures.innerHTML = `
       <div class="chrome-source"><div class="source-menu"></div></div>
-      <button type="button" data-tour="macros-tool">Macros</button>
-      <button type="button" data-tour="behaviors-tool">Behaviors</button>
+      <button type="button" data-tour="inspector-tool">Inspector</button>
       <button type="button" data-tour="displays-tool">Displays</button>
       <button data-tour="scheme-tool">Scheme</button>
-      <button data-tour="combos-tool">Combos</button>
       <div class="chrome-host">
         <span class="lane-label">Host</span>
         <div class="lang-head"><button type="button" data-tour="language-eye">lang</button></div>
@@ -194,7 +192,7 @@ describe('CoachTour', () => {
     expect(hole).not.toBeNull()
     expect(parseFloat(hole!.style.width)).toBeGreaterThanOrEqual(230)
 
-    const behaviors = fixtures.querySelector('[data-tour="behaviors-tool"]')!
+    const behaviors = fixtures.querySelector('[data-tour="inspector-tool"]')!
     behaviors.remove()
     for (let i = 5; i < 8; i++) {
       const next = [...document.querySelectorAll('button')].find(btn =>

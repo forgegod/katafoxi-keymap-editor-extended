@@ -215,6 +215,7 @@
     .map(([k, v]) => `${k.replace(/[A-Z]/g, m => `-${m.toLowerCase()}`)}:${v}`)
     .join(';')}
 >
+  {#if comboMember}<span class="position-check" aria-hidden="true">✓</span>{/if}
   {#if multilangFace}
     {@const hit = legendHoverHit(multilangFace.binding, legendHover)}
     {@const marks = slotAlign(multilangFace.binding)}
@@ -238,6 +239,7 @@
             ? `grid-row: 1 / -1; ${layerToneStyle(0)}`
             : 'grid-row: 1 / -1'
         }
+        aria-pressed={comboMode ? comboMember : undefined}
         aria-label={layerRowAriaLabel(
           {
             layer: 0,
@@ -281,6 +283,7 @@
         class:when-held={occupied}
         data-layer={row.layer}
         style={toned ? layerToneStyle(row.layer) : undefined}
+        aria-pressed={comboMode ? comboMember : undefined}
         aria-label={layerRowAriaLabel(row, occupied)}
         title={rowHint(row.layer, marks.title, occupied)}
         onclick={event => handleRowClick(event, row.layer)}
